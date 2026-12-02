@@ -5,7 +5,7 @@ import unittest
 import bpy
 
 from sourceio_ui.scan import (
-    mesh_shapes, scan_scene, trace_base, trace_normal)
+    mesh_shapes, scan_scene, trace_base, trace_normal, trace_scalar)
 from sourceio_ui.tests import fixtures
 
 
@@ -64,6 +64,27 @@ class ScanTest(unittest.TestCase):
         self.rig('rig_deform')
         scan_scene(self.scene)
         self.assertEqual(self.settings.rig, self.s['rig'])
+
+    def test_trace_scalar_finds_images_channels_values_and_layers(self):
+        material = self.s['materials']['head']
+        tree, principled = material.node_tree, fixtures.principled(material)
+        principled.inputs['Metallic'].default_value = 0.3
+        self.assertEqual(trace_scalar(material, 'Metallic'), (None, 'R', 0.30000001192092896, False))
+        image = bpy.data.images.new('orm', 4, 4)
+        tex = tree.nodes.new('ShaderNodeTexImage')
+        tex.image = image
+        separate = tree.nodes.new('ShaderNodeSeparateColor')
+        tree.links.new(tex.outputs['Color'], separate.inputs['Color'])
+        tree.links.new(separate.outputs['Blue'], principled.inputs['Metallic'])
+        self.assertEqual(trace_scalar(material, 'Metallic')[:2], (image, 'B'))
+        tree.links.new(tex.outputs['Alpha'], principled.inputs['Roughness'])
+        self.assertEqual(trace_scalar(material, 'Roughness')[:2], (image, 'A'))
+        math = tree.nodes.new('ShaderNodeMath')
+        tree.links.new(tex.outputs['Color'], math.inputs[0])
+        tree.links.new(math.outputs[0], principled.inputs['Roughness'])
+        self.assertTrue(trace_scalar(material, 'Roughness')[3])
+        scan_scene(self.scene)
+        self.assertTrue(self.material_row('head').needs_check)  # layered roughness: bake it
 
     def test_eyelashes_not_eye(self):
         self.assertEqual(self.row(self.s['head']).role, 'MODEL')

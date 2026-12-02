@@ -98,22 +98,25 @@ Eye materials always export as `eyeball_l` (left eye) and `eyeball_r` (right
 eye), whatever their Blender names are. So each eye needs its own material.
 Build stops if two materials end up with the same file name, ignoring case.
 
-A warning icon means the material's colour or normal is not a single plain
-image (several images, colour adjustments, Bump nodes), as with Ucupaint and
-other layered setups: only the first image is exported. Under the warning,
+A warning icon means the material's colour, normal, roughness or metallic is
+not a single plain image (several images, colour adjustments, Bump nodes, node
+groups), as with Ucupaint and other layered setups: only the first image (or,
+for roughness and metallic, the slider value) is exported. Under the warning,
 **Bake textures** bakes what Blender shows into the textures the export uses.
 **Bake all layered** (above the list) bakes every warned material that an
 exported mesh uses. Eye materials and materials no exported mesh uses are
 skipped; the skipped ones are listed when it finishes. Both buttons work like this:
 
 - Only the layered channels: the base colour (exactly the Principled Base
-  Color) and the normal (tangent space; *Flip green* is turned on).
+  Color), the normal (tangent space; *Flip green* is turned on), and
+  Roughness / Metallic (exact values, Non-Color) for Phong.
 - On the exported meshes that use the material, at rest pose, in their
   active UV map. A mesh that lists the material without using it is left out;
   an exported mesh using it without UVs stops the bake.
 - At the size of the largest image in that channel (1024 without one), into
-  packed images `<material>_baked` and `<material>_baked_n` that become the
-  material's Base texture and Normal map.
+  packed images `<material>_baked`, `<material>_baked_n`,
+  `<material>_baked_rough` and `<material>_baked_metal`. The first two become
+  the material's Base texture and Normal map; the others feed Phong.
 - No transparent or black areas: everything outside the UV islands takes the
   nearest baked colour, as in the eye bake.
 - On the GPU when Cycles has one enabled (Preferences › System › Cycles Render
@@ -121,6 +124,25 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
 - The .blend is saved first. Your objects and materials are not changed.
 
 Press **Bake again** after editing the layers; it reuses its images.
+
+**Phong** (VertexLitGeneric only, on by default, settings per material).
+Build puts SourceIO's *PBR to Phong* node between the material and its VMT:
+
+- Roughness and Metallic: the baked image when there is one, else an Image
+  Texture plugged straight into the Principled input (its colour, or its
+  Alpha), or one channel of it through Separate Color (RGB mode), else the
+  input's value. Anything else counts as layered: bake it, or the value is
+  used. Rim mask is 1.
+- The normal map, green flipped if *Flip green* is on; without one a 32×32 flat
+  normal. Channel images (and the flat normal) of another size are resized
+  to the normal map's, or to the largest channel image without a normal map.
+- Its exponent output becomes `<material>_phong.vtf` (`$phongexponenttexture`,
+  so `$phongexponent` is left out); its normal output, with the phong mask in
+  alpha, becomes `<material>_n.vtf` (`$bumpmap`).
+- The VMT gets `$phong 1`, `$phongboost`, and when set `$phongtint`,
+  `$phongalbedotint`, `$phongfresnelranges`, `$rimlight` / `$rimlightboost` /
+  `$rimlightexponent` (rim light is on by default).
+- Phong off: the normal map is exported as before and the VMT has no phong.
 
 ### Eyes
 

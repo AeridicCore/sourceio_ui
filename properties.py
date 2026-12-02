@@ -165,6 +165,47 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         name='Iris texture', type=bpy.types.Image,
         description='Front view of the iris (Eyes shader); bake it from the material if '
                     'the eye has no texture')
+    # Phong (VertexLitGeneric): SourceIO's PBR to Phong node turns the material's roughness,
+    # metallic and normal map into $phongexponenttexture and a normal map with the phong mask.
+    phong: BoolProperty(name='Phong', default=True,
+                        description='Shiny highlights in SFM, made from the material\'s roughness, '
+                                    'metallic and normal map')
+    phong_exponent_mode: EnumProperty(
+        name='Exponent', default='PHYSICAL', items=(
+            ('PHYSICAL', 'GGX matched', 'Highlight size matching Blender\'s roughness', 'NONE', 0),
+            ('LINEAR', 'Linear gloss', 'Exponent straight from 1 - roughness', 'NONE', 1)),
+        description='How roughness becomes the highlight size')
+    phong_max_exponent: FloatProperty(name='Max exponent', default=150.0, min=1.0, max=150.0,
+                                      description='Highlight sharpness of perfectly smooth areas')
+    phong_dielectric: FloatProperty(name='Non-metal', default=0.25, min=0.0, max=1.0,
+                                    description='Highlight strength of non-metal areas (metal is 1)')
+    phong_mask_gloss_power: FloatProperty(
+        name='Rough dimming', default=1.0, min=0.0,
+        description='How much rough areas dim the highlight: mask × (1 - roughness) ^ this')
+    phong_boost: FloatProperty(name='Boost', default=1.0, min=0.0,
+                               description='$phongboost: overall highlight brightness')
+    phong_tint: FloatVectorProperty(name='Tint', subtype='COLOR', size=3, min=0.0,
+                                    default=(1.0, 1.0, 1.0), description='$phongtint')
+    phong_albedo_tint: BoolProperty(
+        name='Tint by base colour',
+        description='$phongalbedotint: metal areas tint their highlight with the base texture')
+    phong_fresnel: BoolProperty(name='Fresnel ranges',
+                                description='$phongfresnelranges: highlight strength by view angle')
+    phong_fresnel_ranges: FloatVectorProperty(
+        name='Ranges', size=3, min=0.0, default=(0.0, 0.5, 1.0),
+        description='Highlight strength facing the camera, at the side, and at the edge')
+    rimlight: BoolProperty(name='Rim light', default=True,
+                           description='$rimlight: a light edge around the silhouette')
+    rimlight_boost: FloatProperty(name='Rim boost', default=1.0, min=0.0,
+                                  description='$rimlightboost')
+    rimlight_exponent: FloatProperty(name='Rim exponent', default=4.0, min=0.0,
+                                     description='$rimlightexponent: higher is a thinner rim')
+    roughness_image: PointerProperty(
+        name='Baked roughness', type=bpy.types.Image,
+        description='Layered roughness baked by Bake textures; used instead of tracing the material')
+    metallic_image: PointerProperty(
+        name='Baked metallic', type=bpy.types.Image,
+        description='Layered metallic baked by Bake textures; used instead of tracing the material')
 
 
 class SCB_BodygroupChoice(bpy.types.PropertyGroup):

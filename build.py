@@ -18,7 +18,7 @@ from .flex_plan import (CorrectiveRule, PlanError, ShapeRule, SidedRule,
 from .model_plan import MeshRow, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
-from .scan import mesh_shapes
+from .scan import mesh_shapes, trace_scalar
 from .sourceio_api import sourceio_module
 
 TREE_TYPE = 'sourceio.model_definition'
@@ -137,16 +137,102 @@ def _remove_previous(settings):
         bpy.data.images.remove(image)
 
 
-def _texture_chain(tree, image, vtf_name, target, y, flip_green=False, is_normal=False):
-    """Image → (flip green) → VTF output → the ``target`` VMT input."""
-    texture = _node(tree, 'SourceIOImageSourceNode', (0, y), image=image).outputs['Texture']
+def _image_texture(tree, image, location, flip_green=False):
+    """Image Source (→ flip green) for ``image``; returns the texture output."""
+    x, y = location
+    texture = _node(tree, 'SourceIOImageSourceNode', (x, y), image=image).outputs['Texture']
     if flip_green:
-        ops = _node(tree, 'SourceIONormalOpsNode', (300, y), flip_green=True)
+        ops = _node(tree, 'SourceIONormalOpsNode', (x + 300, y), flip_green=True)
         tree.links.new(texture, ops.inputs['texture'])
         texture = ops.outputs['texture']
+    return texture
+
+
+def _vtf_output(tree, texture, vtf_name, target, y, is_normal=False):
+    """VTF output for ``texture`` linked to the ``target`` VMT input."""
     vtf = _node(tree, 'SourceIOVTFOutputNode', (600, y), vtf_name=vtf_name, is_normal=is_normal)
     tree.links.new(texture, vtf.inputs['Texture'])
     tree.links.new(vtf.outputs['VTF'], target)
+
+
+def _texture_chain(tree, image, vtf_name, target, y, flip_green=False, is_normal=False):
+    """Image → (flip green) → VTF output → the ``target`` VMT input."""
+    _vtf_output(tree, _image_texture(tree, image, (0, y), flip_green), vtf_name, target, y,
+                is_normal)
+
+
+def _flat_normal():
+    """32×32 packed flat tangent-space normal, for phong on a material without a normal map."""
+    image = bpy.data.images.get('sio_flat_normal')
+    if image is None or not image.get(IMAGE_TAG):
+        image = bpy.data.images.new('sio_flat_normal', SOLID_SIZE, SOLID_SIZE)
+        image[IMAGE_TAG] = True
+        image.colorspace_settings.name = 'Non-Color'
+        image.pixels.foreach_set([0.5, 0.5, 1.0, 1.0] * (SOLID_SIZE * SOLID_SIZE))
+        image.pack()  # generated pixels are lost on reload unless packed
+    return image
+
+
+def _resized(tree, socket, kind, size, location):
+    """``socket`` (a texture or channel output) resampled to ``size`` (width, height)."""
+    resize = _node(tree, 'SourceIOTextureResizeNode', location)
+    tree.links.new(socket, resize.inputs[kind])
+    resize.inputs['Width'].default_value, resize.inputs['Height'].default_value = size
+    return resize.outputs[kind]
+
+
+def phong_sources(row):
+    """``{'Roughness': (image, channel, value), 'Metalness': …}`` feeding PBR to Phong: the
+    row's baked image, else what :func:`scan.trace_scalar` finds (an image channel or a value)."""
+    sources = {}
+    for label, name, baked in (('Roughness', 'Roughness', row.roughness_image),
+                               ('Metalness', 'Metallic', row.metallic_image)):
+        image, channel, value, _ = trace_scalar(row.mat, name)
+        sources[label] = (baked, 'R', value) if baked is not None else (image, channel, value)
+    return sources
+
+
+def _build_phong(tree, row, name, material_dir, vmt, y):
+    """SourceIO's PBR to Phong between the material's roughness, metallic and normal map and the
+    VMT: its exponent texture becomes ``<name>_phong.vtf``, its normal (phong mask in alpha)
+    ``<name>_n.vtf``. Channels are resized to the normal map; without one a flat normal is
+    resized to the largest channel image (32×32 when the material has none)."""
+    sources = phong_sources(row)
+    images = [image for image, _, _ in sources.values() if image is not None]
+    size = (tuple(row.normal_image.size) if row.normal_image is not None
+            else max((tuple(i.size) for i in images), key=lambda s: s[0] * s[1],
+                     default=(SOLID_SIZE, SOLID_SIZE)))
+    if row.normal_image is not None:
+        normal = _image_texture(tree, row.normal_image, (-600, y - 220), row.flip_green)
+    else:
+        normal = _image_texture(tree, _flat_normal(), (-600, y - 220))
+        if size != (SOLID_SIZE, SOLID_SIZE):
+            normal = _resized(tree, normal, 'texture', size, (-300, y - 220))
+    phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330),
+                  exponent_mode=row.phong_exponent_mode, max_exponent=row.phong_max_exponent,
+                  dielectric_mask=row.phong_dielectric, mask_gloss_power=row.phong_mask_gloss_power)
+    tree.links.new(normal, phong.inputs['Normal'])
+    for index, (label, (image, channel, value)) in enumerate(sources.items()):
+        socket = phong.inputs[label]
+        socket.default_value = value
+        if image is None:
+            continue
+        row_y = y - 450 - index * 200
+        split = _node(tree, 'SourceIOTextureSplitChannelsNode', (-300, row_y))
+        tree.links.new(_image_texture(tree, image, (-600, row_y)), split.inputs['texture'])
+        channel_out = split.outputs[channel]
+        if tuple(image.size) != size:
+            channel_out = _resized(tree, channel_out, 'channel', size, (0, row_y))
+        tree.links.new(channel_out, socket)
+    _vtf_output(tree, phong.outputs['Normal'], vtf_path(material_dir, name, '_n'),
+                vmt.inputs['Normal texture'], y - 220, is_normal=True)
+    _vtf_output(tree, phong.outputs['Phong exponent'], vtf_path(material_dir, name, '_phong'),
+                vmt.inputs['Phong exponent texture'], y - 440)
+    vmt.phong, vmt.phong_boost, vmt.phong_tint = True, row.phong_boost, row.phong_tint
+    vmt.phong_albedo_tint = row.phong_albedo_tint
+    vmt.phong_fresnel_enabled, vmt.phong_fresnel_ranges = row.phong_fresnel, row.phong_fresnel_ranges
+    vmt.rimlight, vmt.rimlight_boost = row.rimlight, row.rimlight_boost
+    vmt.rimlight_exponent = row.rimlight_exponent
 
 
 EYE_SHADERS = ('EYES', 'EYEREFRACT')
@@ -165,6 +251,9 @@ def _build_material(tree, row, name, material_dir, y):
         return vmt  # iris, cornea and occlusion maps only; there is no base texture
     _texture_chain(tree, row.base_image or _solid_image(row), vtf_path(material_dir, name),
                    vmt.inputs['Base texture'], y)
+    if row.shader == 'VERTEXLIT' and row.phong:
+        _build_phong(tree, row, name, material_dir, vmt, y)
+        return vmt
     normal_input = vmt.inputs.get('Normal texture')
     if row.normal_image is not None and normal_input is not None:
         _texture_chain(tree, row.normal_image, vtf_path(material_dir, name, '_n'),
@@ -462,7 +551,7 @@ def build_tree(scene):
 
         # Materials in a band below the geometry.
         vmts = [_build_material(tree, material_rows[material], file_names[material],
-                                settings.material_dir, y - 400 - index * 500).outputs['Material']
+                                settings.material_dir, y - 400 - index * 900).outputs['Material']
                 for index, material in enumerate(used)]
         _link_in_order(tree, vmts, output.inputs['Materials'])
 

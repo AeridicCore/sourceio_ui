@@ -98,15 +98,89 @@ class BuildTest(unittest.TestCase):
             self.assertAlmostEqual(got, want, delta=1 / 255)
 
     def test_normal_chain(self):
+        self.material_row('body_female').phong = False
         tree = build_tree(self.scene)
-        vmt = next(n for n in tree.nodes if getattr(n, 'mat', None)
-                   and n.mat.name == 'body_female')
+        vmt = self.vmt(tree, 'body_female')
         vtf = vmt.inputs['Normal texture'].links[0].from_node
         self.assertEqual(vtf.vtf_name, 'models/test/body_female_n.vtf')
         self.assertTrue(vtf.is_normal)
         ops = vtf.inputs['Texture'].links[0].from_node
         self.assertEqual(ops.bl_idname, 'SourceIONormalOpsNode')
         self.assertTrue(ops.flip_green)
+        self.assertFalse(vmt.phong)
+
+    def material_row(self, name):
+        return next(r for r in self.settings.materials if r.mat.name == name)
+
+    def vmt(self, tree, name):
+        return next(n for n in tree.nodes if getattr(n, 'mat', None) and n.mat.name == name)
+
+    def asset(self, plan, suffix):
+        return next(data for path, data in plan.assets if path.as_posix().endswith(suffix))
+
+    def test_phong_is_on_by_default_through_pbr_to_phong(self):
+        tree = build_tree(self.scene)
+        vmt = self.vmt(tree, 'body_female')
+        normal_vtf = vmt.inputs['Normal texture'].links[0].from_node
+        exponent_vtf = vmt.inputs['Phong exponent texture'].links[0].from_node
+        phong = normal_vtf.inputs['Texture'].links[0].from_node
+        self.assertEqual(phong.bl_idname, 'SourceIOPBRToPhongNode')
+        self.assertEqual(exponent_vtf.inputs['Texture'].links[0].from_node, phong)
+        self.assertEqual((normal_vtf.vtf_name, exponent_vtf.vtf_name),
+                         ('models/test/body_female_n.vtf', 'models/test/body_female_phong.vtf'))
+        ops = phong.inputs['Normal'].links[0].from_node  # the normal map, green flipped
+        self.assertEqual((ops.bl_idname, ops.flip_green), ('SourceIONormalOpsNode', True))
+        self.assertAlmostEqual(phong.inputs['Roughness'].default_value, 0.5)  # Principled's value
+        plan = plan_model(tree.nodes[OUTPUT_NODE_NAME])
+        text = self.asset(plan, 'body_female.vmt').decode()
+        for key in ('$phong', '$phongexponenttexture', '$rimlight', '$bumpmap'):
+            self.assertIn(f'"{key}"', text)
+        self.asset(plan, 'body_female_phong.vtf')  # encoded
+
+    def test_phong_settings_reach_the_vmt(self):
+        row = self.material_row('body_female')
+        row.phong_boost, row.phong_exponent_mode, row.rimlight = 3.0, 'LINEAR', False
+        row.phong_fresnel, row.phong_fresnel_ranges = True, (0.1, 0.6, 1.2)
+        tree = build_tree(self.scene)
+        vmt = self.vmt(tree, 'body_female')
+        phong = vmt.inputs['Phong exponent texture'].links[0].from_node.inputs['Texture'].links[0].from_node
+        self.assertEqual(phong.exponent_mode, 'LINEAR')
+        text = self.asset(plan_model(tree.nodes[OUTPUT_NODE_NAME]), 'body_female.vmt').decode()
+        self.assertRegex(text, r'"\$phongboost"\s+"3"')
+        self.assertRegex(text, r'"\$phongfresnelranges"\s+"\[0\.1\d* 0\.6\d* 1\.2\d*\]"')
+        self.assertNotIn('$rimlight', text)
+
+    def test_phong_reads_a_roughness_channel_resized_to_the_normal_map(self):
+        material = self.s['materials']['body_female']
+        tree = material.node_tree
+        packed = bpy.data.images.new('body_ORM.png', 8, 8)  # the normal map is 4×4
+        tex = tree.nodes.new('ShaderNodeTexImage')
+        tex.image = packed
+        separate = tree.nodes.new('ShaderNodeSeparateColor')
+        tree.links.new(tex.outputs['Color'], separate.inputs['Color'])
+        tree.links.new(separate.outputs['Green'], fixtures.principled(material).inputs['Roughness'])
+        built = build_tree(self.scene)
+        phong = next(n for n in built.nodes if n.bl_idname == 'SourceIOPBRToPhongNode'
+                     and n.outputs['Normal'].links[0].to_node.vtf_name.startswith('models/test/body'))
+        resize = phong.inputs['Roughness'].links[0].from_node
+        self.assertEqual(resize.bl_idname, 'SourceIOTextureResizeNode')
+        self.assertEqual((resize.inputs['Width'].default_value, resize.inputs['Height'].default_value),
+                         (4, 4))
+        split = resize.inputs['channel'].links[0]
+        self.assertEqual((split.from_node.bl_idname, split.from_socket.name),
+                         ('SourceIOTextureSplitChannelsNode', 'G'))
+        self.assertIs(split.from_node.inputs['texture'].links[0].from_node.image, packed)
+        plan_model(built.nodes[OUTPUT_NODE_NAME])  # sizes line up: SourceIO raises otherwise
+
+    def test_phong_without_a_normal_map_uses_a_flat_one(self):
+        tree = build_tree(self.scene)
+        vmt = self.vmt(tree, 'shirt_loona')
+        phong = vmt.inputs['Normal texture'].links[0].from_node.inputs['Texture'].links[0].from_node
+        source = phong.inputs['Normal'].links[0].from_node
+        self.assertEqual(source.image.name, 'sio_flat_normal')
+        for got, want in zip(source.image.pixels[:4], (0.5, 0.5, 1.0, 1.0)):
+            self.assertAlmostEqual(got, want, delta=1 / 255)  # an 8-bit image: 128/255
+        plan_model(tree.nodes[OUTPUT_NODE_NAME])
 
     def test_flex_graph(self):
         tree = build_tree(self.scene)

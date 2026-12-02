@@ -144,6 +144,50 @@ def normal_layered(material):
     return len(_images(nodes)) != 1 or any(n.type in _ADJUSTING or n.type == 'BUMP' for n in nodes)
 
 
+_CHANNELS = {'Red': 'R', 'Green': 'G', 'Blue': 'B'}
+
+
+def _source(socket):
+    """The output socket feeding ``socket`` through reroutes, or ``None`` (unlinked or muted)."""
+    while socket.is_linked and not socket.links[0].is_muted:
+        source = socket.links[0].from_socket
+        if source.node.type != 'REROUTE':
+            return source
+        socket = source.node.inputs[0]
+    return None
+
+
+def trace_scalar(material, name):
+    """``(image, channel, value, layered)`` for the Principled input ``name`` (Roughness,
+    Metallic): an Image Texture (``'R'``, or ``'A'`` from its Alpha) or one channel of it through
+    Separate Color, else the input's value. ``layered``: something else feeds it (node groups,
+    math, several images), so only a bake can match Blender."""
+    principled = _principled(material)
+    if principled is None:
+        return None, 'R', {'Roughness': 0.5}.get(name, 0.0), False  # Principled's defaults
+    socket = principled.inputs[name]
+    value = float(socket.default_value)
+    source = _source(socket)
+    if source is None:
+        return None, 'R', value, False
+    node = source.node
+    if node.type == 'TEX_IMAGE' and node.image is not None:
+        return node.image, 'A' if source.name == 'Alpha' else 'R', value, False
+    if node.type == 'SEPARATE_COLOR' and node.mode == 'RGB' and source.name in _CHANNELS:
+        image_out = _source(node.inputs[0])
+        if (image_out is not None and image_out.node.type == 'TEX_IMAGE'
+                and image_out.node.image is not None and image_out.name == 'Color'):
+            return image_out.node.image, _CHANNELS[source.name], value, False
+    return None, 'R', value, True
+
+
+def needs_bake(material):
+    """Some channel the export reads can't be read as one image: base colour, normal,
+    roughness or metallic."""
+    return (trace_base(material)[2] or normal_layered(material)
+            or any(trace_scalar(material, name)[3] for name in ('Roughness', 'Metallic')))
+
+
 def _default_roles(objects):
     """MODEL for the body with most shape keys and any head; EYE for meshes made
     only of eye materials; SKIP for other meshes with eye materials (merged eyes)."""
@@ -287,13 +331,14 @@ def scan_scene(scene):
     for row in settings.materials:
         if row.shader not in row.bl_rna.properties['shader'].enum_items:
             row.shader = 'VERTEXLIT'  # Teeth, removed (broken in SFM), in an older file
+        row.needs_check = needs_bake(row.mat)  # also flags rows scanned before roughness counted
     for material in materials:
         if material in known:
             continue
         row = settings.materials.add()
         row.mat = material
-        row.base_image, row.base_color, row.needs_check = trace_base(material)
-        row.needs_check |= normal_layered(material)
+        row.base_image, row.base_color, _ = trace_base(material)
+        row.needs_check = needs_bake(material)
         row.normal_image, row.flip_green = trace_normal(material)
         row.shader = _default_shader(material)  # after tracing: Eyes moves the image to iris
 

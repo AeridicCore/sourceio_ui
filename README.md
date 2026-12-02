@@ -116,12 +116,35 @@ How each material looks in SFM.
 | **Base texture** | The colour texture SFM uses. Found for you by **Scan scene**. |
 | **Normal map** | The bumps texture. Found for you. |
 | **Flip green** | Turn on if the bumps look inside-out in SFM. |
-| ⚠ warning triangle | This material is made of several layered textures, which SFM can't read. Only the first texture would be used, so bake it. |
+| ⚠ warning triangle | This material is made of several layered textures (colour, normal, roughness or metallic), which SFM can't read. Bake it. |
 | **Bake textures** / **Bake again** | Bakes the selected material's layers into one texture. |
 | **Bake all layered** | Bakes every material with a warning triangle in one go. |
 
 Baking saves your .blend first, never changes your objects or materials, and
 leaves no empty or black areas in the texture.
+
+**Phong** (every VertexLitGeneric material has one, switched on) gives the
+material shiny highlights in SFM. It's made from the material's Roughness,
+Metallic and normal map, the way SourceIO's *PBR to Phong* node does it. The
+top lines say where Roughness and Metallic come from; if one says *layered*,
+press **Bake textures**.
+
+![Phong settings](docs/images/phong.png)
+
+| Setting | What it does |
+|---|---|
+| **Phong** checkbox | Turns the highlights on or off for this material. |
+| **Exponent** | How roughness becomes highlight size. *GGX matched* looks closest to Blender. |
+| **Max exponent** | How sharp the highlight gets on perfectly smooth areas. |
+| **Non-metal** | How strong the highlight is on non-metal areas (metal is always full). |
+| **Rough dimming** | How much rough areas dim the highlight. 0 doesn't dim at all. |
+| **Boost** | Overall highlight brightness. |
+| **Tint** | Highlight colour. |
+| **Tint by base colour** | Metal areas take their highlight colour from the texture. |
+| **Fresnel ranges** | Highlight strength facing you, at the side and at the edge. |
+| **Rim light** / **Rim boost** / **Rim exponent** | A light edge around the silhouette: its brightness and thickness (higher is thinner). |
+
+Changed a setting? Press **Build nodes** again.
 
 ### Eyes
 

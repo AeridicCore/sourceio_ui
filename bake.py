@@ -1,9 +1,10 @@
 """Layered material textures (Ucupaint and other node stacks) baked into the images the export uses.
 
 The export takes one image per channel; a material made of layers has many. Baking renders the
-material's own result into one image per layered channel: Base Color through an emission copy of
-the material (exact colour, as the iris bake does) and the normal as a tangent-space Normal bake.
-Everything runs on temporary copies in a temporary scene, so the user's data is unchanged.
+material's own result into one image per layered channel: Base Color, Roughness and Metallic
+through an emission copy of the material (exact values, as the iris bake does) and the normal as a
+tangent-space Normal bake. Everything runs on temporary copies in a temporary scene, so the user's
+data is unchanged.
 """
 
 import bmesh
@@ -12,7 +13,7 @@ import numpy as np
 
 from .eyes import _emit_base_colour, _rest_pose, fill_outside
 from .build import EYE_SHADERS
-from .scan import _images, _principled, _upstream, normal_layered, trace_base
+from .scan import _images, _principled, _upstream, normal_layered, trace_base, trace_scalar
 
 #: Custom property marking images this add-on baked (the only ones it rewrites).
 BAKE_TAG = 'sio_bake'
@@ -24,6 +25,21 @@ def _channel_size(material, socket_name):
     """Largest image feeding the Principled input ``socket_name``, else :data:`DEFAULT_SIZE`."""
     images = _images(_upstream(_principled(material).inputs[socket_name]))
     return max((max(image.size) for image in images), default=0) or DEFAULT_SIZE
+
+
+def _emit_input(material, name):
+    """Rewire ``material`` (a temporary copy) to emit what feeds its Principled input ``name``
+    (a grey value for Roughness and Metallic)."""
+    tree = material.node_tree
+    output = next(n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
+    emission = tree.nodes.new('ShaderNodeEmission')
+    tree.links.new(_principled(material).inputs[name].links[0].from_socket, emission.inputs['Color'])
+    tree.links.new(emission.outputs['Emission'], output.inputs['Surface'])
+
+
+#: Layered scalar channels: (Principled input, row image property, baked image suffix).
+_SCALARS = (('Roughness', 'roughness_image', '_baked_rough'),
+            ('Metallic', 'metallic_image', '_baked_metal'))
 
 
 def _bake_image(current, name, size, non_color):
@@ -120,17 +136,20 @@ def bake_material(scene, row):
     """Bake the layered channels of a material row and make them its textures.
 
     Base Color when it is layered (``trace_base``), the normal when it is layered
-    (:func:`scan.normal_layered`; Blender bakes OpenGL normals, so Flip green is turned on). Bakes
-    on the exported meshes using the material, at rest pose with modifiers applied, into packed
-    images ``<material>_baked`` / ``<material>_baked_n`` sized like the largest layer. Raises
-    ``RuntimeError`` without a mesh to bake on; nothing is left behind on failure.
+    (:func:`scan.normal_layered`; Blender bakes OpenGL normals, so Flip green is turned on), and
+    Roughness / Metallic when they are layered (:func:`scan.trace_scalar`; they feed PBR to Phong).
+    Bakes on the exported meshes using the material, at rest pose with modifiers applied, into
+    packed images ``<material>_baked`` / ``_baked_n`` / ``_baked_rough`` / ``_baked_metal`` sized
+    like the largest layer. Raises ``RuntimeError`` without a mesh to bake on; nothing is left
+    behind on failure.
     """
     settings, material = scene.sio_character, row.mat
     base, normal = trace_base(material)[2], normal_layered(material)
-    if not (base or normal):
-        raise RuntimeError(f'{material.name} has no layered colour or normal to bake')
+    scalars = [item for item in _SCALARS if trace_scalar(material, item[0])[3]]
+    if not (base or normal or scalars):
+        raise RuntimeError(f'{material.name} has no layered colour, normal, roughness or metallic to bake')
     objects = _exported_users(settings, material)
-    created, meshes, temp_objects, copies = [], [], [], []
+    created, meshes, temp_objects, copies, baked = [], [], [], [], {}
     bake_scene = None
     try:
         with _rest_pose(settings.rig):
@@ -154,14 +173,22 @@ def bake_material(scene, row):
             copies.append(material.copy())
             _emit_base_colour(copies[-1])
             _bake(bake_scene, temp_objects, copies[-1], image, 'EMIT')
-            base = image
+            baked['base_image'] = image
         if normal:
             image, new = _bake_image(row.normal_image, f'{material.name}_baked_n',
                                      _channel_size(material, 'Normal'), non_color=True)
             created += [image] if new else []
             copies.append(material.copy())
             _bake(bake_scene, temp_objects, copies[-1], image, 'NORMAL')
-            normal = image
+            baked['normal_image'] = image
+        for socket_name, attribute, suffix in scalars:
+            image, new = _bake_image(getattr(row, attribute), material.name + suffix,
+                                     _channel_size(material, socket_name), non_color=True)
+            created += [image] if new else []
+            copies.append(material.copy())
+            _emit_input(copies[-1], socket_name)
+            _bake(bake_scene, temp_objects, copies[-1], image, 'EMIT')
+            baked[attribute] = image
     except Exception:
         for image in created:
             bpy.data.images.remove(image)
@@ -175,17 +202,18 @@ def bake_material(scene, row):
             bpy.data.meshes.remove(mesh)
         for copy in copies:
             bpy.data.materials.remove(copy)
-    if base:
-        base.pack()
-        row.base_image = base
+    for attribute, image in baked.items():
+        image.pack()
+        setattr(row, attribute, image)
     if normal:
-        normal.pack()
-        row.normal_image, row.flip_green = normal, True
+        row.flip_green = True
 
 
 def is_baked(row):
     """The row's textures come from :func:`bake_material`."""
-    return any(image is not None and image.get(BAKE_TAG) for image in (row.base_image, row.normal_image))
+    return any(image is not None and image.get(BAKE_TAG)
+               for image in (row.base_image, row.normal_image, row.roughness_image,
+                             row.metallic_image))
 
 
 def layered_rows(settings):
@@ -196,8 +224,8 @@ def layered_rows(settings):
 
 
 class SCB_OT_BakeMaterial(bpy.types.Operator):
-    """Bake the material's layered colour and normal into the textures the export uses
-    (saves the file first; press again after editing the layers)"""
+    """Bake the material's layered colour, normal, roughness and metallic into the textures the
+    export uses (saves the file first; press again after editing the layers)"""
     bl_idname = 'sio_character.bake_material'
     bl_label = 'Bake textures'
     bl_options = {'REGISTER', 'UNDO'}

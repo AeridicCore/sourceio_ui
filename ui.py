@@ -13,7 +13,7 @@ from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_con
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
-from .scan import (assign_to_bodygroup, mesh_shapes, remove_bodygroup,
+from .scan import (assign_to_bodygroup, mesh_shapes, remove_bodygroup, trace_scalar,
                    split_into_own_bodygroup, unique_bodygroup_name)
 
 _LIST_PREVIEW = 5
@@ -471,6 +471,47 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
                                'first image is exported', icon='ERROR')
             col.operator('sio_character.bake_material', text='Bake again' if baked else 'Bake textures',
                          icon='RENDER_STILL').material_name = row.mat.name
+        if row.shader == 'VERTEXLIT':
+            _draw_phong(layout, row)
+
+
+def _phong_source(row, name, baked):
+    """``(text, icon)`` saying where PBR to Phong reads ``name`` (Roughness, Metallic) from."""
+    image, channel, value, layered = trace_scalar(row.mat, name)
+    if baked is not None:
+        return f'{name}: {baked.name} (baked)', 'CHECKMARK'
+    if image is not None:
+        return f'{name}: {image.name} ({channel})', 'IMAGE_DATA'
+    if layered:
+        return f'{name}: layered, press Bake textures ({value:.2f} until then)', 'ERROR'
+    return f'{name}: {value:.2f}', 'DOT'
+
+
+def _draw_phong(layout, row):
+    """The material's Phong settings: PBR to Phong, then the VMT's $phong values."""
+    header, body = layout.panel(f'sio_phong_{row.mat.name}', default_closed=False)
+    header.prop(row, 'phong')
+    if body is None or not row.phong:
+        return
+    for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
+        text, icon = _phong_source(row, name, baked)
+        body.label(text=text, icon=icon)
+    if row.normal_image is None:
+        body.label(text='No normal map: a flat one is used', icon='INFO')
+    col = body.column()
+    col.use_property_split = True
+    col.use_property_decorate = False
+    for name in ('phong_exponent_mode', 'phong_max_exponent', 'phong_dielectric',
+                 'phong_mask_gloss_power', 'phong_boost', 'phong_tint', 'phong_albedo_tint',
+                 'phong_fresnel'):
+        if name != 'phong_max_exponent' or row.phong_exponent_mode == 'PHYSICAL':
+            col.prop(row, name)
+    if row.phong_fresnel:
+        col.prop(row, 'phong_fresnel_ranges')
+    col.prop(row, 'rimlight')
+    if row.rimlight:
+        col.prop(row, 'rimlight_boost')
+        col.prop(row, 'rimlight_exponent')
 
 
 def _eye_rows(settings):

@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "sourceio_ui"
-version = "0.16.0"
+version = "0.17.0"
 name = "SourceIO UI"
 tagline = "Scan a rigged character and build its SourceIO SFM export nodes"
 maintainer = "aeridiccore"

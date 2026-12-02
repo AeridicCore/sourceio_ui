@@ -202,6 +202,26 @@ class BakeMaterialTest(unittest.TestCase):
                          ('skin_baked', 'cloth_baked'))
         self.assertNotIn('unused_baked', bpy.data.images)
 
+    def test_bakes_layered_roughness_for_phong(self):
+        # Only the roughness is layered (a Math node): only it is baked, into a Non-Color image.
+        material = fixtures.color_material('glossy', BLUE)
+        tree, principled = material.node_tree, fixtures.principled(material)
+        math = tree.nodes.new('ShaderNodeMath')
+        math.operation, math.inputs[0].default_value, math.inputs[1].default_value = 'MULTIPLY', 0.8, 0.5
+        tree.links.new(math.outputs[0], principled.inputs['Roughness'])
+        quad('ReVAmped_glossy_x', self.s['rig'], material)
+        scan_scene(self.scene)
+        row = next(r for r in self.settings.materials if r.mat == material)
+        self.assertTrue(row.needs_check)
+        bake_material(self.scene, row)
+        image = row.roughness_image
+        self.assertEqual(image.name, 'glossy_baked_rough')
+        self.assertEqual(image.colorspace_settings.name, 'Non-Color')
+        self.assertTrue(image.packed_file)
+        self.assertAlmostEqual(texel(image, 8, 8)[0], 0.4, delta=2 / 255)
+        self.assertIsNone(row.metallic_image)
+        self.assertNotIn('glossy_baked', bpy.data.images)  # the base colour isn't layered
+
 
 if __name__ == '__main__':
     unittest.main()
