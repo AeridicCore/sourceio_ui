@@ -110,7 +110,7 @@ def _bake(scene, objects, material, image, kind, label):
     ``label`` names it in the System Console (``'body_female: normal'``).
 
     The image starts fully transparent and is baked with no margin. Afterwards every pixel no face
-    covers takes the colour of the nearby baked ones (:func:`eyes.fill_outside`, as the iris bake
+    covers takes the colour of the nearest baked one (:func:`eyes.fill_outside`, as the iris bake
     does), so seams and the space between UV islands carry the surface colour, not a margin and
     black.
     """

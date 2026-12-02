@@ -268,41 +268,69 @@ def _iris_image(material_row, resolution):
     return image
 
 
-def _pull_push(rgb, known):
-    """``rgb`` (H×W×3) with the pixels outside ``known`` filled from the known ones: average the
-    known pixels into a half-size copy (pull), fill that copy the same way, then give each hole
-    the value of its pixel in the copy (push). One pass per halving, so the cost stays linear in
-    the pixel count however wide the gaps are; holes next to known pixels take their average."""
-    if known.all():
-        return rgb
+#: The nearest-colour fill runs on a grid at most this wide (blocks of a bigger image averaged).
+_FILL_GRID = 1024
+
+
+def _nearest(rgb, known):
+    """``rgb`` (H×W×3) where every pixel outside ``known`` takes the colour of the nearest known
+    pixel. Jump flooding: each pixel keeps the nearest known pixel found so far and checks its 8
+    neighbours at steps of half the size, a quarter, …, 1 (and 1 once more), so about
+    log2(size) passes whatever the gaps."""
     h, w = known.shape
-    even_h, even_w = h + h % 2, w + w % 2  # odd sizes: pad with unknown pixels
-    weighted = np.zeros((even_h, even_w, 3), np.float32)
-    weighted[:h, :w] = rgb * known[..., None]
-    weights = np.zeros((even_h, even_w), np.float32)
-    weights[:h, :w] = known
-    sums = weighted.reshape(even_h // 2, 2, even_w // 2, 2, 3).sum(axis=(1, 3))
-    counts = weights.reshape(even_h // 2, 2, even_w // 2, 2).sum(axis=(1, 3))
-    coarse_known = counts > 0
-    coarse = np.zeros_like(sums)
-    coarse[coarse_known] = sums[coarse_known] / counts[coarse_known, None]
-    coarse = _pull_push(coarse, coarse_known)
-    filled = rgb.copy()
-    holes = ~known
-    filled[holes] = coarse.repeat(2, axis=0).repeat(2, axis=1)[:h, :w][holes]
-    return filled
+    far = np.int32(1 << 14)
+    ys, xs = np.indices((h, w), dtype=np.int32)
+    sy, sx = np.where(known, ys, far), np.where(known, xs, far)
+    best = np.where(known, 0, np.int32(2 * 16384 * 16384 - 1)).astype(np.int32)
+    steps, step = [], 1 << max(h, w).bit_length()
+    while step > 1:
+        step //= 2
+        steps.append(step)
+    for step in steps + [1]:
+        for dy in (-step, 0, step):
+            for dx in (-step, 0, step):
+                y0, y1, x0, x1 = max(0, -dy), h - max(0, dy), max(0, -dx), w - max(0, dx)
+                if (dy == 0 and dx == 0) or y0 >= y1 or x0 >= x1:
+                    continue
+                cy = sy[y0 + dy:y1 + dy, x0 + dx:x1 + dx]  # the neighbour's nearest known pixel
+                cx = sx[y0 + dy:y1 + dy, x0 + dx:x1 + dx]
+                d = (cy - ys[y0:y1, x0:x1]) ** 2 + (cx - xs[y0:y1, x0:x1]) ** 2
+                region = best[y0:y1, x0:x1]
+                better = d < region
+                region[better] = d[better]
+                sy[y0:y1, x0:x1][better] = cy[better]
+                sx[y0:y1, x0:x1][better] = cx[better]
+    return rgb[sy, sx]
 
 
 def fill_outside(pixels, size):
     """RGBA ``pixels`` with every see-through pixel given the colour of the
-    nearby fully opaque pixels (:func:`_pull_push`); all pixels end opaque. The
+    nearest fully opaque one (:func:`_nearest`); all pixels end opaque. The
     antialiased rim is refilled too: its partly covered pixels come out too
-    bright from the render."""
+    bright from the render. Images wider than :data:`_FILL_GRID` are filled on a
+    grid of block averages of their opaque pixels, so empty space takes the
+    nearest island's colour in blocks of at most size / 1024 pixels."""
     rgba = np.asarray(pixels, dtype=np.float32).reshape(size, size, 4).copy()
     known = rgba[..., 3] >= 1.0
     if not known.any():
         return rgba.ravel()
-    rgba[..., :3] = _pull_push(rgba[..., :3], known)
+    rgb = rgba[..., :3]
+    block = max(1, -(-size // _FILL_GRID))
+    if block == 1:
+        filled = _nearest(rgb, known)
+    else:
+        grid = -(-size // block)
+        weighted = np.zeros((grid * block, grid * block, 3), np.float32)
+        weighted[:size, :size] = rgb * known[..., None]
+        weights = np.zeros((grid * block, grid * block), np.float32)
+        weights[:size, :size] = known
+        sums = weighted.reshape(grid, block, grid, block, 3).sum(axis=(1, 3))
+        counts = weights.reshape(grid, block, grid, block).sum(axis=(1, 3))
+        grid_known = counts > 0
+        colours = np.zeros_like(sums)
+        colours[grid_known] = sums[grid_known] / counts[grid_known, None]
+        filled = _nearest(colours, grid_known).repeat(block, axis=0).repeat(block, axis=1)[:size, :size]
+    rgba[..., :3] = np.where(known[..., None], rgb, filled)
     rgba[..., 3] = 1.0
     return rgba.ravel()
 

@@ -118,8 +118,8 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
   `<material>_baked_rough` and `<material>_baked_metal`. The first two become
   the material's Base texture and Normal map; the others feed Phong.
 - No transparent or black areas: everything outside the UV islands takes the
-  colour of the baked pixels near it (a pull-push fill: averages of the baked
-  pixels at halving sizes, about 4 s for a 4096² texture), as in the eye bake.
+  colour of the nearest baked pixel (a jump-flood fill, on a grid at most 1024
+  wide: about 2.5 s for a 4096² texture), as in the eye bake.
 - Each texture is announced in the System Console (`SourceIO UI: baking
   body_female: normal (4096×4096) on the GPU`). **Bake all layered** bakes one
   material at a time and shows which in the status bar; **Esc** stops it after

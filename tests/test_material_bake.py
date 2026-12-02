@@ -3,9 +3,11 @@
 import unittest
 
 import bpy
+import numpy as np
 
 from sourceio_ui.bake import bake_material, layered_rows
 from sourceio_ui.build import linear_to_srgb
+from sourceio_ui.eyes import fill_outside
 from sourceio_ui.scan import normal_layered, scan_scene, trace_base
 from sourceio_ui.tests import fixtures
 
@@ -221,6 +223,22 @@ class BakeMaterialTest(unittest.TestCase):
         self.assertAlmostEqual(texel(image, 8, 8)[0], 0.4, delta=2 / 255)
         self.assertIsNone(row.metallic_image)
         self.assertNotIn('glossy_baked', bpy.data.images)  # the base colour isn't layered
+
+
+class FillOutsideTest(unittest.TestCase):
+    def test_empty_space_takes_the_nearest_island_colour(self):
+        # A white island with a red core: everything outside it ends up white, at 2048 (filled on
+        # a coarser grid) as at 256, never an average that mixes the red in.
+        for size in (256, 2048):
+            rgba = np.zeros((size, size, 4), np.float32)
+            third = size // 3
+            rgba[third:2 * third, third:2 * third] = (1.0, 1.0, 1.0, 1.0)
+            middle = size // 2
+            rgba[middle - 8:middle + 8, middle - 8:middle + 8] = (1.0, 0.0, 0.0, 1.0)
+            out = fill_outside(rgba.ravel(), size).reshape(size, size, 4)
+            np.testing.assert_array_equal(out[..., 3], 1.0)
+            np.testing.assert_array_equal(out[:third, :, :3], 1.0)  # the empty band above it
+            np.testing.assert_array_equal(out[middle - 8:middle + 8, middle - 8:middle + 8, 1], 0.0)
 
 
 if __name__ == '__main__':
