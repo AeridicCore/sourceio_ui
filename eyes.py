@@ -268,28 +268,41 @@ def _iris_image(material_row, resolution):
     return image
 
 
+def _pull_push(rgb, known):
+    """``rgb`` (H×W×3) with the pixels outside ``known`` filled from the known ones: average the
+    known pixels into a half-size copy (pull), fill that copy the same way, then give each hole
+    the value of its pixel in the copy (push). One pass per halving, so the cost stays linear in
+    the pixel count however wide the gaps are; holes next to known pixels take their average."""
+    if known.all():
+        return rgb
+    h, w = known.shape
+    even_h, even_w = h + h % 2, w + w % 2  # odd sizes: pad with unknown pixels
+    weighted = np.zeros((even_h, even_w, 3), np.float32)
+    weighted[:h, :w] = rgb * known[..., None]
+    weights = np.zeros((even_h, even_w), np.float32)
+    weights[:h, :w] = known
+    sums = weighted.reshape(even_h // 2, 2, even_w // 2, 2, 3).sum(axis=(1, 3))
+    counts = weights.reshape(even_h // 2, 2, even_w // 2, 2).sum(axis=(1, 3))
+    coarse_known = counts > 0
+    coarse = np.zeros_like(sums)
+    coarse[coarse_known] = sums[coarse_known] / counts[coarse_known, None]
+    coarse = _pull_push(coarse, coarse_known)
+    filled = rgb.copy()
+    holes = ~known
+    filled[holes] = coarse.repeat(2, axis=0).repeat(2, axis=1)[:h, :w][holes]
+    return filled
+
+
 def fill_outside(pixels, size):
     """RGBA ``pixels`` with every see-through pixel given the colour of the
-    nearest fully opaque edge, grown outward ring by ring; all pixels end
-    opaque. The antialiased rim is refilled too: its partly covered pixels
-    come out too bright from the render."""
+    nearby fully opaque pixels (:func:`_pull_push`); all pixels end opaque. The
+    antialiased rim is refilled too: its partly covered pixels come out too
+    bright from the render."""
     rgba = np.asarray(pixels, dtype=np.float32).reshape(size, size, 4).copy()
     known = rgba[..., 3] >= 1.0
     if not known.any():
         return rgba.ravel()
-    rgb = rgba[..., :3] * known[..., None]
-    while not known.all():
-        total = np.zeros_like(rgb)
-        count = np.zeros(known.shape, dtype=np.float32)
-        padded_rgb = np.pad(rgb, ((1, 1), (1, 1), (0, 0)))
-        padded_known = np.pad(known, 1).astype(np.float32)
-        for dy, dx in ((0, 1), (2, 1), (1, 0), (1, 2)):  # up, down, left, right
-            total += padded_rgb[dy:dy + size, dx:dx + size]
-            count += padded_known[dy:dy + size, dx:dx + size]
-        grow = ~known & (count > 0)
-        rgb[grow] = total[grow] / count[grow, None]
-        known |= grow
-    rgba[..., :3] = rgb
+    rgba[..., :3] = _pull_push(rgba[..., :3], known)
     rgba[..., 3] = 1.0
     return rgba.ravel()
 

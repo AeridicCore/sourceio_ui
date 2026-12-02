@@ -118,7 +118,12 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
   `<material>_baked_rough` and `<material>_baked_metal`. The first two become
   the material's Base texture and Normal map; the others feed Phong.
 - No transparent or black areas: everything outside the UV islands takes the
-  nearest baked colour, as in the eye bake.
+  colour of the baked pixels near it (a pull-push fill: averages of the baked
+  pixels at halving sizes, about 4 s for a 4096² texture), as in the eye bake.
+- Each texture is announced in the System Console (`SourceIO UI: baking
+  body_female: normal (4096×4096) on the GPU`). **Bake all layered** bakes one
+  material at a time and shows which in the status bar; **Esc** stops it after
+  the current material, keeping what's baked.
 - On the GPU when Cycles has one enabled (Preferences › System › Cycles Render
   Devices), whatever the scene's Device setting; otherwise on the CPU.
 - The .blend is saved first. Your objects and materials are not changed.

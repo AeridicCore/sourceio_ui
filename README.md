@@ -121,7 +121,10 @@ How each material looks in SFM.
 | **Bake all layered** | Bakes every material with a warning triangle in one go. |
 
 Baking saves your .blend first, never changes your objects or materials, and
-leaves no empty or black areas in the texture.
+leaves no empty or black areas in the texture. While **Bake all layered**
+runs, the status bar at the bottom shows which material it's on, and **Esc**
+stops it after that material. Blender doesn't respond while a material bakes;
+**Window › Toggle System Console** shows each texture as it's baked.
 
 **Phong** (every VertexLitGeneric material has one, switched on) gives the
 material shiny highlights in SFM. It's made from the material's Roughness,
