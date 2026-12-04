@@ -139,12 +139,12 @@ press **Bake textures**.
 | **Phong** checkbox | Turns the highlights on or off for this material. |
 | **Exponent** | How roughness becomes highlight size. *GGX matched* looks closest to Blender. |
 | **Max exponent** | How sharp the highlight gets on perfectly smooth areas. |
-| **Non-metal** | How strong the highlight is on non-metal areas (metal is always full). |
+| **Non-metal** | How strong the highlight is on non-metal areas. Metal is always full strength, coloured by the texture. |
+| **Metal diffuse** | How much ordinary lighting metal areas keep. Lower looks more like bare metal; there's no reflection map, so 0 is black. |
 | **Rough dimming** | How much rough areas dim the highlight. 0 doesn't dim at all. |
 | **Boost** | Overall highlight brightness. |
-| **Tint** | Highlight colour. |
-| **Tint by base colour** | Metal areas take their highlight colour from the texture. |
-| **Fresnel ranges** | Highlight strength facing you, at the side and at the edge. |
+| **Tint** | Highlight colour. Any colour but white replaces metal's texture-coloured highlight. |
+| **Custom Fresnel** | Off: highlight strength by view angle comes from how metallic the material is. On: you set it facing you, at the side and at the edge. |
 | **Rim light** / **Rim boost** / **Rim exponent** | A light edge around the silhouette: its brightness and thickness (higher is thinner). |
 
 Changed a setting? Press **Build nodes** again.

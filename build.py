@@ -9,6 +9,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import PurePosixPath
 
 import bpy
+import numpy as np
 from mathutils import Vector
 
 from .eyes import (eye_centre, eye_side, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
@@ -192,12 +193,95 @@ def phong_sources(row):
     return sources
 
 
-def _build_phong(tree, row, name, material_dir, vmt, y):
+#: Reflectance of non-metals facing the camera (Schlick F0).
+DIELECTRIC_F0 = 0.04
+#: Pixels per side :func:`mean_f0` samples.
+F0_SAMPLES = 64
+
+
+def _thumbnail(image):
+    """``image``'s pixels as an (F0_SAMPLES, F0_SAMPLES, 4) float array, nearest-sampled.
+    Reads the pixels themselves: a copy of a generated or unsaved image loses its edits."""
+    width, height = image.size
+    pixels = np.empty(width * height * 4, np.float32)
+    image.pixels.foreach_get(pixels)
+    rows = np.linspace(0, height - 1, F0_SAMPLES).astype(int)
+    columns = np.linspace(0, width - 1, F0_SAMPLES).astype(int)
+    return pixels.reshape(height, width, 4)[np.ix_(rows, columns)], image.is_float
+
+
+def mean_f0(row, base, metal):
+    """Average reflectance of the material facing the camera: Schlick F0 per pixel, 0.04 for
+    non-metal and the base colour's linear luminance for metal, mixed by the metalness.
+    ``base`` is the exported base image (``None``: the row's solid colour), ``metal`` the
+    ``(image, channel, value)`` metalness source."""
+    if base is None:
+        rgb = np.array(row.base_color[:3], np.float32)
+    else:
+        pixels, is_float = _thumbnail(base)
+        rgb = pixels[..., :3]
+        if not is_float:  # 8-bit colour images hold sRGB values
+            rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    albedo = rgb @ np.array((0.2126, 0.7152, 0.0722), np.float32)
+    image, channel, value = metal
+    metalness = value if image is None else _thumbnail(image)[0][..., 'RGBA'.index(channel)]
+    return float(np.mean(DIELECTRIC_F0 + (albedo - DIELECTRIC_F0) * np.clip(metalness, 0.0, 1.0)))
+
+
+def fresnel_ranges(f0):
+    """``$phongfresnelranges`` for a material of reflectance ``f0``: Schlick's curve relative to
+    facing the camera. Source's low/mid/high sit where (1 - N·V)² is 0, 0.5 and 1, so the mid
+    value uses (1 - N·V)^5 = 0.5^2.5; the phong mask already carries F0 itself."""
+    f0 = min(max(f0, DIELECTRIC_F0), 1.0)
+    return (1.0, round((f0 + (1.0 - f0) * 0.5 ** 2.5) / f0, 3), round(1.0 / f0, 3))
+
+
+def _channel(tree, image, channel, size, location):
+    """``channel`` of ``image`` through Split Channels, resized to ``size`` when it differs."""
+    x, y = location
+    split = _node(tree, 'SourceIOTextureSplitChannelsNode', (x, y))
+    tree.links.new(_image_texture(tree, image, (x - 300, y)), split.inputs['texture'])
+    output = split.outputs[channel]
+    if tuple(image.size) != size:
+        output = _resized(tree, output, 'channel', size, (x + 300, y))
+    return output
+
+
+def _metal_base(tree, base, metal, vtf_name, target, y):
+    """The base texture with the metalness in its alpha (for ``$blendtintbybasealpha``)."""
+    split = _node(tree, 'SourceIOTextureSplitChannelsNode', (-300, y))
+    tree.links.new(_image_texture(tree, base, (-600, y)), split.inputs['texture'])
+    combine = _node(tree, 'SourceIOTextureCombineChannelsNode', (300, y))
+    for name in 'RGB':
+        tree.links.new(split.outputs[name], combine.inputs[name])
+    image, channel, value = metal
+    if image is None:
+        combine.inputs['A'].default_value = value
+    else:
+        tree.links.new(_channel(tree, image, channel, tuple(base.size), (-300, y + 250)),
+                       combine.inputs['A'])
+    _vtf_output(tree, combine.outputs['texture'], vtf_name, target, y)
+
+
+def _build_phong(tree, row, name, material_dir, vmt, base, y):
     """SourceIO's PBR to Phong between the material's roughness, metallic and normal map and the
     VMT: its exponent texture becomes ``<name>_phong.vtf``, its normal (phong mask in alpha)
     ``<name>_n.vtf``. Channels are resized to the normal map; without one a flat normal is
-    resized to the largest channel image (32×32 when the material has none)."""
+    resized to the largest channel image (32×32 when the material has none).
+
+    Metal (any metalness) also goes into the base alpha with ``$blendtintbybasealpha``, so
+    ``$color2`` darkens only its diffuse while ``$phongalbedotint`` tints its highlight with the
+    untinted base. ``$phongfresnelranges`` follows the material's mean F0 unless set by hand."""
     sources = phong_sources(row)
+    base_image = base or _solid_image(row)
+    base_vtf = vtf_path(material_dir, name)
+    metal = sources['Metalness']
+    if metal[0] is not None or metal[2] > 0.0:
+        _metal_base(tree, base_image, metal, base_vtf, vmt.inputs['Base texture'], y)
+        vmt.blend_tint_by_base_alpha = True
+        vmt.color = (row.phong_metal_diffuse,) * 3
+    else:
+        _texture_chain(tree, base_image, base_vtf, vmt.inputs['Base texture'], y)
     images = [image for image, _, _ in sources.values() if image is not None]
     size = (tuple(row.normal_image.size) if row.normal_image is not None
             else max((tuple(i.size) for i in images), key=lambda s: s[0] * s[1],
@@ -215,22 +299,19 @@ def _build_phong(tree, row, name, material_dir, vmt, y):
     for index, (label, (image, channel, value)) in enumerate(sources.items()):
         socket = phong.inputs[label]
         socket.default_value = value
-        if image is None:
-            continue
-        row_y = y - 450 - index * 200
-        split = _node(tree, 'SourceIOTextureSplitChannelsNode', (-300, row_y))
-        tree.links.new(_image_texture(tree, image, (-600, row_y)), split.inputs['texture'])
-        channel_out = split.outputs[channel]
-        if tuple(image.size) != size:
-            channel_out = _resized(tree, channel_out, 'channel', size, (0, row_y))
-        tree.links.new(channel_out, socket)
+        if image is not None:
+            tree.links.new(_channel(tree, image, channel, size, (-300, y - 450 - index * 200)),
+                           socket)
     _vtf_output(tree, phong.outputs['Normal'], vtf_path(material_dir, name, '_n'),
                 vmt.inputs['Normal texture'], y - 220, is_normal=True)
     _vtf_output(tree, phong.outputs['Phong exponent'], vtf_path(material_dir, name, '_phong'),
                 vmt.inputs['Phong exponent texture'], y - 440)
     vmt.phong, vmt.phong_boost, vmt.phong_tint = True, row.phong_boost, row.phong_tint
-    vmt.phong_albedo_tint = row.phong_albedo_tint
-    vmt.phong_fresnel_enabled, vmt.phong_fresnel_ranges = row.phong_fresnel, row.phong_fresnel_ranges
+    # Harmless on non-metal (the exponent texture's G is the metalness); $phongtint overrides it.
+    vmt.phong_albedo_tint = tuple(row.phong_tint) == (1.0, 1.0, 1.0)
+    vmt.phong_fresnel_enabled = True
+    vmt.phong_fresnel_ranges = (row.phong_fresnel_ranges if row.phong_fresnel
+                                else fresnel_ranges(mean_f0(row, base, metal)))
     vmt.rimlight, vmt.rimlight_boost = row.rimlight, row.rimlight_boost
     vmt.rimlight_exponent = row.rimlight_exponent
 
@@ -249,11 +330,11 @@ def _build_material(tree, row, name, material_dir, y):
                        vmt.inputs['Iris texture'], y - 220)
     if row.shader == 'EYEREFRACT':
         return vmt  # iris, cornea and occlusion maps only; there is no base texture
+    if row.shader == 'VERTEXLIT' and row.phong:
+        _build_phong(tree, row, name, material_dir, vmt, row.base_image, y)
+        return vmt
     _texture_chain(tree, row.base_image or _solid_image(row), vtf_path(material_dir, name),
                    vmt.inputs['Base texture'], y)
-    if row.shader == 'VERTEXLIT' and row.phong:
-        _build_phong(tree, row, name, material_dir, vmt, y)
-        return vmt
     normal_input = vmt.inputs.get('Normal texture')
     if row.normal_image is not None and normal_input is not None:
         _texture_chain(tree, row.normal_image, vtf_path(material_dir, name, '_n'),

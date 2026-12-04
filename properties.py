@@ -166,7 +166,8 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         description='Front view of the iris (Eyes shader); bake it from the material if '
                     'the eye has no texture')
     # Phong (VertexLitGeneric): SourceIO's PBR to Phong node turns the material's roughness,
-    # metallic and normal map into $phongexponenttexture and a normal map with the phong mask.
+    # metallic and normal map into $phongexponenttexture and a normal map with the phong mask;
+    # metal also goes into the base alpha, where $blendtintbybasealpha darkens its diffuse.
     phong: BoolProperty(name='Phong', default=True,
                         description='Shiny highlights in SFM, made from the material\'s roughness, '
                                     'metallic and normal map')
@@ -177,22 +178,27 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         description='How roughness becomes the highlight size')
     phong_max_exponent: FloatProperty(name='Max exponent', default=150.0, min=1.0, max=150.0,
                                       description='Highlight sharpness of perfectly smooth areas')
-    phong_dielectric: FloatProperty(name='Non-metal', default=0.25, min=0.0, max=1.0,
-                                    description='Highlight strength of non-metal areas (metal is 1)')
+    phong_dielectric: FloatProperty(name='Non-metal', default=0.1, min=0.0, max=1.0,
+                                    description='Highlight strength of non-metal areas (metal is 1, '
+                                                'tinted by the base colour)')
+    phong_metal_diffuse: FloatProperty(
+        name='Metal diffuse', default=0.35, min=0.0, max=1.0,
+        description='How much diffuse light metal areas keep: $color2, applied by the metalness '
+                    'in the base alpha ($blendtintbybasealpha)')
     phong_mask_gloss_power: FloatProperty(
         name='Rough dimming', default=1.0, min=0.0,
         description='How much rough areas dim the highlight: mask × (1 - roughness) ^ this')
     phong_boost: FloatProperty(name='Boost', default=1.0, min=0.0,
                                description='$phongboost: overall highlight brightness')
     phong_tint: FloatVectorProperty(name='Tint', subtype='COLOR', size=3, min=0.0,
-                                    default=(1.0, 1.0, 1.0), description='$phongtint')
-    phong_albedo_tint: BoolProperty(
-        name='Tint by base colour',
-        description='$phongalbedotint: metal areas tint their highlight with the base texture')
-    phong_fresnel: BoolProperty(name='Fresnel ranges',
-                                description='$phongfresnelranges: highlight strength by view angle')
+                                    default=(1.0, 1.0, 1.0),
+                                    description='$phongtint; any colour but white replaces the base '
+                                                'colour tint of metal ($phongalbedotint)')
+    phong_fresnel: BoolProperty(name='Custom Fresnel',
+                                description='Off: $phongfresnelranges from the material\'s metalness '
+                                            'and base colour (Schlick). On: the ranges below')
     phong_fresnel_ranges: FloatVectorProperty(
-        name='Ranges', size=3, min=0.0, default=(0.0, 0.5, 1.0),
+        name='Ranges', size=3, min=0.0, default=(1.0, 5.0, 25.0),
         description='Highlight strength facing the camera, at the side, and at the edge')
     rimlight: BoolProperty(name='Rim light', default=True,
                            description='$rimlight: a light edge around the silhouette')

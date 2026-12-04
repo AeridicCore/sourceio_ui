@@ -13,6 +13,7 @@ from mathutils import Matrix, Vector
 
 from SourceIO.blender_bindings.ui.export_nodes.build_graph import export_plan, plan_model
 from SourceIO.library.utils import datamodel_v2
+from SourceIO.library.utils.pylib.vtf import load_vtf_texture
 from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings,
                                               build_tree, flex_controller_count, linear_to_srgb)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
@@ -149,6 +150,48 @@ class BuildTest(unittest.TestCase):
         self.assertRegex(text, r'"\$phongboost"\s+"3"')
         self.assertRegex(text, r'"\$phongfresnelranges"\s+"\[0\.1\d* 0\.6\d* 1\.2\d*\]"')
         self.assertNotIn('$rimlight', text)
+
+    def test_metal_goes_into_the_base_alpha_and_darkens_only_its_diffuse(self):
+        fixtures.principled(self.s['materials']['body_female']).inputs['Metallic'].default_value = 0.6
+        scan_scene(self.scene)
+        tree = build_tree(self.scene)
+        vmt = self.vmt(tree, 'body_female')
+        self.assertTrue(vmt.blend_tint_by_base_alpha)
+        plan = plan_model(tree.nodes[OUTPUT_NODE_NAME])
+        pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'test/body_female.vtf'))
+        # The 8-bit base keeps its stored grey (0.5 → 128); the alpha is the metalness.
+        for got, want in zip(pixels[:4], (128, 128, 128, 153)):
+            self.assertAlmostEqual(int(got), want, delta=2)
+        text = self.asset(plan, 'body_female.vmt').decode()
+        self.assertRegex(text, r'"\$blendtintbybasealpha"\s+"1"')
+        self.assertRegex(text, r'"\$color2"\s+"\[0\.3[45]\d* 0\.3[45]\d* 0\.3[45]\d*\]"')
+        self.assertRegex(text, r'"\$phongalbedotint"\s+"1"')
+        # F0 = 0.04 + (0.216 - 0.04) * 0.6 (stored grey 128/255 is 0.216 linear) = 0.146:
+        # far flatter than plastic's [1 5.24 25].
+        self.assertRegex(text, r'"\$phongfresnelranges"\s+"\[1 2\.0[34]\d* 6\.8\d*\]"')
+
+    def test_metal_image_is_resized_into_the_base_alpha(self):
+        material = self.s['materials']['body_female']
+        metal = bpy.data.images.new('body_metal.png', 8, 8)  # the base is 4×4
+        metal.pixels.foreach_set([0.8, 0.8, 0.8, 1.0] * 64)
+        tex = material.node_tree.nodes.new('ShaderNodeTexImage')
+        tex.image = metal
+        material.node_tree.links.new(tex.outputs['Color'],
+                                     fixtures.principled(material).inputs['Metallic'])
+        scan_scene(self.scene)
+        plan = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME])
+        pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'test/body_female.vtf'))
+        self.assertAlmostEqual(int(pixels[3]), 204, delta=2)
+
+    def test_non_metal_keeps_its_base_and_gets_plastic_fresnel(self):
+        tree = build_tree(self.scene)
+        vmt = self.vmt(tree, 'body_female')
+        self.assertFalse(vmt.blend_tint_by_base_alpha)
+        self.assertEqual(vmt.inputs['Base texture'].links[0].from_node.inputs['Texture']
+                         .links[0].from_node.bl_idname, 'SourceIOImageSourceNode')
+        text = self.asset(plan_model(tree.nodes[OUTPUT_NODE_NAME]), 'body_female.vmt').decode()
+        self.assertNotIn('$blendtintbybasealpha', text)
+        self.assertRegex(text, r'"\$phongfresnelranges"\s+"\[1 5\.24\d* 25\]"')
 
     def test_phong_reads_a_roughness_channel_resized_to_the_normal_map(self):
         material = self.s['materials']['body_female']

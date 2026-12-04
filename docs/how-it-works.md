@@ -143,10 +143,21 @@ Build puts SourceIO's *PBR to Phong* node between the material and its VMT:
   to the normal map's, or to the largest channel image without a normal map.
 - Its exponent output becomes `<material>_phong.vtf` (`$phongexponenttexture`,
   so `$phongexponent` is left out); its normal output, with the phong mask in
-  alpha, becomes `<material>_n.vtf` (`$bumpmap`).
+  alpha, becomes `<material>_n.vtf` (`$bumpmap`). *GGX matched* is the Blinn
+  exponent `2 / roughness⁴ - 2` divided by 4, because Source raises R·L, not N·H.
+- Any metalness (an image, or a value above 0): the base texture gets the
+  metalness in its alpha and the VMT `$blendtintbybasealpha 1` with `$color2`
+  = *Metal diffuse*, so only metal diffuse darkens. The highlight tint
+  (`$phongalbedotint`, written unless *Tint* isn't white, which overrides it)
+  reads the undarkened base. No `$envmap`.
+- `$phongfresnelranges` is always written. Without *Custom Fresnel* it is
+  Schlick's curve relative to facing the camera,
+  `[1, (F0 + (1 - F0)·0.5^2.5) / F0, 1 / F0]`, for the material's mean F0:
+  0.04 on non-metal and the base colour's linear luminance on metal, mixed by
+  the metalness (64×64 samples). Plastic gives `[1 5.24 25]`.
 - The VMT gets `$phong 1`, `$phongboost`, and when set `$phongtint`,
-  `$phongalbedotint`, `$phongfresnelranges`, `$rimlight` / `$rimlightboost` /
-  `$rimlightexponent` (rim light is on by default).
+  `$rimlight` / `$rimlightboost` / `$rimlightexponent` (rim light is on by
+  default).
 - Phong off: the normal map is exported as before and the VMT has no phong.
 
 ### Eyes

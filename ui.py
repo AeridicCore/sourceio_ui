@@ -502,7 +502,7 @@ def _draw_phong(layout, row):
     col.use_property_split = True
     col.use_property_decorate = False
     for name in ('phong_exponent_mode', 'phong_max_exponent', 'phong_dielectric',
-                 'phong_mask_gloss_power', 'phong_boost', 'phong_tint', 'phong_albedo_tint',
+                 'phong_metal_diffuse', 'phong_mask_gloss_power', 'phong_boost', 'phong_tint',
                  'phong_fresnel'):
         if name != 'phong_max_exponent' or row.phong_exponent_mode == 'PHYSICAL':
             col.prop(row, name)
