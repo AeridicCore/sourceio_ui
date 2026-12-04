@@ -178,34 +178,65 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         description='How roughness becomes the highlight size')
     phong_max_exponent: FloatProperty(name='Max exponent', default=150.0, min=1.0, max=150.0,
                                       description='Highlight sharpness of perfectly smooth areas')
-    phong_dielectric: FloatProperty(name='Non-metal', default=0.1, min=0.0, max=1.0,
-                                    description='Highlight strength of non-metal areas (metal is 1, '
-                                                'tinted by the base colour)')
+    phong_soft: BoolProperty(
+        name='Soft highlight', default=True,
+        description='Blender\'s highlight shape: wide, with a long soft tail, drawn by a '
+                    '$phongwarptexture that also carries the Fresnel curve. Off: Source\'s narrow '
+                    'Phong highlight')
+    phong_spread: FloatProperty(
+        name='Spread', default=3.0, min=1.0, soft_max=6.0,
+        description='How many times wider than the roughness alone the soft highlight is. 3 '
+                    'matches Blender\'s large lights and environment; on rough materials the '
+                    'highlight stops widening sooner')
+    phong_dielectric: FloatProperty(name='Non-metal', default=0.04, min=0.0, max=1.0,
+                                    description='Highlight strength of non-metal areas facing the '
+                                                'camera (metal is 1, tinted by the base colour). '
+                                                '0.04 is real plastic, skin or paint')
     phong_metal_diffuse: FloatProperty(
-        name='Metal diffuse', default=0.35, min=0.0, max=1.0,
+        name='Metal diffuse', default=0.3, min=0.0, max=1.0,
         description='How much diffuse light metal areas keep: $color2, applied by the metalness '
                     'in the base alpha ($blendtintbybasealpha)')
     phong_mask_gloss_power: FloatProperty(
-        name='Rough dimming', default=1.0, min=0.0,
-        description='How much rough areas dim the highlight: mask × (1 - roughness) ^ this')
+        name='Rough dimming', default=0.0, min=0.0,
+        description='Extra dimming of rough areas: mask × (1 - roughness) ^ this. 0: only the '
+                    'energy-conserving falloff (broad highlights are fainter by themselves)')
     phong_boost: FloatProperty(name='Boost', default=1.0, min=0.0,
-                               description='$phongboost: overall highlight brightness')
+                               description='Overall highlight brightness. 1: metal at roughness '
+                                           '0.25 gets $phongboost 40 with Soft highlight, 15 '
+                                           'without ($phongboost is derived from it)')
     phong_tint: FloatVectorProperty(name='Tint', subtype='COLOR', size=3, min=0.0,
                                     default=(1.0, 1.0, 1.0),
-                                    description='$phongtint; any colour but white replaces the base '
-                                                'colour tint of metal ($phongalbedotint)')
+                                    description='$phongtint. White: metal highlights take the base '
+                                                'colour (a solid colour slightly deepened). Any '
+                                                'other colour replaces it everywhere')
     phong_fresnel: BoolProperty(name='Custom Fresnel',
                                 description='Off: $phongfresnelranges from the material\'s metalness '
-                                            'and base colour (Schlick). On: the ranges below')
-    phong_fresnel_ranges: FloatVectorProperty(
-        name='Ranges', size=3, min=0.0, default=(1.0, 5.0, 25.0),
-        description='Highlight strength facing the camera, at the side, and at the edge')
+                                            'and base colour (Schlick). On: Facing, Edge and Width')
+    fresnel_facing: FloatProperty(
+        name='Facing', default=1.0, min=0.0, soft_max=4.0,
+        description='Highlight strength where the surface faces the camera (below 1 dims it)')
+    fresnel_edge: FloatProperty(
+        name='Edge', default=25.0, min=0.0, soft_max=30.0,
+        description='Highlight strength at the silhouette, where the surface is seen edge-on')
+    fresnel_width: FloatProperty(
+        name='Width', default=0.18, min=0.0, max=1.0, subtype='FACTOR',
+        description='How far in from the silhouette the rise begins: 0 only the last few degrees, '
+                    '1 most of the surface. Real materials (Schlick) are 0.18')
     rimlight: BoolProperty(name='Rim light', default=True,
-                           description='$rimlight: a light edge around the silhouette')
+                           description='$rimlight: a light edge around the silhouette, lit by the '
+                                       'ambient light. SFM doesn\'t tint it by the base colour')
     rimlight_boost: FloatProperty(name='Rim boost', default=1.0, min=0.0,
-                                  description='$rimlightboost')
+                                  description='Rim brightness on non-metal areas')
+    rim_metal_boost: FloatProperty(name='Metal rim boost', default=10.0, min=0.0,
+                                   description='Rim brightness on metal areas; $rimlightboost is the '
+                                               'larger of the two and $rimmask scales it per texel')
     rimlight_exponent: FloatProperty(name='Rim exponent', default=4.0, min=0.0,
                                      description='$rimlightexponent: higher is a thinner rim')
+    lightwarp: PointerProperty(
+        name='Light warp', type=bpy.types.Texture,
+        description='$lightwarptexture: this texture\'s colour ramp replaces the diffuse falloff. '
+                    'Left: light behind, middle: the shadow edge, right: facing the light; '
+                    'white is full light')
     roughness_image: PointerProperty(
         name='Baked roughness', type=bpy.types.Image,
         description='Layered roughness baked by Bake textures; used instead of tracing the material')

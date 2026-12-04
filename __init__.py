@@ -27,6 +27,7 @@ def register():
 def unregister():
     """Unregister everything ``register`` added, in reverse order."""
     procedural.unregister()
+    ui.unregister()
     del bpy.types.Scene.sio_character
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

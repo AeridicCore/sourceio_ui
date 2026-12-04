@@ -137,7 +137,7 @@ Build puts SourceIO's *PBR to Phong* node between the material and its VMT:
   Texture plugged straight into the Principled input (its colour, or its
   Alpha), or one channel of it through Separate Color (RGB mode), else the
   input's value. Anything else counts as layered: bake it, or the value is
-  used. Rim mask is 1.
+  used.
 - The normal map, green flipped if *Flip green* is on; without one a 32×32 flat
   normal. Channel images (and the flat normal) of another size are resized
   to the normal map's, or to the largest channel image without a normal map.
@@ -147,17 +147,48 @@ Build puts SourceIO's *PBR to Phong* node between the material and its VMT:
   exponent `2 / roughness⁴ - 2` divided by 4, because Source raises R·L, not N·H.
 - Any metalness (an image, or a value above 0): the base texture gets the
   metalness in its alpha and the VMT `$blendtintbybasealpha 1` with `$color2`
-  = *Metal diffuse*, so only metal diffuse darkens. The highlight tint
-  (`$phongalbedotint`, written unless *Tint* isn't white, which overrides it)
-  reads the undarkened base. No `$envmap`.
-- `$phongfresnelranges` is always written. Without *Custom Fresnel* it is
-  Schlick's curve relative to facing the camera,
-  `[1, (F0 + (1 - F0)·0.5^2.5) / F0, 1 / F0]`, for the material's mean F0:
-  0.04 on non-metal and the base colour's linear luminance on metal, mixed by
-  the metalness (64×64 samples). Plastic gives `[1 5.24 25]`.
-- The VMT gets `$phong 1`, `$phongboost`, and when set `$phongtint`,
+  = *Metal diffuse*, so only metal diffuse darkens. No `$envmap`.
+- Highlight tint: a non-white *Tint* is written as `$phongtint`. Otherwise
+  uniform metal (a Metallic value, not an image) on a solid colour gets
+  `$phongtint` = lerp(1, Solid colour^1.2, metalness), linear; everything else
+  gets `$phongalbedotint`, which reads the undarkened base texture.
+- The phong mask is energy-normalised: Source's `pow(R·L, n)` peaks at 1
+  whatever the exponent, so the mask is multiplied by `(n + 2) / P`, where P is
+  the material's largest mask × (n + 2) (64×64 samples of roughness and
+  metalness).
+- Fresnel: without *Custom Fresnel* it is Schlick's curve relative to facing
+  the camera, `[1, (F0 + (1 - F0)·0.5^2.5) / F0, 1 / F0]`, for the material's
+  mean F0: 0.04 on non-metal and the linear luminance of the colour Blender
+  renders on metal (the base image, or the Principled Base Color; *Solid
+  colour* only changes the exported texture), mixed by the metalness (64×64
+  samples). Plastic gives `[1 5.24 25]`. With it:
+  `[Facing, Facing + Width × (Edge - Facing), Edge]`. Source reads the three at
+  0°, 73° (where (1 - N·V)² = 0.5) and 90°; Schlick's width is 0.18.
+- *Soft highlight* (default): the written exponent is n / (3.5 × *Spread*²),
+  at least 1, in an uncompressed RGBA8888 exponent texture (DXT's 5-bit red
+  can't hold exponents this low). A 256×32 `<material>_phongwarp.vtf`
+  (`$phongwarptexture`, BGR888, clamped, no mipmaps) turns the shader's
+  s = pow(R·L, n') back into a GGX-like lobe *Spread* times wider than the
+  roughness's: texel F × 1 / ((1 - 3.5 ln s)² s), with column s and the
+  Fresnel value F per row; the VMT gets `$phongfresnelranges [0 0.5 1]` so the
+  rows are looked up at (1 - N·V)², and the shader skips the ranges' own
+  multiply. The texture is divided by its largest value; `$phongboost` =
+  *Boost* × 40 / (129.5 × 2.84) × P × the largest Fresnel value. Calibrated on
+  the owner's gold tuned in SFM: metal 1 at roughness 0.25 (P 129.5, Fresnel
+  `[1 1.334 2.89]`, largest row 2.84), *Spread* 3 → `$phongboost 40`.
+- Soft highlight off: `$phongfresnelranges` as above and `$phongboost` =
+  *Boost* × 15 / 129.5 × P (metal at roughness 0.25 peaks at ×15).
+- Rim light: with any metalness `$rimlightboost` is the larger of *Rim boost*
+  and *Metal rim boost*, and `$rimmask 1` with the exponent texture's alpha
+  remapped from the metalness scales it down to *Rim boost* on non-metal. SFM's
+  VertexLitGeneric doesn't tint the rim by `$phongalbedotint` or `$phongtint`
+  (seen in SFM).
+- *Light warp*: the ramp (a Blend texture's colour ramp) is sampled into a
+  256×16 `<material>_lightwarp.vtf` (BGR888, no mipmaps, clamped) at half value,
+  because the shader looks it up at (N·L + 1) / 2 and doubles the texel.
+- The VMT gets `$phong 1`, `$phongboost`, `$phongtint` or `$phongalbedotint`,
   `$rimlight` / `$rimlightboost` / `$rimlightexponent` (rim light is on by
-  default).
+  default), `$phongwarptexture`, `$lightwarptexture`.
 - Phong off: the normal map is exported as before and the VMT has no phong.
 
 ### Eyes

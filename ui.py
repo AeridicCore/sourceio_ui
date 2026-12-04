@@ -5,11 +5,14 @@ from collections import Counter
 from pathlib import Path
 
 import bpy
+import bpy.utils.previews
+import numpy as np
 from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
-from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
-                    sourceio_available, sourceio_current)
+from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, custom_fresnel_ranges,
+                    flex_controller_count, new_lightwarp, source_fresnel, sourceio_available,
+                    sourceio_current)
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
@@ -501,17 +504,104 @@ def _draw_phong(layout, row):
     col = body.column()
     col.use_property_split = True
     col.use_property_decorate = False
-    for name in ('phong_exponent_mode', 'phong_max_exponent', 'phong_dielectric',
-                 'phong_metal_diffuse', 'phong_mask_gloss_power', 'phong_boost', 'phong_tint',
-                 'phong_fresnel'):
-        if name != 'phong_max_exponent' or row.phong_exponent_mode == 'PHYSICAL':
+    for name in ('phong_exponent_mode', 'phong_max_exponent', 'phong_soft', 'phong_spread',
+                 'phong_dielectric', 'phong_metal_diffuse', 'phong_mask_gloss_power', 'phong_boost',
+                 'phong_tint', 'phong_fresnel'):
+        if ((name != 'phong_max_exponent' or row.phong_exponent_mode == 'PHYSICAL')
+                and (name != 'phong_spread' or row.phong_soft)):
             col.prop(row, name)
     if row.phong_fresnel:
-        col.prop(row, 'phong_fresnel_ranges')
+        for name in ('fresnel_facing', 'fresnel_edge', 'fresnel_width'):
+            col.prop(row, name)
+        ranges = custom_fresnel_ranges(row.fresnel_facing, row.fresnel_edge, row.fresnel_width)
+        graph = col.row()
+        graph.template_icon(icon_value=_fresnel_icon(ranges), scale=6.0)
+        notes = graph.column(align=True)
+        notes.label(text='Highlight strength')
+        notes.label(text='left: facing you (0°)')
+        notes.label(text='right: edge-on (90°)')
+        notes.label(text='lines: 45°, 73°, ×1')
+        notes.label(text='[{:.3g} {:.3g} {:.3g}]'.format(*ranges))
+    else:
+        col.label(text='Fresnel: from metalness and base colour at Build', icon='INFO')
     col.prop(row, 'rimlight')
     if row.rimlight:
-        col.prop(row, 'rimlight_boost')
-        col.prop(row, 'rimlight_exponent')
+        for name in ('rimlight_boost', 'rim_metal_boost', 'rimlight_exponent'):
+            col.prop(row, name)
+    header, warp = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
+    header.label(text='Light warp: ' + ('on' if row.lightwarp else 'off'))
+    if warp is not None:
+        if row.lightwarp is None:
+            warp.operator('sio_character.lightwarp', text='Add light warp',
+                          icon='ADD').material_name = row.mat.name
+        else:
+            warp.label(text='Left: light behind · middle: shadow edge · right: lit')
+            warp.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
+            op = warp.operator('sio_character.lightwarp', text='Remove light warp', icon='X')
+            op.material_name, op.remove = row.mat.name, True
+
+
+#: Graphs of the custom Fresnel curves, keyed by their ranges (bpy.utils.previews collection).
+_fresnel_previews = None
+FRESNEL_ICON = 128
+
+
+def _fresnel_icon(ranges):
+    """``icon_id`` of a graph of Source's Fresnel multiplier for ``ranges``: 0° (facing) on the
+    left to 90° (edge-on) on the right, grid lines at 45°, 73° (Source's mid point) and ×1."""
+    global _fresnel_previews
+    if _fresnel_previews is None or len(_fresnel_previews) > 64:
+        if _fresnel_previews is not None:
+            bpy.utils.previews.remove(_fresnel_previews)
+        _fresnel_previews = bpy.utils.previews.new()
+    key = 'fresnel {:.4g} {:.4g} {:.4g}'.format(*ranges)
+    preview = _fresnel_previews.get(key)
+    if preview is None:
+        size = FRESNEL_ICON
+        values = source_fresnel(ranges, np.linspace(0.0, 90.0, size))
+        top = max(float(values.max()), 1.0) * 1.1
+        pixels = np.zeros((size, size, 4), np.float32)  # bottom row first, like Blender images
+        pixels[...] = (0.12, 0.12, 0.12, 1.0)
+        heights = np.clip((values / top * size).astype(int), 0, size - 1)
+        for x, height in enumerate(heights):
+            pixels[:height, x] = (0.25, 0.4, 0.6, 1.0)
+        grid = (0.45, 0.45, 0.45, 1.0)  # over the fill, under the curve line
+        for degrees in (45.0, 73.0):
+            pixels[:, int(degrees / 90.0 * (size - 1))] = grid
+        pixels[min(int(1.0 / top * size), size - 1), :] = grid
+        for x, height in enumerate(heights):
+            pixels[max(height - 2, 0):height + 1, x] = (0.6, 0.8, 1.0, 1.0)
+        preview = _fresnel_previews.new(key)
+        preview.image_size = (size, size)
+        preview.image_pixels_float.foreach_set(pixels.ravel())
+    return preview.icon_id
+
+
+class SCB_OT_LightWarp(bpy.types.Operator):
+    """Give the material a light warp colour ramp ($lightwarptexture), or remove it"""
+    bl_idname = 'sio_character.lightwarp'
+    bl_label = 'Light warp'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+    remove: bpy.props.BoolProperty()
+
+    def execute(self, context):
+        row = next((r for r in context.scene.sio_character.materials
+                    if r.mat is not None and r.mat.name == self.material_name), None)
+        if row is None:
+            self.report({'ERROR'}, f'{self.material_name}: no such material row')
+            return {'CANCELLED'}
+        row.lightwarp = None if self.remove else new_lightwarp(f'{row.mat.name}_lightwarp')
+        return {'FINISHED'}
+
+
+def unregister():
+    """Free the Fresnel graph previews."""
+    global _fresnel_previews
+    if _fresnel_previews is not None:
+        bpy.utils.previews.remove(_fresnel_previews)
+        _fresnel_previews = None
 
 
 def _eye_rows(settings):
@@ -804,4 +894,5 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
 classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers,
            SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_NewBoneTable, SCB_OT_ImportQci,
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
-           SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO)
+           SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
+           SCB_OT_LightWarp)
