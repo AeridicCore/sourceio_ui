@@ -139,7 +139,7 @@ press **Bake textures**.
 | **Phong** checkbox | Turns the highlights on or off for this material. |
 | **Exponent** | How roughness becomes highlight size. *GGX matched* looks closest to Blender. |
 | **Max exponent** | How sharp the highlight gets on perfectly smooth areas. |
-| **Soft highlight** / **Spread** | Blender's wide, soft highlight instead of Source's narrow one; Spread is how many times wider than the roughness alone (3 matches Blender's large lights). Off: Source's own highlight. |
+| **Soft highlight** / **Metal spread** / **Non-metal spread** | Blender's soft highlight with a long tail instead of Source's narrow one. Spread is how many times wider than the roughness alone: 3 on metal stands in for the lights and environment it reflects in Blender; 1 on skin and other non-metal, where more looks wet. Off: Source's own highlight. |
 | **Non-metal** | How strong the highlight is on non-metal areas. 0.04 is real skin, plastic or paint. Metal is always full strength, coloured by the texture. |
 | **Metal diffuse** | How much ordinary lighting metal areas keep. Lower looks more like bare metal; there's no reflection map, so 0 is black. |
 | **Rough dimming** | Extra dimming of rough areas. At 0 broad highlights are already fainter than sharp ones, the way real light spreads out. |

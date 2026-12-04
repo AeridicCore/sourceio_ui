@@ -164,18 +164,20 @@ Build puts SourceIO's *PBR to Phong* node between the material and its VMT:
   samples). Plastic gives `[1 5.24 25]`. With it:
   `[Facing, Facing + Width × (Edge - Facing), Edge]`. Source reads the three at
   0°, 73° (where (1 - N·V)² = 0.5) and 90°; Schlick's width is 0.18.
-- *Soft highlight* (default): the written exponent is n / (3.5 × *Spread*²),
-  at least 1, in an uncompressed RGBA8888 exponent texture (DXT's 5-bit red
-  can't hold exponents this low). A 256×32 `<material>_phongwarp.vtf`
+- *Soft highlight* (default): the written exponent is n / (3.5 × spread²),
+  at least 1, with spread *Non-metal spread* (default 1) on non-metal and
+  *Metal spread* (default 3) on metal, the exponent scale mixed by the
+  metalness. It goes in an uncompressed RGBA8888 exponent texture (DXT's 5-bit
+  red can't hold exponents this low). A 256×32 `<material>_phongwarp.vtf`
   (`$phongwarptexture`, BGR888, clamped, no mipmaps) turns the shader's
-  s = pow(R·L, n') back into a GGX-like lobe *Spread* times wider than the
+  s = pow(R·L, n') back into a GGX-like lobe spread times wider than the
   roughness's: texel F × 1 / ((1 - 3.5 ln s)² s), with column s and the
   Fresnel value F per row; the VMT gets `$phongfresnelranges [0 0.5 1]` so the
   rows are looked up at (1 - N·V)², and the shader skips the ranges' own
   multiply. The texture is divided by its largest value; `$phongboost` =
   *Boost* × 40 / (129.5 × 2.84) × P × the largest Fresnel value. Calibrated on
   the owner's gold tuned in SFM: metal 1 at roughness 0.25 (P 129.5, Fresnel
-  `[1 1.334 2.89]`, largest row 2.84), *Spread* 3 → `$phongboost 40`.
+  `[1 1.334 2.89]`, largest row 2.84), *Metal spread* 3 → `$phongboost 40`.
 - Soft highlight off: `$phongfresnelranges` as above and `$phongboost` =
   *Boost* × 15 / 129.5 × P (metal at roughness 0.25 peaks at ×15).
 - Rim light: with any metalness `$rimlightboost` is the larger of *Rim boost*

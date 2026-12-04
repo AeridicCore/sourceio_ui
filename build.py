@@ -467,8 +467,10 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330),
                   exponent_mode=row.phong_exponent_mode, max_exponent=row.phong_max_exponent,
                   dielectric_mask=row.phong_dielectric, mask_gloss_power=row.phong_mask_gloss_power,
-                  energy_peak=peak,
-                  exponent_scale=1.0 / (SOFT_TAIL * row.phong_spread ** 2) if row.phong_soft else 1.0)
+                  energy_peak=peak)
+    if row.phong_soft:
+        phong.exponent_scale = 1.0 / (SOFT_TAIL * row.phong_spread_dielectric ** 2)
+        phong.metal_exponent_scale = 1.0 / (SOFT_TAIL * row.phong_spread ** 2)
     tree.links.new(normal, phong.inputs['Normal'])
     channels = {}
     for index, (label, (image, channel, value)) in enumerate(sources.items()):

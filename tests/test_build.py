@@ -136,7 +136,9 @@ class BuildTest(unittest.TestCase):
         text = self.asset(plan, 'body_female.vmt').decode()
         for key in ('$phong', '$phongexponenttexture', '$rimlight', '$bumpmap'):
             self.assertIn(f'"{key}"', text)
-        self.asset(plan, 'body_female_phong.vtf')  # encoded
+        pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phong.vtf'))
+        # Non-metal at roughness 0.5: exponent 7.5 / 3.5 (Non-metal spread 1) = 2.14 → R 2.
+        self.assertEqual(int(pixels[0]), 2)
 
     def vmt_number(self, text, key):
         return float(re.search(rf'"\{key}"\s+"([^"]+)"', text).group(1))

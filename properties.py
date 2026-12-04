@@ -184,10 +184,14 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                     '$phongwarptexture that also carries the Fresnel curve. Off: Source\'s narrow '
                     'Phong highlight')
     phong_spread: FloatProperty(
-        name='Spread', default=3.0, min=1.0, soft_max=6.0,
-        description='How many times wider than the roughness alone the soft highlight is. 3 '
-                    'matches Blender\'s large lights and environment; on rough materials the '
-                    'highlight stops widening sooner')
+        name='Metal spread', default=3.0, min=1.0, soft_max=6.0,
+        description='How many times wider than the roughness alone the soft highlight is on '
+                    'metal. 3 stands in for the large lights and environment metal reflects in '
+                    'Blender; on rough materials the highlight stops widening sooner')
+    phong_spread_dielectric: FloatProperty(
+        name='Non-metal spread', default=1.0, min=1.0, soft_max=6.0,
+        description='The same for non-metal areas (skin, cloth, plastic). 1 is the roughness\'s '
+                    'own highlight; higher looks glossier and wetter')
     phong_dielectric: FloatProperty(name='Non-metal', default=0.04, min=0.0, max=1.0,
                                     description='Highlight strength of non-metal areas facing the '
                                                 'camera (metal is 1, tinted by the base colour). '
