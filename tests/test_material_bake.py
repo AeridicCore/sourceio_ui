@@ -240,6 +240,34 @@ class BakeMaterialTest(unittest.TestCase):
         for channel in texel(row.roughness_image, 8, 8)[:3]:
             self.assertAlmostEqual(channel, 0.4, delta=2 / 255)
 
+    def test_meshes_with_differently_named_uv_maps_bake_together(self):
+        # Base colour = world Y / 3: a quad at y 0..1 baked into the left half of the texture, one
+        # at y 2..3 (its UV map named 'Other') into the right half. The bake joins them into one
+        # object; each must keep its own UVs.
+        material = bpy.data.materials.new('striped')
+        tree, principled = material.node_tree, fixtures.principled(material)
+        position, xyz = tree.nodes.new('ShaderNodeNewGeometry'), tree.nodes.new('ShaderNodeSeparateXYZ')
+        third = tree.nodes.new('ShaderNodeMath')
+        third.operation, third.inputs[1].default_value = 'DIVIDE', 3.0
+        tree.links.new(position.outputs['Position'], xyz.inputs[0])
+        tree.links.new(xyz.outputs['Y'], third.inputs[0])
+        tree.links.new(third.outputs[0], principled.inputs['Base Color'])
+        for name, y, u0, uv_name in (('ReVAmped_low_x', 0.0, 0.0, 'UVMap'), ('ReVAmped_high_x', 2.0, 0.5, 'Other')):
+            obj = quad(name, self.s['rig'], material)
+            obj.location.y = y
+            layer = obj.data.uv_layers[0]
+            layer.name = uv_name
+            for loop, (u, v) in zip(layer.data, ((0, 0), (0.5, 0), (0.5, 1), (0, 1))):
+                loop.uv = (u0 + u, v)
+        scan_scene(self.scene)
+        row = next(r for r in self.settings.materials if r.mat == material)
+        bake_material(self.scene, row)
+        width = row.base_image.size[0]  # sampled at v 0.5: local y 0.5 on both quads
+        low = texel(row.base_image, width // 8, width // 2)[0]
+        high = texel(row.base_image, width * 7 // 8, width // 2)[0]
+        self.assertAlmostEqual(low, linear_to_srgb(0.5 / 3), delta=0.03)  # y 0.5
+        self.assertAlmostEqual(high, linear_to_srgb(2.5 / 3), delta=0.03)  # y 2.5
+
 
 class FillOutsideTest(unittest.TestCase):
     def test_empty_space_takes_the_nearest_island_colour(self):

@@ -111,8 +111,13 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
   Color), the normal (tangent space; *Flip green* is turned on), and
   Roughness / Metallic (exact values, Non-Color) for Phong.
 - On the exported meshes that use the material, at rest pose, in their
-  active UV map. A mesh that lists the material without using it is left out;
-  an exported mesh using it without UVs stops the bake.
+  render UV map. Copies of them are joined into one object first: Cycles sets
+  up each bake once per object (about 10 s at 4096², however few faces). A
+  mesh that lists the material without using it is left out; an exported mesh
+  using it without UVs stops the bake.
+- One sample per pixel, Cycles' default 2048-pixel tiles (one sample is exact
+  for these flat emission and normal bakes; the time goes into evaluating the
+  material's nodes for every covered pixel).
 - At the size of the largest image in that channel (1024 without one), into
   packed images `<material>_baked`, `<material>_baked_n`,
   `<material>_baked_rough` and `<material>_baked_metal`. The first two become

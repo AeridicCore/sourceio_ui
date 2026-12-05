@@ -98,7 +98,8 @@ def _exported_users(settings, material):
 
 
 def _material_faces(obj, mesh, material):
-    """Reduce ``mesh`` (a copy of ``obj``) to the faces with ``material``, all on slot 0."""
+    """Reduce ``mesh`` (a copy of ``obj``) to the faces with ``material``, all on slot 0, with
+    only its render UV map, named ``UVMap`` so the copies join onto one map."""
     keep = {index for index, slot in enumerate(obj.material_slots) if slot.material == material}
     bm = bmesh.new()
     bm.from_mesh(mesh)
@@ -109,6 +110,20 @@ def _material_faces(obj, mesh, material):
     bm.to_mesh(mesh)
     bm.free()
     mesh.materials.clear()
+    for name in [layer.name for layer in mesh.uv_layers if not layer.active_render]:
+        mesh.uv_layers.remove(mesh.uv_layers[name])
+    mesh.uv_layers[0].name = 'UVMap'
+
+
+def _join(scene, objects):
+    """``objects`` (temporary, in ``scene``) joined into the first: Cycles sets up a bake once
+    per object, about 10 s at 4K for even a few faces. Join keeps custom normals."""
+    if len(objects) > 1:
+        with bpy.context.temp_override(scene=scene, view_layer=scene.view_layers[0],
+                                       active_object=objects[0], selected_objects=objects,
+                                       selected_editable_objects=objects):
+            bpy.ops.object.join()
+    return objects[:1]
 
 
 def _bake(scene, objects, material, image, kind, label):
@@ -180,6 +195,7 @@ def bake_material(scene, row):
             temp.matrix_world = obj.matrix_world
             bake_scene.collection.objects.link(temp)
             temp_objects.append(temp)
+        temp_objects = _join(bake_scene, temp_objects)
         if base:
             image, new = _bake_image(row.base_image, f'{material.name}_baked',
                                      _channel_size(material, 'Base Color'), non_color=False)
