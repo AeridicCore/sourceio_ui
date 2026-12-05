@@ -511,10 +511,10 @@ def _draw_phong(layout, row):
         col = _split(panel)
         for name in ('phong_exponent', 'phong_boost', 'phong_tint'):
             col.prop(row, name)
-        if row.phong_exponent <= 0.0:
-            for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
-                text, icon = _phong_source(row, name, baked)
-                panel.label(text=text, icon=icon)
+        # Roughness sets the phong mask (and the exponent at 0); Metallic the metal base alpha.
+        for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
+            text, icon = _phong_source(row, name, baked)
+            panel.label(text=text, icon=icon)
         if row.normal_image is None:
             panel.label(text='No normal map: a flat one is used', icon='INFO')
     header, panel = body.panel(f'sio_fresnel_{row.mat.name}', default_closed=False)
