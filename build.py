@@ -269,17 +269,18 @@ def dielectric_mask(row):
     return trace_specular(row.mat)[0] / SPREAD ** 2
 
 
-def glossiest_peak(sources):
-    """n + 2 at the material's glossiest roughness (the 1st percentile, so a few stray glossier
-    texels clip at 1 instead of dimming the rest): with ``$phongexponent`` set, the mask
-    (n + 2) / this puts that part at 1 and dims rougher parts as a Phong lobe's peak energy
-    falls, the contrast the owner picked in SFM. A single roughness value gives mask 1.
+def roughness_mask(sources):
+    """``(level, peak)`` for the phong mask with ``$phongexponent`` set:
+    mask = level × (n + 2) / peak. The material's glossiest roughness r_g (the 1st percentile,
+    so a few stray glossier texels clip instead of dimming the rest) gets level = 1 - r_g, as
+    the owner asked (roughness 0.5: mask 0.5); rougher parts fall from there as a Phong lobe's
+    peak energy does, peak = n(r_g) + 2 (the contrast the owner picked in SFM).
     shortcut: percentile of F0_SAMPLES² nearest samples; sample every texel if a small glossy
     area sets the reference wrong."""
     texture_ops = sourceio_module('ui.export_nodes.nodes.textures.texture_ops')
     roughness = np.clip(_samples(sources['Roughness']), 0.0, 1.0)
     glossiest = np.float32(np.percentile(roughness, 1))
-    return float(texture_ops.phong_exponent(glossiest)) + 2.0
+    return 1.0 - float(glossiest), float(texture_ops.phong_exponent(glossiest)) + 2.0
 
 
 #: Light warp texture size; TF2's are 256 wide, a few rows tall.
@@ -410,7 +411,7 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     ``$color2`` :data:`METAL_DIFFUSE`, so only its diffuse darkens.
 
     ``$phongexponent`` above 0 is written as is; the mask follows the roughness
-    (:func:`glossiest_peak`), 1 on its glossiest part. At 0 the exponent comes from the
+    (:func:`roughness_mask`). At 0 the exponent comes from the
     roughness: ``<name>_phong.vtf`` holds it lowered for a SPREAD-times wider lobe, the mask
     is energy-scaled against the reference gold, and ``<name>_phongwarp.vtf``
     (:func:`phong_warp_image`) shapes the lobe back and carries the material's Schlick Fresnel
@@ -442,9 +443,9 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
         normal = _image_texture(tree, _flat_normal(), (-600, y - 220))
         if size != (SOLID_SIZE, SOLID_SIZE):
             normal = _resized(tree, normal, 'texture', size, (-300, y - 220))
+    level, peak = (dielectric_mask(row), REFERENCE_PEAK) if textured else roughness_mask(sources)
     phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330), mask_gloss_power=0.0,
-                  dielectric_mask=dielectric_mask(row) if textured else 1.0,
-                  energy_peak=REFERENCE_PEAK if textured else glossiest_peak(sources))
+                  dielectric_mask=level, energy_peak=peak)
     tree.links.new(normal, phong.inputs['Normal'])
     for index, label in enumerate(linked):
         image, channel, value = sources[label]

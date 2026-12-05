@@ -140,7 +140,7 @@ refresh button next to **Highlight** sets them from the material again.
 |---|---|
 | **Phong** checkbox | Turns the highlights on or off for this material. |
 | **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). |
-| **$phongboost** | Highlight brightness, of the material's smoothest part: rougher parts get less through the phong mask in the normal map's alpha, made from the roughness. The lines under these settings say where Roughness and Metallic come from; *layered* means press **Bake textures**. |
+| **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha: roughness 0.5 gives half, 1 none, and in a roughness texture rougher parts get less still. The lines under these settings say where Roughness and Metallic come from; *layered* means press **Bake textures**. |
 | **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
 | **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on; the graph shows it from facing (left) to edge-on (right). `[0 0.5 8]`: none facing you, rising toward the edges. |
 | **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |

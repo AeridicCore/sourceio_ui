@@ -165,11 +165,11 @@ class BuildTest(unittest.TestCase):
                     '$blendtintbybasealpha'):
             self.assertNotIn(key, text)
         pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_n.vtf'))
-        self.assertEqual(int(pixels[3]), 255)  # mask 1: $phongboost alone sets the strength
+        self.assertAlmostEqual(int(pixels[3]), 128, delta=1)  # roughness 0.5: mask 0.5
 
     def test_non_metal_mask_follows_the_roughness_texture(self):
-        # Left half roughness 0.3, right half 0.45: the glossiest part gets mask 1, the rest the
-        # Phong lobe's peak energy relative to it, (n(0.45) + 2) / (n(0.3) + 2) = 13.6 / 61.6.
+        # Left half roughness 0.3, right half 0.45: the glossiest part gets mask 1 - 0.3, the rest
+        # less by the Phong lobe's peak energy, (n(0.45) + 2) / (n(0.3) + 2) = 13.6 / 61.6.
         material = self.s['materials']['body_female']
         rough = bpy.data.images.new('body_rough.png', 4, 4)
         rough.colorspace_settings.name = 'Non-Color'
@@ -182,8 +182,8 @@ class BuildTest(unittest.TestCase):
         plan, text = self.export()
         self.assertIn('"$phongexponent" "1"', text)  # still one broad sheen; the mask varies
         pixels, width, _, _ = load_vtf_texture(self.asset(plan, 'body_female_n.vtf'))
-        self.assertEqual(int(pixels[3]), 255)
-        self.assertAlmostEqual(int(pixels[(width - 1) * 4 + 3]), 56, delta=2)
+        self.assertAlmostEqual(int(pixels[3]), 178, delta=2)  # 0.698 (the 8-bit 0.302)
+        self.assertAlmostEqual(int(pixels[(width - 1) * 4 + 3]), 39, delta=2)  # 0.698 × 0.22
 
     def test_reference_gold_reproduces_the_owner_tuned_vmt(self):
         self.make_gold()
