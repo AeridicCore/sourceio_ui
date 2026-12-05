@@ -274,6 +274,15 @@ def _samples(source):
     return _thumbnail(image)[0][..., 'RGBA'.index(channel)]
 
 
+def dielectric_mask(row):
+    """Phong mask of non-metal. With Soft highlight, Non-metal spread spreads the same light
+    over spread² the area, so the mask drops by spread²: wider and dimmer, the way Blender's
+    large lights soften skin. Metal keeps its brightness at any spread (calibrated in SFM)."""
+    if row.phong_soft:
+        return row.phong_dielectric / row.phong_spread_dielectric ** 2
+    return row.phong_dielectric
+
+
 def energy_peak(row, sources):
     """The largest mask × (exponent + 2) over the material: PBR to Phong divides the mask by it
     so that texel lands on mask 1, and ``$phongboost`` carries it times :data:`ENERGY_SCALE`.
@@ -284,7 +293,8 @@ def energy_peak(row, sources):
     metal = np.clip(_samples(sources['Metalness']), 0.0, 1.0)
     exponent = texture_ops.phong_exponent(roughness, row.phong_exponent_mode,
                                           row.phong_max_exponent)
-    mask = ((row.phong_dielectric + (1.0 - row.phong_dielectric) * metal)
+    dielectric = dielectric_mask(row)
+    mask = ((dielectric + (1.0 - dielectric) * metal)
             * (1.0 - roughness) ** row.phong_mask_gloss_power)
     return max(float(np.max(mask * (exponent + 2.0))), 1e-3)
 
@@ -466,7 +476,7 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     peak = energy_peak(row, sources)
     phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330),
                   exponent_mode=row.phong_exponent_mode, max_exponent=row.phong_max_exponent,
-                  dielectric_mask=row.phong_dielectric, mask_gloss_power=row.phong_mask_gloss_power,
+                  dielectric_mask=dielectric_mask(row), mask_gloss_power=row.phong_mask_gloss_power,
                   energy_peak=peak)
     if row.phong_soft:
         phong.exponent_scale = 1.0 / (SOFT_TAIL * row.phong_spread_dielectric ** 2)

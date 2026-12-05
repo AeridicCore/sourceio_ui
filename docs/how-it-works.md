@@ -165,9 +165,11 @@ Build puts SourceIO's *PBR to Phong* node between the material and its VMT:
   `[Facing, Facing + Width × (Edge - Facing), Edge]`. Source reads the three at
   0°, 73° (where (1 - N·V)² = 0.5) and 90°; Schlick's width is 0.18.
 - *Soft highlight* (default): the written exponent is n / (3.5 × spread²),
-  at least 1, with spread *Non-metal spread* (default 1) on non-metal and
-  *Metal spread* (default 3) on metal, the exponent scale mixed by the
-  metalness. It goes in an uncompressed RGBA8888 exponent texture (DXT's 5-bit
+  at least 1, with spread *Non-metal spread* on non-metal and *Metal spread* on
+  metal (both 3 by default), the exponent scale mixed by the metalness.
+  Metal keeps its brightness at any spread (calibrated in SFM); non-metal
+  spreads the same light, so its mask is *Non-metal* / spread². It goes in an
+  uncompressed RGBA8888 exponent texture (DXT's 5-bit
   red can't hold exponents this low). A 256×32 `<material>_phongwarp.vtf`
   (`$phongwarptexture`, BGR888, clamped, no mipmaps) turns the shader's
   s = pow(R·L, n') back into a GGX-like lobe spread times wider than the

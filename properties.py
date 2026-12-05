@@ -186,12 +186,15 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
     phong_spread: FloatProperty(
         name='Metal spread', default=3.0, min=1.0, soft_max=6.0,
         description='How many times wider than the roughness alone the soft highlight is on '
-                    'metal. 3 stands in for the large lights and environment metal reflects in '
-                    'Blender; on rough materials the highlight stops widening sooner')
+                    'metal, at the same brightness: it stands in for the large lights and '
+                    'environment metal reflects in Blender. On rough materials the highlight '
+                    'stops widening sooner')
     phong_spread_dielectric: FloatProperty(
-        name='Non-metal spread', default=1.0, min=1.0, soft_max=6.0,
-        description='The same for non-metal areas (skin, cloth, plastic). 1 is the roughness\'s '
-                    'own highlight; higher looks glossier and wetter')
+        name='Non-metal spread', default=3.0, min=1.0, soft_max=6.0,
+        description='The same for non-metal areas (skin, cloth, plastic), but the same light is '
+                    'spread wider, so the highlight also gets dimmer (by spread²), the way '
+                    'Blender\'s large lights soften it. 1 is the roughness\'s own highlight: '
+                    'small and bright, it looks wet')
     phong_dielectric: FloatProperty(name='Non-metal', default=0.04, min=0.0, max=1.0,
                                     description='Highlight strength of non-metal areas facing the '
                                                 'camera (metal is 1, tinted by the base colour). '

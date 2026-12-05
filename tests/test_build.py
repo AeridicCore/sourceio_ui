@@ -136,9 +136,19 @@ class BuildTest(unittest.TestCase):
         text = self.asset(plan, 'body_female.vmt').decode()
         for key in ('$phong', '$phongexponenttexture', '$rimlight', '$bumpmap'):
             self.assertIn(f'"{key}"', text)
-        pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phong.vtf'))
-        # Non-metal at roughness 0.5: exponent 7.5 / 3.5 (Non-metal spread 1) = 2.14 → R 2.
-        self.assertEqual(int(pixels[0]), 2)
+        self.asset(plan, 'body_female_phong.vtf')  # encoded
+
+    def test_non_metal_spread_widens_and_dims_the_same_light(self):
+        def export():
+            plan = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME])
+            pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phong.vtf'))
+            return self.vmt_number(self.asset(plan, 'body_female.vmt').decode(), '$phongboost'), int(pixels[0])
+        wide_boost, wide_exponent = export()  # Non-metal spread 3
+        self.material_row('body_female').phong_spread_dielectric = 1.0
+        sharp_boost, sharp_exponent = export()
+        # Roughness 0.5 (exponent 7.5): 7.5 / 3.5 = 2.14 → R 2 at spread 1, clamped to 1 → R 0 at 3.
+        self.assertEqual((sharp_exponent, wide_exponent), (2, 0))
+        self.assertAlmostEqual(sharp_boost / wide_boost, 9.0, places=3)  # 3× wider, 1/9 as bright
 
     def vmt_number(self, text, key):
         return float(re.search(rf'"\{key}"\s+"([^"]+)"', text).group(1))
