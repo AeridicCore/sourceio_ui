@@ -327,11 +327,21 @@ class SCB_Settings(bpy.types.PropertyGroup):
     material_dir: StringProperty(name='Material folder', default='models/character',
                                  description='Folder under materials/ for VMT and VTF files')
     content_root: StringProperty(name='Content root', subtype='DIR_PATH',
-                                 description='Folder receiving the QC and meshes')
+                                 description='Folder receiving the compile sources, in '
+                                             'sourcefiles/<model name>/ (QC, meshes, export '
+                                             'cache), and the packaged model')
     game_root: StringProperty(name='Game root', subtype='DIR_PATH', update=_game_root_changed,
                               description='Game folder (with gameinfo.txt) receiving '
                                           'materials and the compiled model; sets the content '
                                           'root to the matching SFM content folder')
+    keep_vmts: BoolProperty(
+        name='Keep existing VMTs',
+        description='Leave VMT files already in the game folder as they are, so hand edits '
+                    'survive an export; textures are still written, and missing VMTs created')
+    package_to_content: BoolProperty(
+        name='Package to content root',
+        description='After a successful compile, copy the .mdl with its sidecars, VMTs and VTFs '
+                    'into the content root (models/ and materials/), ready to share')
     model_scale: FloatProperty(name='Scale', default=39.37, min=0.0001,
                                description='Blender units to Source units')
     sfm_rig: BoolProperty(

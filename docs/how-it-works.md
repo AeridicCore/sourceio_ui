@@ -13,7 +13,9 @@ The full rules behind every panel, for when the [README](../README.md) is not en
 | Model path | Compiled `.mdl` path, starting with `models/`. Editing it sets Material folder to the same path without `.mdl`. |
 | Material folder | Folder under `materials/` for the VMTs and VTFs. Editing it changes nothing else. |
 | Game root | Game folder (with `gameinfo.txt`) that receives the materials and the compiled model. Picking `…/SourceFilmmaker/game/usermod` sets Content root to `…/SourceFilmmaker/content/usermod` and creates that folder if it's missing. |
-| Content root | Folder that receives the QC and meshes. |
+| Content root | Folder that receives the compile sources in `sourcefiles/<model name>/` (QC, meshes, VRD, SourceIO's export cache; *Direct export* writes only the cache and VRD), and the packaged model. |
+| Keep existing VMTs | SourceIO's *Keep existing VMTs* on the output node: VMTs already in the game folder are not written over; VTFs are, and missing VMTs are created. |
+| Package to content root | After a successful **Compile**, SourceIO's *Package* copies the `.mdl` with its sidecars and the VMTs and VTFs it uses into the content root, in the game layout (`models/…`, `materials/…`). |
 | Scale | Blender units to Source units; 39.37 (metres to inches) by default. Never add `$scale` yourself. |
 | Compiler | *Direct export* (default; in memory, no QC files), *Built-in studiomdl* (SourceIO's), *Blender Source Tools* (folder containing `studiomdl.exe`), or *Custom command*. |
 | Create IK rig script | Also write an SFM rig script named `<mdl name>_rig` (characters other than letters, digits and `_` become `_`). Build adds SourceIO's *SFM IK rig* node with *Detect bones* applied: pelvis, chest, head and an IK chain per arm and leg found in the rig. Build refuses when no pelvis is found. In SFM: right-click the model's animation set, *Rig* › `<mdl name>_rig`. |

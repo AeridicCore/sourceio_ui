@@ -585,6 +585,7 @@ def apply_output_settings(output, settings):
     output.model_path = settings.model_path
     output.content_root = settings.content_root
     output.game_root = settings.game_root
+    output.keep_existing_vmts = settings.keep_vmts
     output.model_scale = settings.model_scale
     output.compiler_backend = settings.compiler
     output.compiler_command = settings.compiler_command

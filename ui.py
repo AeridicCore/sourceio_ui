@@ -63,7 +63,8 @@ class SCB_UL_materials(bpy.types.UIList):
             return
         layout.active = item.mat in _exported_materials(data)
         row = layout.row(align=True)
-        row.label(text=item.mat.name, icon='ERROR' if item.needs_check else 'MATERIAL')
+        layered = item.needs_check and not is_baked(item)  # baked: exported as Blender shows it
+        row.label(text=item.mat.name, icon='ERROR' if layered else 'MATERIAL')
         if item.mat in _eye_materials(data):  # chosen once for both eyes in the Eyes panel
             row.label(text='Eyes' if item.shader == 'EYES' else 'EyeRefract')
         else:
@@ -242,8 +243,8 @@ class SCB_PT_setup(_Panel, bpy.types.Panel):
         row.prop(settings, 'bone_table')
         row.operator('sio_character.new_bone_table', text='', icon='FILE_REFRESH')
         row.operator('sio_character.import_qci', text='', icon='FILEBROWSER')
-        for name in ('model_path', 'material_dir', 'game_root', 'content_root',
-                     'model_scale', 'compiler'):
+        for name in ('model_path', 'material_dir', 'game_root', 'content_root', 'keep_vmts',
+                     'package_to_content', 'model_scale', 'compiler'):
             layout.prop(settings, name)
         if settings.compiler == 'COMMAND':
             layout.prop(settings, 'compiler_command')
@@ -521,13 +522,13 @@ def _draw_phong(layout, row):
     header.label(text='Fresnel')
     if panel is not None:
         _split(panel).prop(row, 'phong_fresnel_ranges')
-        graph = panel.row()
-        graph.template_icon(icon_value=_fresnel_icon(tuple(row.phong_fresnel_ranges)), scale=6.0)
-        notes = graph.column(align=True)
-        notes.label(text='Strength by view angle')
-        notes.label(text='left: facing you (0°)')
-        notes.label(text='right: edge-on (90°)')
-        notes.label(text='lines: 45°, 73°, ×1')
+        sphere = panel.row()
+        sphere.template_icon(icon_value=_fresnel_icon(tuple(row.phong_fresnel_ranges)), scale=6.0)
+        notes = sphere.column(align=True)
+        notes.label(text='Highlight strength by angle')
+        notes.label(text='centre: facing you')
+        notes.label(text='rim: seen edge-on')
+        notes.label(text='mid grey ×1, white ×4')
     header, panel = body.panel(f'sio_rim_{row.mat.name}', default_closed=False)
     header.prop(row, 'rimlight', text='Rim light')
     if panel is not None and row.rimlight:
@@ -547,14 +548,18 @@ def _draw_phong(layout, row):
             op.material_name, op.remove = row.mat.name, True
 
 
-#: Graphs of the custom Fresnel curves, keyed by their ranges (bpy.utils.previews collection).
+#: Fresnel spheres, keyed by their ranges (bpy.utils.previews collection).
 _fresnel_previews = None
 FRESNEL_ICON = 128
+#: Supersampling per side of the sphere's pixels, for a smooth silhouette.
+FRESNEL_SAMPLES = 3
 
 
 def _fresnel_icon(ranges):
-    """``icon_id`` of a graph of Source's Fresnel multiplier for ``ranges``: 0° (facing) on the
-    left to 90° (edge-on) on the right, grid lines at 45°, 73° (Source's mid point) and ×1."""
+    """``icon_id`` of a sphere seen head-on, bright where Source's Fresnel multiplier for
+    ``ranges`` is high: the centre faces the camera (0°), the rim is edge-on (90°), as on a
+    material sphere in SFM. Brightness 1 - e^(-0.69 F): ×1 is mid grey, ×4 nearly white; a
+    faint light from the top left shows the shape where the multiplier is 0."""
     global _fresnel_previews
     if _fresnel_previews is None or len(_fresnel_previews) > 64:
         if _fresnel_previews is not None:
@@ -563,23 +568,22 @@ def _fresnel_icon(ranges):
     key = 'fresnel {:.4g} {:.4g} {:.4g}'.format(*ranges)
     preview = _fresnel_previews.get(key)
     if preview is None:
-        size = FRESNEL_ICON
-        values = source_fresnel(ranges, np.linspace(0.0, 90.0, size))
-        top = max(float(values.max()), 1.0) * 1.1
-        pixels = np.zeros((size, size, 4), np.float32)  # bottom row first, like Blender images
-        pixels[...] = (0.12, 0.12, 0.12, 1.0)
-        heights = np.clip((values / top * size).astype(int), 0, size - 1)
-        for x, height in enumerate(heights):
-            pixels[:height, x] = (0.25, 0.4, 0.6, 1.0)
-        grid = (0.45, 0.45, 0.45, 1.0)  # over the fill, under the curve line
-        for degrees in (45.0, 73.0):
-            pixels[:, int(degrees / 90.0 * (size - 1))] = grid
-        pixels[min(int(1.0 / top * size), size - 1), :] = grid
-        for x, height in enumerate(heights):
-            pixels[max(height - 2, 0):height + 1, x] = (0.6, 0.8, 1.0, 1.0)
+        size, samples = FRESNEL_ICON, FRESNEL_SAMPLES
+        axis = (np.arange(size * samples) + 0.5) / (size * samples) * 2.0 - 1.0
+        x, y = np.meshgrid(axis, axis)  # y up: Blender images run bottom to top
+        inside = (x * x + y * y < 1.0).astype(np.float32)
+        facing = np.sqrt(np.clip(1.0 - x * x - y * y, 0.0, 1.0))  # N·V
+        fresnel = np.maximum(source_fresnel(ranges, np.degrees(np.arccos(facing))), 0.0)
+        shade = 0.05 + 0.08 * np.clip((y - x + facing) / np.sqrt(3.0), 0.0, 1.0)
+        value = (shade + (1.0 - shade) * (1.0 - np.exp(-0.69 * fresnel))) * inside
+        # Average the samples (colour premultiplied by coverage), then back to straight alpha.
+        blocks = np.stack((value, value, value, inside), axis=-1)
+        pixels = blocks.reshape(size, samples, size, samples, 4).mean(axis=(1, 3))
+        coverage = pixels[..., 3:]
+        pixels[..., :3] /= np.maximum(coverage, 1e-6)
         preview = _fresnel_previews.new(key)
         preview.image_size = (size, size)
-        preview.image_pixels_float.foreach_set(pixels.ravel())
+        preview.image_pixels_float.foreach_set(pixels.astype(np.float32).ravel())
     return preview.icon_id
 
 
@@ -916,7 +920,11 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
         region = next(r for r in area.regions if r.type == 'WINDOW')
         operator = getattr(bpy.ops.sourceio, _SOURCEIO_ACTIONS[self.action])
         with context.temp_override(window=window, area=area, region=region):
-            return operator(output_node=OUTPUT_NODE_NAME)
+            result = operator(output_node=OUTPUT_NODE_NAME)
+            if result == {'FINISHED'} and self.action == 'COMPILE' and settings.package_to_content:
+                result = bpy.ops.sourceio.package_model(output_node=OUTPUT_NODE_NAME,
+                                                        directory=settings.content_root)
+        return result
 
 
 classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers,

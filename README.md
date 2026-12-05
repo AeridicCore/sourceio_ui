@@ -68,7 +68,9 @@ Where the model goes and how it's compiled.
 | **Model path** | Where the model ends up in SFM, such as `models/mychar/mychar.mdl`. This is what you look for in SFM's model browser. |
 | **Material folder** | Where the textures go. It follows **Model path** on its own; change it only if you want textures somewhere else. |
 | **Game root** | Your SFM mod folder, usually `…\SourceFilmmaker\game\usermod\`. Picking it also fills in **Content root**. |
-| **Content root** | Where the source files go before compiling, usually `…\SourceFilmmaker\content\usermod\`. Filled in for you (and created if it's missing). |
+| **Content root** | Where the source files go, usually `…\SourceFilmmaker\content\usermod\`, in `sourcefiles\<model name>\`. Filled in for you (and created if it's missing). |
+| **Keep existing VMTs** | Leaves the `.vmt` files already in your game folder alone when you export, so changes you made to them by hand stay. Textures are still written, and materials without a `.vmt` yet still get one. |
+| **Package to content root** | After each compile, copies the finished model with its materials and textures into the content root (`models\` and `materials\`), ready to share. |
 | **Scale** | Size conversion from Blender to SFM. Leave it at 39.37. |
 | **Compiler** | Leave it on **Direct export**. It compiles the model straight from Blender, with no QC files, and it can go past studiomdl's 128-flex limit. The other choices use studiomdl. |
 | **Create IK rig script** | Also makes an SFM rig script, so you can add IK to the model in SFM (right-click the animation set › *Rig* › `<model name>_rig`). |
@@ -142,7 +144,7 @@ refresh button next to **Highlight** sets them from the material again.
 | **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). |
 | **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha: roughness 0.5 gives half, 1 none, and in a roughness texture rougher parts get less still. The lines under these settings say where Roughness and Metallic come from; *layered* means press **Bake textures**. |
 | **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
-| **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on; the graph shows it from facing (left) to edge-on (right). `[0 0.5 8]`: none facing you, rising toward the edges. |
+| **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. The sphere shows it the way it lands on a model: its centre faces you, its rim is seen edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |
 | **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |
 | **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. **Add light warp** starts with Source's own falloff. |
 
