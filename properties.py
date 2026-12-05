@@ -142,6 +142,18 @@ class SCB_MeshRow(bpy.types.PropertyGroup):
         description='Degrees the iris is turned outward from straight ahead (Valve uses 2-4)')
 
 
+def _set_lightwarp(row, value):
+    """Tick: the ramp back (or a new one with Source's own falloff); untick: put it aside."""
+    if value == (row.lightwarp is not None):
+        return
+    if value:
+        from .build import new_lightwarp  # build imports this module
+        row.lightwarp = row.lightwarp_off or new_lightwarp(f'{row.mat.name}_lightwarp')
+        row.lightwarp_off = None
+    else:
+        row.lightwarp_off, row.lightwarp = row.lightwarp, None
+
+
 class SCB_MaterialRow(bpy.types.PropertyGroup):
     """One Blender material and the VMT built for it."""
     mat: PointerProperty(name='Material', type=bpy.types.Material)
@@ -206,6 +218,13 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         description='$lightwarptexture: this texture\'s colour ramp replaces the diffuse falloff. '
                     'Left: light behind, middle: the shadow edge, right: facing the light; '
                     'white is full light')
+    lightwarp_off: PointerProperty(
+        type=bpy.types.Texture, options={'HIDDEN'},
+        description='The light warp ramp while Light warp is unticked, kept for ticking it again')
+    use_lightwarp: BoolProperty(
+        name='Light warp', get=lambda row: row.lightwarp is not None, set=_set_lightwarp,
+        description='$lightwarptexture: a colour ramp replaces how light falls off across the '
+                    'surface. Ticked first, it starts as Source\'s own falloff')
     roughness_image: PointerProperty(
         name='Baked roughness', type=bpy.types.Image,
         description='Layered roughness baked by Bake textures; used instead of tracing the material')

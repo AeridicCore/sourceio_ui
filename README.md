@@ -128,30 +128,32 @@ runs, the status bar at the bottom shows which material it's on, and **Esc**
 stops it after that material. Blender doesn't respond while a material bakes;
 **Window › Toggle System Console** shows each texture as it's baked.
 
-**Phong** (every VertexLitGeneric material has one, switched on) gives the
-material shiny highlights in SFM. Its settings are the VMT values themselves,
-grouped by what they change. When a material is first scanned they're set
-from it: metal (by its Metallic value) gets a highlight from its roughness,
-`$phongboost` 40 and `$rimlightboost` 10; non-metal gets a broad sheen,
-`$phongexponent 1`, `$phongboost 1`. Change them freely afterwards; the
-refresh button next to **Highlight** sets them from the material again. The
-sphere under the highlight settings shows what they do, with the rim light and
-light warp: a key light from the upper left and a back light from the upper
-right, Source's own shading maths, the material's average colour, roughness
-and metalness. It's a guide, not SFM: your scene's lights decide how bright
-the real thing gets.
+Under the bake button, lines say where the material's Roughness and Metallic
+come from (*layered* means press **Bake textures**) and whether it has a normal
+map.
 
-![Phong settings](docs/images/phong.png)
+**Source Material Settings** (VertexLitGeneric materials) are the VMT values
+themselves, grouped by what they change. When a material is first scanned
+they're set from it: metal (by its Metallic value) gets a highlight from its
+roughness, `$phongboost` 40 and `$rimlightboost` 10; non-metal gets a broad
+sheen, `$phongexponent 1`, `$phongboost 1`. Change them freely afterwards; the
+refresh button next to **Phong** sets them from the material again. The sphere
+in the box shows what they all do: a key light from the upper left and a back
+light from the upper right, Source's own shading maths, the material's average
+colour, roughness and metalness. It's a guide, not SFM: your scene's lights
+decide how bright the real thing gets.
+
+![Source Material Settings](docs/images/phong.png)
 
 | Setting | What it does |
 |---|---|
-| **Phong** checkbox | Turns the highlights on or off for this material. |
+| **Phong** | Shiny highlights in SFM. Rim light and light warp need it. |
 | **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). |
-| **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha: roughness 0.5 gives half, 1 none, and in a roughness texture rougher parts get less still. The lines under these settings say where Roughness and Metallic come from; *layered* means press **Bake textures**. |
+| **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha: roughness 0.5 gives half, 1 none, and in a roughness texture rougher parts get less still. |
 | **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
 | **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |
 | **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |
-| **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. **Add light warp** starts with Source's own falloff. |
+| **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. Ticked the first time, it starts as Source's own falloff; unticked, your ramp is kept for next time. |
 
 Metal areas also keep only 0.3 of their ordinary lighting (`$color2`), so
 they look like bare metal.

@@ -63,7 +63,8 @@ def look(row):
     luminance = float(np.dot(rendered, (0.2126, 0.7152, 0.0722)))
     dielectric = trace_specular(row.mat)[0]
     f0 = dielectric + (luminance - dielectric) * metal
-    ramp = (tuple(map(tuple, lightwarp_ramp(row, 16))) if row.lightwarp is not None else None)
+    # 64 steps: fewer show as rings on the sphere.
+    ramp = (tuple(map(tuple, lightwarp_ramp(row, 64))) if row.lightwarp is not None else None)
     values = (base, metal, rough, f0, dielectric, row.phong_exponent, row.phong_boost,
               tuple(row.phong_tint), tuple(row.phong_fresnel_ranges), row.rimlight,
               row.rimlight_boost, row.rimlight_exponent)

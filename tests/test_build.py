@@ -274,7 +274,7 @@ class BuildTest(unittest.TestCase):
 
     def test_light_warp_ramp_becomes_a_clamped_lightwarp_texture(self):
         row = self.material_row('body_female')
-        bpy.ops.sio_character.lightwarp(material_name='body_female')
+        row.use_lightwarp = True
         ramp = row.lightwarp.color_ramp
         self.assertAlmostEqual(ramp.evaluate(0.75)[0], 0.625, places=3)  # starts as Source's falloff
         ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)  # light-facing side turns red
@@ -289,6 +289,17 @@ class BuildTest(unittest.TestCase):
         last = pixels[(width - 1) * 4:(width - 1) * 4 + 3]  # red at half value: the shader doubles it
         for got, want in zip(last, (127, 0, 0)):
             self.assertAlmostEqual(int(got), want, delta=2)
+
+    def test_unticking_light_warp_stops_exporting_it_and_keeps_the_ramp(self):
+        row = self.material_row('body_female')
+        row.use_lightwarp = True
+        ramp = row.lightwarp
+        ramp.color_ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)
+        row.use_lightwarp = False
+        self.assertNotIn('$lightwarptexture', self.export()[1])
+        row.use_lightwarp = True  # the edited ramp comes back, not a fresh one
+        self.assertEqual(row.lightwarp, ramp)
+        self.assertEqual(tuple(row.lightwarp.color_ramp.elements[-1].color), (1.0, 0.0, 0.0, 1.0))
 
     def test_metal_goes_into_the_base_alpha_and_darkens_only_its_diffuse(self):
         principled = fixtures.principled(self.s['materials']['body_female'])

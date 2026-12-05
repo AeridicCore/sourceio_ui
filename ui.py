@@ -9,7 +9,7 @@ from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
-                    new_lightwarp, sourceio_available, sourceio_current)
+                    sourceio_available, sourceio_current)
 from . import phong_preview
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
@@ -474,6 +474,13 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
             col.operator('sio_character.bake_material', text='Bake again' if baked else 'Bake textures',
                          icon='RENDER_STILL').material_name = row.mat.name
         if row.shader == 'VERTEXLIT':
+            # Roughness sets the phong mask (and the exponent at 0); Metallic the metal base alpha.
+            info = layout.column(align=True)
+            for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
+                text, icon = _phong_source(row, name, baked)
+                info.label(text=text, icon=icon)
+            if row.normal_image is None:
+                info.label(text='No normal map: a flat one is used', icon='INFO')
             _draw_phong(layout, row)
 
 
@@ -497,67 +504,45 @@ def _split(panel):
 
 
 def _draw_phong(layout, row):
-    """The material's Phong settings, by the part of the look they set: highlight (with a
-    sphere showing the phong values), rim light, light warp. Each is the VMT value written."""
-    header, body = layout.panel(f'sio_phong_{row.mat.name}', default_closed=False)
-    header.prop(row, 'phong')
-    if body is None or not row.phong:
+    """Source Material Settings: the VMT values written, by the part of the look they set:
+    Phong (with a sphere showing them), rim light, light warp. Rim light and light warp need
+    Phong, so they grey out without it."""
+    header, body = layout.panel(f'sio_source_material_{row.mat.name}', default_closed=False)
+    header.label(text='Source Material Settings')
+    if body is None:
         return
     header, panel = body.panel(f'sio_highlight_{row.mat.name}', default_closed=False)
-    header.label(text='Highlight')
+    header.prop(row, 'phong')
     header.operator('sio_character.phong_from_material', text='', icon='FILE_REFRESH',
                     emboss=False).material_name = row.mat.name
     if panel is not None:
+        panel.active = row.phong
         col = _split(panel)
         for name in ('phong_exponent', 'phong_boost', 'phong_tint', 'phong_fresnel_ranges'):
             col.prop(row, name)
-        panel.row().template_icon(icon_value=phong_preview.icon(row), scale=8.0)
-        # Roughness sets the phong mask (and the exponent at 0); Metallic the metal base alpha.
-        for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
-            text, icon = _phong_source(row, name, baked)
-            panel.label(text=text, icon=icon)
-        if row.normal_image is None:
-            panel.label(text='No normal map: a flat one is used', icon='INFO')
+        preview = panel.box().row()
+        preview.alignment = 'CENTER'
+        preview.template_icon(icon_value=phong_preview.icon(row), scale=8.0)
     header, panel = body.panel(f'sio_rim_{row.mat.name}', default_closed=False)
+    header.active = row.phong
     header.prop(row, 'rimlight', text='Rim light')
-    if panel is not None and row.rimlight:
+    if panel is not None:
+        panel.active = row.phong and row.rimlight
         col = _split(panel)
         for name in ('rimlight_boost', 'rimlight_exponent'):
             col.prop(row, name)
-    header, warp = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
-    header.label(text='Light warp: ' + ('on' if row.lightwarp else 'off'))
-    if warp is not None:
-        if row.lightwarp is None:
-            warp.operator('sio_character.lightwarp', text='Add light warp',
-                          icon='ADD').material_name = row.mat.name
-        else:
-            warp.label(text='Left: light behind · middle: shadow edge · right: lit')
-            warp.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
-            op = warp.operator('sio_character.lightwarp', text='Remove light warp', icon='X')
-            op.material_name, op.remove = row.mat.name, True
+    header, panel = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
+    header.active = row.phong
+    header.prop(row, 'use_lightwarp')
+    if panel is not None and row.lightwarp is not None:
+        panel.active = row.phong
+        panel.label(text='Left: light behind · middle: shadow edge · right: lit')
+        panel.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
 
 
 def _material_row(context, name):
     return next((r for r in context.scene.sio_character.materials
                  if r.mat is not None and r.mat.name == name), None)
-
-
-class SCB_OT_LightWarp(bpy.types.Operator):
-    """Give the material a light warp colour ramp ($lightwarptexture), or remove it"""
-    bl_idname = 'sio_character.lightwarp'
-    bl_label = 'Light warp'
-    bl_options = {'REGISTER', 'UNDO'}
-
-    material_name: bpy.props.StringProperty()
-    remove: bpy.props.BoolProperty()
-
-    def execute(self, context):
-        row = _material_row(context, self.material_name)
-        if row is None:
-            self.report({'ERROR'}, f'{self.material_name}: no such material row')
-            return {'CANCELLED'}
-        row.lightwarp = None if self.remove else new_lightwarp(f'{row.mat.name}_lightwarp')
-        return {'FINISHED'}
 
 
 class SCB_OT_PhongFromMaterial(bpy.types.Operator):
@@ -878,4 +863,4 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_NewBoneTable, SCB_OT_ImportQci,
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
-           SCB_OT_LightWarp, SCB_OT_PhongFromMaterial)
+           SCB_OT_PhongFromMaterial)

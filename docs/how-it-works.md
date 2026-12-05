@@ -139,10 +139,12 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
 
 Press **Bake again** after editing the layers; it reuses its images.
 
-**Phong** (VertexLitGeneric only, on by default, settings per material). The
-panel holds the VMT values themselves. They are set from the material once,
-when the row is first scanned (or built, for rows from before), and stay the
-user's afterwards; the refresh button on *Highlight* sets them again. From
+**Source Material Settings** (VertexLitGeneric only, settings per material):
+Phong (on by default), Rim light and Light warp, each with its checkbox; rim
+light and light warp grey out without Phong. The panel holds the VMT values
+themselves. They are set from the material once, when the row is first scanned
+(or built, for rows from before), and stay the user's afterwards; the refresh
+button on *Phong* sets them again. From
 the mean metalness m (the Metallic value, or its image's mean):
 
 | Value | Starts at |
@@ -207,7 +209,9 @@ tuned in SFM. Build then:
 - *Light warp*: the ramp (a Blend texture's colour ramp) is sampled into a
   256×16 `<material>_lightwarp.vtf` (`$lightwarptexture`, BGR888, no mipmaps,
   clamped) at half value, because the shader looks it up at (N·L + 1) / 2 and
-  doubles the texel.
+  doubles the texel. Ticking *Light warp* the first time makes a ramp with
+  Source's own falloff; unticking keeps the ramp aside (`lightwarp_off`) for the
+  next tick.
 - VMT numbers are written with 6 significant digits, so float32 values come
   out as typed (`0.3`, not `0.300000012`).
 - Phong off: the normal map is exported as before and the VMT has no phong.
