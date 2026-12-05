@@ -29,11 +29,17 @@ def _channel_size(material, socket_name):
 
 def _emit_input(material, name):
     """Rewire ``material`` (a temporary copy) to emit what feeds its Principled input ``name``
-    (a grey value for Roughness and Metallic)."""
+    (a grey value for Roughness and Metallic). A Math node takes the value first: emitting a
+    colour or vector source straight would keep its channels (a vector through a group's
+    float socket stays a vector), while the Principled input reads their average."""
     tree = material.node_tree
     output = next(n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
+    value = tree.nodes.new('ShaderNodeMath')
+    value.operation, value.use_clamp = 'ADD', False
+    value.inputs[1].default_value = 0.0
+    tree.links.new(_principled(material).inputs[name].links[0].from_socket, value.inputs[0])
     emission = tree.nodes.new('ShaderNodeEmission')
-    tree.links.new(_principled(material).inputs[name].links[0].from_socket, emission.inputs['Color'])
+    tree.links.new(value.outputs['Value'], emission.inputs['Color'])
     tree.links.new(emission.outputs['Emission'], output.inputs['Surface'])
 
 

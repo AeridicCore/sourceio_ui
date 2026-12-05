@@ -481,7 +481,7 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
 def _phong_source(row, name, baked):
     """``(text, icon)`` saying where PBR to Phong reads ``name`` (Roughness, Metallic) from."""
     image, channel, value, layered = trace_scalar(row.mat, name)
-    if baked is not None:
+    if baked is not None and layered:  # as build.phong_sources: a stale bake is ignored
         return f'{name}: {baked.name} (baked)', 'CHECKMARK'
     if image is not None:
         return f'{name}: {image.name} ({channel})', 'IMAGE_DATA'
@@ -504,12 +504,15 @@ def _draw_phong(layout, row):
     col = body.column()
     col.use_property_split = True
     col.use_property_decorate = False
-    for name in ('phong_exponent_mode', 'phong_max_exponent', 'phong_soft', 'phong_spread',
-                 'phong_spread_dielectric', 'phong_dielectric', 'phong_metal_diffuse',
-                 'phong_mask_gloss_power', 'phong_boost', 'phong_tint', 'phong_fresnel'):
-        if ((name != 'phong_max_exponent' or row.phong_exponent_mode == 'PHYSICAL')
-                and (not name.startswith('phong_spread') or row.phong_soft)):
-            col.prop(row, name)
+    col.prop(row, 'phong_spread')
+    boost = col.row(heading='$phongboost', align=True)
+    boost.prop(row, 'phong_boost_auto', text='Auto')
+    if not row.phong_boost_auto:
+        boost.prop(row, 'phong_boost', text='')
+    elif row.phong_boost_built:
+        boost.label(text=f'{row.phong_boost_built:.4g}')
+    for name in ('phong_metal_diffuse', 'phong_tint', 'phong_fresnel'):
+        col.prop(row, name)
     if row.phong_fresnel:
         for name in ('fresnel_facing', 'fresnel_edge', 'fresnel_width'):
             col.prop(row, name)
@@ -523,7 +526,7 @@ def _draw_phong(layout, row):
         notes.label(text='lines: 45°, 73°, ×1')
         notes.label(text='[{:.3g} {:.3g} {:.3g}]'.format(*ranges))
     else:
-        col.label(text='Fresnel: from metalness and base colour at Build', icon='INFO')
+        col.label(text='Fresnel: from IOR, metalness and base colour', icon='INFO')
     col.prop(row, 'rimlight')
     if row.rimlight:
         for name in ('rimlight_boost', 'rim_metal_boost', 'rimlight_exponent'):

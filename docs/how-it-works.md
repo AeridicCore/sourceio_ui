@@ -133,58 +133,63 @@ Press **Bake again** after editing the layers; it reuses its images.
 **Phong** (VertexLitGeneric only, on by default, settings per material).
 Build puts SourceIO's *PBR to Phong* node between the material and its VMT:
 
-- Roughness and Metallic: the baked image when there is one, else an Image
+- Roughness and Metallic: the baked image while the input is still layered
+  (a bake left from before it was flattened is ignored), else an Image
   Texture plugged straight into the Principled input (its colour, or its
   Alpha), or one channel of it through Separate Color (RGB mode), else the
   input's value. Anything else counts as layered: bake it, or the value is
-  used.
+  used. Bakes go through a Math node first, so a colour or vector source is
+  baked as the single value the Principled input reads (the average of a
+  vector), not as its separate channels.
 - The normal map, green flipped if *Flip green* is on; without one a 32×32 flat
   normal. Channel images (and the flat normal) of another size are resized
   to the normal map's, or to the largest channel image without a normal map.
 - Its exponent output becomes `<material>_phong.vtf` (`$phongexponenttexture`,
-  so `$phongexponent` is left out); its normal output, with the phong mask in
-  alpha, becomes `<material>_n.vtf` (`$bumpmap`). *GGX matched* is the Blinn
-  exponent `2 / roughness⁴ - 2` divided by 4, because Source raises R·L, not N·H.
+  uncompressed RGBA8888 because the lowered exponents below sit in a few
+  levels of red that DXT would round away); its normal output, with the phong
+  mask in alpha, becomes `<material>_n.vtf` (`$bumpmap`). The exponent n is
+  the Blinn exponent matching GGX, `2 / roughness⁴ - 2`, divided by 4, because
+  Source raises R·L, not N·H.
 - Any metalness (an image, or a value above 0): the base texture gets the
-  metalness in its alpha and the VMT `$blendtintbybasealpha 1` with `$color2`
-  = *Metal diffuse*, so only metal diffuse darkens. No `$envmap`.
-- Highlight tint: a non-white *Tint* is written as `$phongtint`. Otherwise
-  uniform metal (a Metallic value, not an image) on a solid colour gets
-  `$phongtint` = lerp(1, Solid colour^1.2, metalness), linear; everything else
-  gets `$phongalbedotint`, which reads the undarkened base texture.
+  metalness in its alpha and the VMT `$blendtintbybasealpha 1` with `$color2`,
+  so only metal diffuse darkens. No `$envmap`.
+- Non-metal reflects F0 = ((IOR - 1) / (IOR + 1))² × 2 × Specular IOR Level,
+  as Cycles does (0.04 at IOR 1.5 and level 0.5).
+- Highlight tint: a non-white *$phongtint* is written as is. Otherwise uniform
+  metal (a Metallic value, not an image) on a solid colour gets `$phongtint` =
+  lerp(1, Solid colour^1.2, metalness), linear; non-metal (Metallic 0, no
+  image) gets its Specular Tint when that isn't white; everything else gets
+  `$phongalbedotint`, which reads the undarkened base texture.
 - The phong mask is energy-normalised: Source's `pow(R·L, n)` peaks at 1
   whatever the exponent, so the mask is multiplied by `(n + 2) / P`, where P is
   the material's largest mask × (n + 2) (64×64 samples of roughness and
-  metalness).
+  metalness). The mask is 1 on metal and F0 / *Spread*² on non-metal: metal
+  keeps its brightness at any spread (calibrated in SFM), non-metal spreads
+  the same light.
 - Fresnel: without *Custom Fresnel* it is Schlick's curve relative to facing
   the camera, `[1, (F0 + (1 - F0)·0.5^2.5) / F0, 1 / F0]`, for the material's
-  mean F0: 0.04 on non-metal and the linear luminance of the colour Blender
+  mean F0: its non-metal F0, and the linear luminance of the colour Blender
   renders on metal (the base image, or the Principled Base Color; *Solid
   colour* only changes the exported texture), mixed by the metalness (64×64
   samples). Plastic gives `[1 5.24 25]`. With it:
   `[Facing, Facing + Width × (Edge - Facing), Edge]`. Source reads the three at
   0°, 73° (where (1 - N·V)² = 0.5) and 90°; Schlick's width is 0.18.
-- *Soft highlight* (default): the written exponent is n / (3.5 × spread²),
-  at least 1, with spread *Non-metal spread* on non-metal and *Metal spread* on
-  metal (both 3 by default), the exponent scale mixed by the metalness.
-  Metal keeps its brightness at any spread (calibrated in SFM); non-metal
-  spreads the same light, so its mask is *Non-metal* / spread². It goes in an
-  uncompressed RGBA8888 exponent texture (DXT's 5-bit
-  red can't hold exponents this low). A 256×32 `<material>_phongwarp.vtf`
-  (`$phongwarptexture`, BGR888, clamped, no mipmaps) turns the shader's
-  s = pow(R·L, n') back into a GGX-like lobe spread times wider than the
-  roughness's: texel F × 1 / ((1 - 3.5 ln s)² s), with column s and the
-  Fresnel value F per row; the VMT gets `$phongfresnelranges [0 0.5 1]` so the
-  rows are looked up at (1 - N·V)², and the shader skips the ranges' own
-  multiply. The texture is divided by its largest value; `$phongboost` =
-  *Boost* × 40 / (129.5 × 2.84) × P × the largest Fresnel value. Calibrated on
-  the owner's gold tuned in SFM: metal 1 at roughness 0.25 (P 129.5, Fresnel
-  `[1 1.334 2.89]`, largest row 2.84), *Metal spread* 3 → `$phongboost 40`.
-- Soft highlight off: `$phongfresnelranges` as above and `$phongboost` =
-  *Boost* × 15 / 129.5 × P (metal at roughness 0.25 peaks at ×15).
-- Rim light: with any metalness `$rimlightboost` is the larger of *Rim boost*
-  and *Metal rim boost*, and `$rimmask 1` with the exponent texture's alpha
-  remapped from the metalness scales it down to *Rim boost* on non-metal. SFM's
+- Soft highlight: the written exponent is n / (K × *Spread*²), with K = 3.5,
+  or the roughest texel's n / *Spread*² when that is lower (so rough
+  materials still widen instead of clamping at exponent 1). A 256×32
+  `<material>_phongwarp.vtf` (`$phongwarptexture`, BGR888, clamped, no
+  mipmaps) turns the shader's s = pow(R·L, n') back into a GGX-like lobe
+  *Spread* times wider than the roughness's: texel F × 1 / ((1 - K ln s)² s),
+  the lobe term capped at 1, with column s and the Fresnel value F per row; the
+  VMT gets `$phongfresnelranges [0 0.5 1]` so the rows are looked up at
+  (1 - N·V)², and the shader skips the ranges' own multiply. The texture is
+  divided by its largest value; auto `$phongboost` = 40 / (129.5 × the
+  reference warp's largest value) × P × this warp's largest value, calibrated
+  on the owner's gold tuned in SFM: metal 1 at roughness 0.25 (P 129.5,
+  Fresnel `[1 1.334 2.89]`), *Spread* 3 → `$phongboost 40`.
+- Rim light: with any metalness `$rimlightboost` is the larger of the panel's
+  *$rimlightboost* and *Metal*, and `$rimmask 1` with the exponent texture's alpha
+  remapped from the metalness scales it down to the non-metal value. SFM's
   VertexLitGeneric doesn't tint the rim by `$phongalbedotint` or `$phongtint`
   (seen in SFM).
 - *Light warp*: the ramp (a Blend texture's colour ramp) is sampled into a

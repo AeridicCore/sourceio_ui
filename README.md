@@ -128,26 +128,24 @@ stops it after that material. Blender doesn't respond while a material bakes;
 
 **Phong** (every VertexLitGeneric material has one, switched on) gives the
 material shiny highlights in SFM. It's made from the material's Roughness,
-Metallic and normal map, the way SourceIO's *PBR to Phong* node does it. The
-top lines say where Roughness and Metallic come from; if one says *layered*,
-press **Bake textures**.
+Metallic, IOR, Specular IOR Level, Specular Tint and normal map, the way
+SourceIO's *PBR to Phong* node does it, so most materials need no settings.
+The top lines say where Roughness and Metallic come from; if one says
+*layered*, press **Bake textures**. The settings are named after the VMT
+values they write.
 
 ![Phong settings](docs/images/phong.png)
 
 | Setting | What it does |
 |---|---|
 | **Phong** checkbox | Turns the highlights on or off for this material. |
-| **Exponent** | How roughness becomes highlight size. *GGX matched* looks closest to Blender. |
-| **Max exponent** | How sharp the highlight gets on perfectly smooth areas. |
-| **Soft highlight** / **Metal spread** / **Non-metal spread** | Blender's soft highlight with a long tail instead of Source's narrow one. Spread is how many times wider than the roughness alone. Metal keeps its brightness (3 stands in for the lights and environment it reflects in Blender); on skin and other non-metal the same light spreads out, so it also gets dimmer, like Blender's large lights soften it. Lower values look wetter. Off: Source's own highlight. |
-| **Non-metal** | How strong the highlight is on non-metal areas. 0.04 is real skin, plastic or paint. Metal is always full strength, coloured by the texture. |
-| **Metal diffuse** | How much ordinary lighting metal areas keep. Lower looks more like bare metal; there's no reflection map, so 0 is black. |
-| **Rough dimming** | Extra dimming of rough areas. At 0 broad highlights are already fainter than sharp ones, the way real light spreads out. |
-| **Boost** | Overall highlight brightness. At 1, metal at roughness 0.25 matches gold hand-tuned in SFM. |
-| **Tint** | Highlight colour. White: metal highlights take the base colour (a solid colour slightly deepened, the way gold reads in SFM). Any other colour replaces it everywhere. |
-| **Custom Fresnel** | Off: highlight strength by view angle comes from how metallic the material is. On: **Facing** (looking straight at the surface), **Edge** (the silhouette) and **Width** (how far in from the silhouette it starts rising); the graph shows the curve from facing (left) to edge-on (right). Below 1 dims the highlight at that angle. |
-| **Rim light** / **Rim boost** / **Metal rim boost** / **Rim exponent** | A light edge around the silhouette, lit by the ambient light: its brightness on non-metal and on metal areas, and its thickness (higher is thinner). SFM doesn't colour it by the texture. |
-| **Light warp** | A colour ramp for how light falls off across the surface: left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. **Add light warp** starts with Source's own falloff. |
+| **Spread** | How many times wider than the roughness alone the highlight is: Blender's large lights and environment make highlights broader than Source's. Metal keeps its brightness; on skin, cloth and other non-metal the same light spreads, so it also gets dimmer. Lower looks wetter. |
+| **$phongboost** | *Auto*: from the material, calibrated on gold tuned in SFM; the value it wrote last is shown. Untick it to type your own, starting from that value. |
+| **$color2** | How much ordinary lighting metal areas keep. Lower looks more like bare metal; there's no reflection map, so 0 is black. |
+| **$phongtint** | Highlight colour. White: from the material (metal: its base colour, a solid colour slightly deepened the way gold reads in SFM; non-metal: its Specular Tint). Any other colour is written as is. |
+| **Custom Fresnel** | Off: highlight strength by view angle from the material's IOR and metalness. On: **Facing** (looking straight at the surface), **Edge** (the silhouette) and **Width** (how far in from the silhouette it starts rising); the graph shows the curve from facing (left) to edge-on (right). Below 1 dims the highlight at that angle. |
+| **$rimlight** / **$rimlightboost** / **Metal** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness on non-metal and on metal areas, and its thickness (higher is thinner). SFM doesn't colour it by the texture. |
+| **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. **Add light warp** starts with Source's own falloff. |
 
 Changed a setting? Press **Build nodes** again.
 

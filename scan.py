@@ -119,6 +119,19 @@ def trace_base(material):
     return images[0] if images else None, tuple(socket.default_value), needs_check
 
 
+def trace_specular(material):
+    """``(f0, tint)`` of the material's non-metal reflection: Schlick F0 from the Principled IOR,
+    times 2 × Specular IOR Level (0.5 leaves it, 1 doubles it, as Cycles does), and the linear
+    Specular Tint. Linked inputs count with their own value; 0.04 and white without a
+    Principled BSDF."""
+    principled = _principled(material)
+    if principled is None:
+        return 0.04, (1.0, 1.0, 1.0)
+    ior = principled.inputs['IOR'].default_value
+    f0 = ((ior - 1.0) / (ior + 1.0)) ** 2 * 2.0 * principled.inputs['Specular IOR Level'].default_value
+    return min(max(f0, 0.0), 1.0), tuple(principled.inputs['Specular Tint'].default_value[:3])
+
+
 def trace_normal(material):
     """``(image, flip_green)`` for the material's normal map."""
     principled = _principled(material)

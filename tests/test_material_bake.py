@@ -224,6 +224,22 @@ class BakeMaterialTest(unittest.TestCase):
         self.assertIsNone(row.metallic_image)
         self.assertNotIn('glossy_baked', bpy.data.images)  # the base colour isn't layered
 
+    def test_vector_roughness_bakes_as_the_grey_blender_renders(self):
+        # A vector into Roughness (a Vector Curves through a group did this to body_female): the
+        # Principled input reads the average, so the bake must be grey 0.4, not (0.2, 0.5, 0.5).
+        material = fixtures.color_material('vector_rough', BLUE)
+        tree, principled = material.node_tree, fixtures.principled(material)
+        xyz = tree.nodes.new('ShaderNodeCombineXYZ')
+        for socket, value in zip(xyz.inputs, (0.2, 0.5, 0.5)):
+            socket.default_value = value
+        tree.links.new(xyz.outputs[0], principled.inputs['Roughness'])
+        quad('ReVAmped_vector_rough_x', self.s['rig'], material)
+        scan_scene(self.scene)
+        row = next(r for r in self.settings.materials if r.mat == material)
+        bake_material(self.scene, row)
+        for channel in texel(row.roughness_image, 8, 8)[:3]:
+            self.assertAlmostEqual(channel, 0.4, delta=2 / 255)
+
 
 class FillOutsideTest(unittest.TestCase):
     def test_empty_space_takes_the_nearest_island_colour(self):

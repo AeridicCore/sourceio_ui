@@ -19,7 +19,7 @@ from .flex_plan import (CorrectiveRule, PlanError, ShapeRule, SidedRule,
 from .model_plan import MeshRow, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
-from .scan import mesh_shapes, trace_base, trace_scalar
+from .scan import mesh_shapes, trace_base, trace_scalar, trace_specular
 from .sourceio_api import sourceio_module
 
 TREE_TYPE = 'sourceio.model_definition'
@@ -186,17 +186,17 @@ def _resized(tree, socket, kind, size, location):
 
 def phong_sources(row):
     """``{'Roughness': (image, channel, value), 'Metalness': …}`` feeding PBR to Phong: the
-    row's baked image, else what :func:`scan.trace_scalar` finds (an image channel or a value)."""
+    row's baked image while the input is still layered, else what :func:`scan.trace_scalar`
+    finds (an image channel or a value). A bake left over from before the input was flattened
+    is ignored."""
     sources = {}
     for label, name, baked in (('Roughness', 'Roughness', row.roughness_image),
                                ('Metalness', 'Metallic', row.metallic_image)):
-        image, channel, value, _ = trace_scalar(row.mat, name)
-        sources[label] = (baked, 'R', value) if baked is not None else (image, channel, value)
+        image, channel, value, layered = trace_scalar(row.mat, name)
+        sources[label] = (baked, 'R', value) if baked is not None and layered else (image, channel, value)
     return sources
 
 
-#: Reflectance of non-metals facing the camera (Schlick F0).
-DIELECTRIC_F0 = 0.04
 #: Pixels per side :func:`mean_f0` samples.
 F0_SAMPLES = 64
 
@@ -213,11 +213,12 @@ def _thumbnail(image):
 
 
 def mean_f0(row, base, metal):
-    """Average reflectance of the material facing the camera: Schlick F0 per pixel, 0.04 for
-    non-metal and the base colour's linear luminance for metal, mixed by the metalness.
-    ``base`` is the exported base image; ``None`` uses the colour Blender renders (the
-    Principled Base Color), not the row's Solid colour, which only overrides the export.
-    ``metal`` is the ``(image, channel, value)`` metalness source."""
+    """Average reflectance of the material facing the camera: Schlick F0 per pixel, the
+    material's non-metal F0 (:func:`scan.trace_specular`) and the base colour's linear
+    luminance for metal, mixed by the metalness. ``base`` is the exported base image; ``None``
+    uses the colour Blender renders (the Principled Base Color), not the row's Solid colour,
+    which only overrides the export. ``metal`` is the ``(image, channel, value)`` metalness
+    source."""
     if base is None:
         rgb = np.array(trace_base(row.mat)[1][:3], np.float32)
     else:
@@ -228,14 +229,19 @@ def mean_f0(row, base, metal):
     albedo = rgb @ np.array((0.2126, 0.7152, 0.0722), np.float32)
     image, channel, value = metal
     metalness = value if image is None else _thumbnail(image)[0][..., 'RGBA'.index(channel)]
-    return float(np.mean(DIELECTRIC_F0 + (albedo - DIELECTRIC_F0) * np.clip(metalness, 0.0, 1.0)))
+    dielectric = trace_specular(row.mat)[0]
+    return float(np.mean(dielectric + (albedo - dielectric) * np.clip(metalness, 0.0, 1.0)))
+
+
+#: Lowest F0 the Fresnel curve uses: below it the edge would be over 100× the facing strength.
+MIN_F0 = 0.01
 
 
 def fresnel_ranges(f0):
     """``$phongfresnelranges`` for a material of reflectance ``f0``: Schlick's curve relative to
     facing the camera. Source's low/mid/high sit where (1 - N·V)² is 0, 0.5 and 1, so the mid
     value uses (1 - N·V)^5 = 0.5^2.5; the phong mask already carries F0 itself."""
-    f0 = min(max(f0, DIELECTRIC_F0), 1.0)
+    f0 = min(max(f0, MIN_F0), 1.0)
     return (1.0, round((f0 + (1.0 - f0) * 0.5 ** 2.5) / f0, 3), round(1.0 / f0, 3))
 
 
@@ -258,13 +264,6 @@ def source_fresnel(ranges, degrees):
     return _fresnel_at(ranges, (1.0 - np.cos(np.radians(degrees))) ** 2)
 
 
-#: ``$phongboost`` per unit of mask × (exponent + 2). Source's pow(R·L, n) peaks at 1 whatever
-#: the exponent, so sharp highlights lose energy; an energy-conserving lobe scales with n + 2.
-#: The scale is the owner's reference gold: roughness 0.25 (exponent 127.5), mask 0.75 and
-#: $phongboost 20, so mask × boost = 15 at n + 2 = 129.5.
-ENERGY_SCALE = 15.0 / 129.5
-
-
 def _samples(source):
     """An ``(image, channel, value)`` source as a sample array (an image's channel, nearest
     sampled to F0_SAMPLES², or the value)."""
@@ -275,28 +274,25 @@ def _samples(source):
 
 
 def dielectric_mask(row):
-    """Phong mask of non-metal. With Soft highlight, Non-metal spread spreads the same light
-    over spread² the area, so the mask drops by spread²: wider and dimmer, the way Blender's
-    large lights soften skin. Metal keeps its brightness at any spread (calibrated in SFM)."""
-    if row.phong_soft:
-        return row.phong_dielectric / row.phong_spread_dielectric ** 2
-    return row.phong_dielectric
+    """Phong mask of non-metal: its F0 (:func:`scan.trace_specular`) over Spread², because on
+    non-metal Spread spreads the same light over spread² the area, wider and dimmer, the way
+    Blender's large lights soften skin. Metal keeps mask 1 at any spread (calibrated in SFM)."""
+    return trace_specular(row.mat)[0] / row.phong_spread ** 2
 
 
 def energy_peak(row, sources):
     """The largest mask × (exponent + 2) over the material: PBR to Phong divides the mask by it
-    so that texel lands on mask 1, and ``$phongboost`` carries it times :data:`ENERGY_SCALE`.
+    so that texel lands on mask 1, and ``$phongboost`` carries it (:data:`SOFT_BOOST`). Source's
+    pow(R·L, n) peaks at 1 whatever the exponent, so sharp highlights lose energy; an
+    energy-conserving lobe scales with n + 2.
     shortcut: sampled at F0_SAMPLES², so a glossier spot smaller than a sample clips to mask 1;
     sample every texel if small highlights look flat."""
     texture_ops = sourceio_module('ui.export_nodes.nodes.textures.texture_ops')
     roughness = np.clip(_samples(sources['Roughness']), 0.0, 1.0)
     metal = np.clip(_samples(sources['Metalness']), 0.0, 1.0)
-    exponent = texture_ops.phong_exponent(roughness, row.phong_exponent_mode,
-                                          row.phong_max_exponent)
     dielectric = dielectric_mask(row)
-    mask = ((dielectric + (1.0 - dielectric) * metal)
-            * (1.0 - roughness) ** row.phong_mask_gloss_power)
-    return max(float(np.max(mask * (exponent + 2.0))), 1e-3)
+    mask = dielectric + (1.0 - dielectric) * metal
+    return max(float(np.max(mask * (texture_ops.phong_exponent(roughness) + 2.0))), 1e-3)
 
 
 #: Light warp texture size; TF2's are 256 wide, a few rows tall.
@@ -335,8 +331,18 @@ def lightwarp_image(row):
 PHONG_WARP_SIZE = (256, 32)
 #: Tail of the soft highlight: the shader's pow(R·L, n') × texel becomes 1 / (1 - K ln s)²,
 #: a GGX-like lobe with a long tail. n' = n / (K × Spread²) makes it Spread times wider than
-#: the roughness's own lobe.
+#: the roughness's own lobe. Rough materials use a smaller K (:func:`soft_tail`).
 SOFT_TAIL = 3.5
+
+
+def soft_tail(row, sources):
+    """K for this material: :data:`SOFT_TAIL`, or less when its roughest texel's n / Spread²
+    is below it, so that texel still gets exponent n' = 1 instead of clamping to 1 with a lobe
+    narrower than Spread asks (the lobe 1 / (1 - (n / Spread²) ln R·L)² is the same either way)."""
+    texture_ops = sourceio_module('ui.export_nodes.nodes.textures.texture_ops')
+    roughness = np.clip(_samples(sources['Roughness']), 0.0, 1.0)
+    lowest = float(np.min(texture_ops.phong_exponent(roughness)))
+    return min(SOFT_TAIL, lowest / row.phong_spread ** 2)
 
 
 def _warp_fresnel(ranges):
@@ -346,30 +352,38 @@ def _warp_fresnel(ranges):
     return _fresnel_at(ranges, (np.arange(height) + 0.5) / height)
 
 
-#: ``$phongboost`` per unit of energy peak × the warp's largest Fresnel value, with Soft
-#: highlight: the owner's reference gold (metal 1 at roughness 0.25, peak 129.5, Fresnel
-#: [1 1.334 2.89], Spread 3) tuned in SFM to $phongboost 40.
-SOFT_BOOST = 40.0 / (129.5 * float(_warp_fresnel((1.0, 1.334, 2.89)).max()))
-
-
-def phong_warp_image(row, ranges):
-    """The soft highlight as a packed PHONG_WARP_SIZE ``$phongwarptexture``: texel
-    F × 1 / ((1 - K ln s)² s) at column s = pow(R·L, n') and row Fresnel F (``ranges``, which
-    the shader then skips), divided by its largest value so the peak keeps full 8-bit
-    precision; ``$phongboost`` carries that largest Fresnel value back."""
-    width, height = PHONG_WARP_SIZE
+def _warp_texels(ranges, tail):
+    """``(texels, scale)``: the phong warp, F × 1 / ((1 - K ln s)² s) at column s =
+    pow(R·L, n') and row Fresnel F, divided by ``scale`` (its largest value) so the peak keeps
+    full 8-bit precision. The lobe term is capped at 1: with a small K it grows without bound
+    towards s = 0, where the highlight is a few percent of its peak."""
+    width = PHONG_WARP_SIZE[0]
     s = (np.arange(width) + 0.5) / width
-    lobe = 1.0 / ((1.0 - SOFT_TAIL * np.log(s)) ** 2 * s)
+    lobe = np.minimum(1.0 / ((1.0 - tail * np.log(s)) ** 2 * s), 1.0)
     fresnel = _warp_fresnel(ranges)
-    texel = fresnel[:, None] * lobe[None, :] / max(float(fresnel.max()) * float(lobe.max()), 1e-6)
+    scale = max(float(fresnel.max()) * float(lobe.max()), 1e-6)
+    return fresnel[:, None] * lobe[None, :] / scale, scale
+
+
+#: ``$phongboost`` per unit of energy peak × warp scale: the owner's reference gold (metal 1
+#: at roughness 0.25, peak 129.5, Fresnel [1 1.334 2.89], Spread 3) tuned in SFM to 40.
+SOFT_BOOST = 40.0 / (129.5 * _warp_texels((1.0, 1.334, 2.89), SOFT_TAIL)[1])
+
+
+def phong_warp_image(row, ranges, tail):
+    """The soft highlight as a packed PHONG_WARP_SIZE ``$phongwarptexture``
+    (:func:`_warp_texels`; the shader then skips the Fresnel ranges) and its scale, which
+    ``$phongboost`` carries back."""
+    texels, scale = _warp_texels(ranges, tail)
+    width, height = PHONG_WARP_SIZE
     pixels = np.ones((height, width, 4), np.float32)
-    pixels[..., :3] = texel[::-1, :, None]  # Blender images run bottom to top
+    pixels[..., :3] = texels[::-1, :, None]  # Blender images run bottom to top
     image = bpy.data.images.new(f'{row.mat.name}_phongwarp', width, height)
     image[IMAGE_TAG] = True
     image.colorspace_settings.name = 'Non-Color'
     image.pixels.foreach_set(pixels.ravel())
     image.pack()  # generated pixels are lost on reload unless packed
-    return image
+    return image, scale
 
 
 #: Metal highlight tint from a solid base colour: base ** this (linear). The owner's reference
@@ -378,17 +392,21 @@ METAL_TINT_POWER = 1.2
 
 
 def _phong_tint(row, base, metal, vmt):
-    """``$phongtint`` / ``$phongalbedotint``: the row's Tint when not white; a deepened solid
-    base colour on uniform metal; else the base texture itself through ``$phongalbedotint``
-    (harmless on non-metal: the exponent texture's G is the metalness).
+    """``$phongtint`` / ``$phongalbedotint``: the row's $phongtint when not white; a deepened
+    solid base colour on uniform metal; the Principled Specular Tint on non-metal; else the
+    base texture itself through ``$phongalbedotint`` (harmless on non-metal: the exponent
+    texture's G is the metalness).
     shortcut: textured base or metal keeps the plain base colour as tint; bake a separate tint
     texture if those highlights look washed out."""
     image, _, value = metal
+    specular_tint = trace_specular(row.mat)[1]
     if tuple(row.phong_tint) != (1.0, 1.0, 1.0):
         vmt.phong_tint, vmt.phong_albedo_tint = row.phong_tint, False
     elif base is None and image is None and value > 0.0:
         tint = np.array(row.base_color[:3]) ** METAL_TINT_POWER
         vmt.phong_tint, vmt.phong_albedo_tint = tuple(1.0 + (tint - 1.0) * value), False
+    elif image is None and value <= 0.0 and specular_tint != (1.0, 1.0, 1.0):
+        vmt.phong_tint, vmt.phong_albedo_tint = specular_tint, False
     else:
         vmt.phong_tint, vmt.phong_albedo_tint = (1.0, 1.0, 1.0), True
 
@@ -449,10 +467,10 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
 
     Metal (any metalness) also goes into the base alpha with ``$blendtintbybasealpha``, so
     ``$color2`` darkens only its diffuse; its highlight is tinted by :func:`_phong_tint`. The
-    mask is energy-normalised (:func:`energy_peak`). Fresnel follows the material's mean F0
-    unless set by hand. Soft highlight lowers the written exponent and adds
-    ``<name>_phongwarp.vtf`` (:func:`phong_warp_image`), which carries the Fresnel curve; a
-    light warp ramp becomes ``<name>_lightwarp.vtf``."""
+    mask is energy-normalised (:func:`energy_peak`). The written exponent is lowered by
+    Spread and ``<name>_phongwarp.vtf`` (:func:`phong_warp_image`) shapes it back into a soft
+    lobe and carries the Fresnel curve (the material's mean F0 unless set by hand). A light
+    warp ramp becomes ``<name>_lightwarp.vtf``."""
     sources = phong_sources(row)
     base_image = base or _solid_image(row)
     base_vtf = vtf_path(material_dir, name)
@@ -473,14 +491,10 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
         normal = _image_texture(tree, _flat_normal(), (-600, y - 220))
         if size != (SOLID_SIZE, SOLID_SIZE):
             normal = _resized(tree, normal, 'texture', size, (-300, y - 220))
-    peak = energy_peak(row, sources)
+    peak, tail = energy_peak(row, sources), soft_tail(row, sources)
     phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330),
-                  exponent_mode=row.phong_exponent_mode, max_exponent=row.phong_max_exponent,
-                  dielectric_mask=dielectric_mask(row), mask_gloss_power=row.phong_mask_gloss_power,
-                  energy_peak=peak)
-    if row.phong_soft:
-        phong.exponent_scale = 1.0 / (SOFT_TAIL * row.phong_spread_dielectric ** 2)
-        phong.metal_exponent_scale = 1.0 / (SOFT_TAIL * row.phong_spread ** 2)
+                  dielectric_mask=dielectric_mask(row), mask_gloss_power=0.0, energy_peak=peak,
+                  exponent_scale=1.0 / (tail * row.phong_spread ** 2))
     tree.links.new(normal, phong.inputs['Normal'])
     channels = {}
     for index, (label, (image, channel, value)) in enumerate(sources.items()):
@@ -493,21 +507,19 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
                 vmt.inputs['Normal texture'], y - 220, is_normal=True)
     _vtf_output(tree, phong.outputs['Phong exponent'], vtf_path(material_dir, name, '_phong'),
                 vmt.inputs['Phong exponent texture'], y - 440,
-                # Soft exponents sit in R 0..6/255: DXT's 5-bit red would round them away.
-                **({'img_format': 'RGBA8888'} if row.phong_soft else {}))
+                # Soft exponents sit in R 0..6/255 on smooth metal: DXT's 5-bit red rounds them away.
+                img_format='RGBA8888')
     ranges = (custom_fresnel_ranges(row.fresnel_facing, row.fresnel_edge, row.fresnel_width)
               if row.phong_fresnel else fresnel_ranges(mean_f0(row, base, metal)))
     vmt.phong = vmt.phong_fresnel_enabled = True
     _phong_tint(row, base, metal, vmt)
-    if row.phong_soft:
-        vmt.phong_boost = row.phong_boost * SOFT_BOOST * peak * float(_warp_fresnel(ranges).max())
-        vmt.phong_fresnel_ranges = (0.0, 0.5, 1.0)  # rows look up (1 - N·V)²; the warp holds F
-        _vtf_output(tree, _image_texture(tree, phong_warp_image(row, ranges), (0, y - 880)),
-                    vtf_path(material_dir, name, '_phongwarp'), vmt.inputs['Phong warp texture'],
-                    y - 880, img_format='BGR888', generate_mipmaps=False)
-    else:
-        vmt.phong_boost = row.phong_boost * ENERGY_SCALE * peak
-        vmt.phong_fresnel_ranges = ranges
+    warp, scale = phong_warp_image(row, ranges, tail)
+    row.phong_boost_built = SOFT_BOOST * peak * scale
+    vmt.phong_boost = row.phong_boost_built if row.phong_boost_auto else row.phong_boost
+    vmt.phong_fresnel_ranges = (0.0, 0.5, 1.0)  # rows look up (1 - N·V)²; the warp holds F
+    _vtf_output(tree, _image_texture(tree, warp, (0, y - 880)),
+                vtf_path(material_dir, name, '_phongwarp'), vmt.inputs['Phong warp texture'],
+                y - 880, img_format='BGR888', generate_mipmaps=False)
     _rim(tree, row, phong, metal, channels.get('Metalness'), vmt, y)
     if row.lightwarp is not None:
         _vtf_output(tree, _image_texture(tree, lightwarp_image(row), (0, y - 660)),

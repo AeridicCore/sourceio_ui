@@ -19,7 +19,7 @@ from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings,
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
 from sourceio_ui.flex_plan import PlanError, plan_flex
 from sourceio_ui.model_plan import vmt_path
-from sourceio_ui.scan import mesh_shapes, scan_scene
+from sourceio_ui.scan import mesh_shapes, scan_scene, trace_specular
 from sourceio_ui.tests import fixtures
 
 
@@ -138,35 +138,75 @@ class BuildTest(unittest.TestCase):
             self.assertIn(f'"{key}"', text)
         self.asset(plan, 'body_female_phong.vtf')  # encoded
 
-    def test_non_metal_spread_widens_and_dims_the_same_light(self):
+    def test_spread_widens_and_dims_non_metal(self):
         def export():
             plan = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME])
             pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phong.vtf'))
             return self.vmt_number(self.asset(plan, 'body_female.vmt').decode(), '$phongboost'), int(pixels[0])
-        wide_boost, wide_exponent = export()  # Non-metal spread 3
-        self.material_row('body_female').phong_spread_dielectric = 1.0
+        wide_boost, wide_exponent = export()  # Spread 3
+        self.material_row('body_female').phong_spread = 1.0
         sharp_boost, sharp_exponent = export()
-        # Roughness 0.5 (exponent 7.5): 7.5 / 3.5 = 2.14 → R 2 at spread 1, clamped to 1 → R 0 at 3.
+        # Roughness 0.5 (exponent 7.5): 7.5 / 3.5 = 2.14 → R 2 at spread 1; at 3 the tail K drops
+        # to 7.5 / 9 so this, the roughest texel, sits at exponent 1 (R 0) instead of clamping.
         self.assertEqual((sharp_exponent, wide_exponent), (2, 0))
-        self.assertAlmostEqual(sharp_boost / wide_boost, 9.0, places=3)  # 3× wider, 1/9 as bright
+        # 3× wider, 1/9 as bright (the wide warp's lobe term peaks at 1, the sharp one's at 0.99).
+        self.assertAlmostEqual(sharp_boost / wide_boost, 9.0, delta=0.15)
+
+    def test_rough_material_still_widens_by_spread(self):
+        # Roughness 0.5 at Spread 3 needs exponent 7.5 / 9 < 1: the warp's tail K becomes 0.83, so
+        # at R·L = 0.5 (column 127) it holds 1 / ((1 - 0.83 ln s)² s) = 0.80, not K 3.5's 0.17.
+        plan = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME])
+        pixels, width, height, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
+        self.assertAlmostEqual(int(pixels[((height - 1) * width + 127) * 4]), 205, delta=2)
 
     def vmt_number(self, text, key):
         return float(re.search(rf'"\{key}"\s+"([^"]+)"', text).group(1))
 
+    def warp_edges(self, plan):
+        """The phong warp's last column (s = 1) facing the camera and edge-on: the Fresnel curve."""
+        pixels, width, height, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
+        return tuple(int(pixels[(row * width + width - 1) * 4]) for row in (0, height - 1))
+
     def test_phong_settings_reach_the_vmt(self):
         row = self.material_row('body_female')
-        row.phong_boost, row.phong_exponent_mode, row.rimlight = 3.0, 'LINEAR', False
-        row.phong_soft, row.phong_fresnel = False, True
+        row.rimlight, row.phong_fresnel = False, True
         row.fresnel_facing, row.fresnel_edge, row.fresnel_width = 0.5, 4.0, 0.5
-        tree = build_tree(self.scene)
-        vmt = self.vmt(tree, 'body_female')
-        phong = vmt.inputs['Phong exponent texture'].links[0].from_node.inputs['Texture'].links[0].from_node
-        self.assertEqual(phong.exponent_mode, 'LINEAR')
-        text = self.asset(plan_model(tree.nodes[OUTPUT_NODE_NAME]), 'body_female.vmt').decode()
-        # Linear gloss at roughness 0.5: exponent 75.5, non-metal mask 0.04 → peak 0.04 × 77.5.
-        self.assertAlmostEqual(self.vmt_number(text, '$phongboost'), 3.0 * 15 / 129.5 * 3.1, places=3)
-        self.assertRegex(text, r'"\$phongfresnelranges"\s+"\[0\.5 2\.25 4\]"')
+        row.phong_boost_auto = False
+        row.phong_boost = 3.5
+        plan = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME])
+        text = self.asset(plan, 'body_female.vmt').decode()
+        self.assertEqual(self.vmt_number(text, '$phongboost'), 3.5)
+        self.assertGreater(row.phong_boost_built, 0.0)  # the auto value, shown next to the switch
+        # Fresnel [0.5 2.25 4] in the warp rows: facing 0.555 of the edge-on 3.95 → 36 of 255.
+        facing, edge = self.warp_edges(plan)
+        self.assertAlmostEqual(facing, 36, delta=1)
+        self.assertEqual(edge, 255)
         self.assertNotIn('$rimlight', text)
+
+    def test_switching_phongboost_to_manual_starts_from_the_built_value(self):
+        row = self.material_row('body_female')
+        build_tree(self.scene)
+        row.phong_boost_auto = False
+        self.assertAlmostEqual(row.phong_boost, row.phong_boost_built, places=5)
+
+    def test_non_metal_takes_ior_specular_level_and_specular_tint(self):
+        principled = fixtures.principled(self.s['materials']['body_female'])
+        principled.inputs['IOR'].default_value = 1.5
+        principled.inputs['Specular IOR Level'].default_value = 0.3
+        principled.inputs['Specular Tint'].default_value = (0.43, 0.29, 0.35, 1.0)
+        self.assertAlmostEqual(trace_specular(self.s['materials']['body_female'])[0], 0.024, places=4)
+        text = self.asset(plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME]),
+                          'body_female.vmt').decode()
+        self.assertRegex(text, r'"\$phongtint"\s+"\[0\.4[23]\d* 0\.2[89]\d* 0\.3[45]\d*\]"')
+        self.assertNotIn('$phongalbedotint', text)
+
+    def test_a_bake_left_from_before_the_input_was_flattened_is_ignored(self):
+        row = self.material_row('body_female')
+        row.metallic_image = bpy.data.images.new('body_female_baked_metal', 4, 4)  # Metallic is 0, unlinked
+        text = self.asset(plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME]),
+                          'body_female.vmt').decode()
+        self.assertNotIn('$blendtintbybasealpha', text)
+        self.assertNotIn('$rimmask', text)
 
     def test_reference_gold_reproduces_the_owner_tuned_vmt(self):
         # The owner's gold, tuned in SFM: Principled #CE9352 at metal 1, roughness 0.25, with
@@ -248,9 +288,10 @@ class BuildTest(unittest.TestCase):
             self.assertAlmostEqual(int(got), want, delta=2)
 
     def test_metal_goes_into_the_base_alpha_and_darkens_only_its_diffuse(self):
-        fixtures.principled(self.s['materials']['body_female']).inputs['Metallic'].default_value = 0.6
+        principled = fixtures.principled(self.s['materials']['body_female'])
+        principled.inputs['Metallic'].default_value = 0.6
+        principled.inputs['IOR'].default_value = 1.5  # non-metal F0 0.04
         scan_scene(self.scene)
-        self.material_row('body_female').phong_soft = False  # Fresnel ranges in the VMT
         tree = build_tree(self.scene)
         vmt = self.vmt(tree, 'body_female')
         self.assertTrue(vmt.blend_tint_by_base_alpha)
@@ -264,8 +305,8 @@ class BuildTest(unittest.TestCase):
         self.assertRegex(text, r'"\$color2"\s+"\[0\.3\d* 0\.3\d* 0\.3\d*\]"')
         self.assertRegex(text, r'"\$phongalbedotint"\s+"1"')
         # F0 = 0.04 + (0.216 - 0.04) * 0.6 (stored grey 128/255 is 0.216 linear) = 0.146:
-        # far flatter than plastic's [1 5.24 25].
-        self.assertRegex(text, r'"\$phongfresnelranges"\s+"\[1 2\.0[34]\d* 6\.8\d*\]"')
+        # Fresnel [1 2.04 6.87], far flatter than plastic's [1 5.24 25]: facing 1.03 of 6.72.
+        self.assertEqual(self.warp_edges(plan), (39, 255))
 
     def test_metal_image_is_resized_into_the_base_alpha(self):
         material = self.s['materials']['body_female']
@@ -281,15 +322,16 @@ class BuildTest(unittest.TestCase):
         self.assertAlmostEqual(int(pixels[3]), 204, delta=2)
 
     def test_non_metal_keeps_its_base_and_gets_plastic_fresnel(self):
-        self.material_row('body_female').phong_soft = False  # Fresnel ranges in the VMT
+        fixtures.principled(self.s['materials']['body_female']).inputs['IOR'].default_value = 1.5
         tree = build_tree(self.scene)
         vmt = self.vmt(tree, 'body_female')
         self.assertFalse(vmt.blend_tint_by_base_alpha)
         self.assertEqual(vmt.inputs['Base texture'].links[0].from_node.inputs['Texture']
                          .links[0].from_node.bl_idname, 'SourceIOImageSourceNode')
-        text = self.asset(plan_model(tree.nodes[OUTPUT_NODE_NAME]), 'body_female.vmt').decode()
-        self.assertNotIn('$blendtintbybasealpha', text)
-        self.assertRegex(text, r'"\$phongfresnelranges"\s+"\[1 5\.24\d* 25\]"')
+        plan = plan_model(tree.nodes[OUTPUT_NODE_NAME])
+        self.assertNotIn('$blendtintbybasealpha', self.asset(plan, 'body_female.vmt').decode())
+        # Plastic's Fresnel [1 5.24 25]: facing 1.13 of the edge-on 24.4 → 12 of 255.
+        self.assertEqual(self.warp_edges(plan), (12, 255))
 
     def test_phong_reads_a_roughness_channel_resized_to_the_normal_map(self):
         material = self.s['materials']['body_female']
