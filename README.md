@@ -143,6 +143,11 @@ light from the upper right, Source's own shading maths, the material's average
 colour, roughness and metalness. It's a guide, not SFM: your scene's lights
 decide how bright the real thing gets.
 
+The two buttons in the **Source Material Settings** header copy all of a
+material's settings, light warp ramp included, and paste them onto another
+material. The pasted material gets its own copy of the ramp, so editing one
+doesn't change the other.
+
 ![Source Material Settings](docs/images/phong.png)
 
 | Setting | What it does |

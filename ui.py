@@ -509,6 +509,10 @@ def _draw_phong(layout, row):
     Phong, so they grey out without it."""
     header, body = layout.panel(f'sio_source_material_{row.mat.name}', default_closed=False)
     header.label(text='Source Material Settings')
+    header.operator('sio_character.copy_material_settings', text='', icon='COPYDOWN',
+                    emboss=False).material_name = row.mat.name
+    header.operator('sio_character.paste_material_settings', text='', icon='PASTEDOWN',
+                    emboss=False).material_name = row.mat.name
     if body is None:
         return
     header, panel = body.panel(f'sio_highlight_{row.mat.name}', default_closed=False)
@@ -560,6 +564,82 @@ class SCB_OT_PhongFromMaterial(bpy.types.Operator):
             self.report({'ERROR'}, f'{self.material_name}: no such material row')
             return {'CANCELLED'}
         init_phong(row)
+        return {'FINISHED'}
+
+
+#: Source Material Settings copied with the copy button: the row's values, and the light warp
+#: ramp as data (``None`` when light warp is off), so the source can change or go afterwards.
+_copied_settings = None
+#: The row values copy and paste carry.
+MATERIAL_SETTINGS = ('phong', 'phong_exponent', 'phong_boost', 'phong_tint',
+                     'phong_fresnel_ranges', 'rimlight', 'rimlight_boost', 'rimlight_exponent')
+
+
+class SCB_OT_CopyMaterialSettings(bpy.types.Operator):
+    """Copy this material's Source Material Settings, light warp ramp included"""
+    bl_idname = 'sio_character.copy_material_settings'
+    bl_label = 'Copy Source Material Settings'
+
+    material_name: bpy.props.StringProperty()
+
+    def execute(self, context):
+        global _copied_settings
+        row = _material_row(context, self.material_name)
+        if row is None:
+            self.report({'ERROR'}, f'{self.material_name}: no such material row')
+            return {'CANCELLED'}
+        values = {name: getattr(row, name) for name in MATERIAL_SETTINGS}
+        values = {name: tuple(v) if hasattr(v, '__len__') else v for name, v in values.items()}
+        ramp = None
+        if row.lightwarp is not None:
+            source = row.lightwarp.color_ramp
+            ramp = {'color_mode': source.color_mode, 'interpolation': source.interpolation,
+                    'hue_interpolation': source.hue_interpolation,
+                    'elements': [(e.position, tuple(e.color)) for e in source.elements]}
+        _copied_settings = {'values': values, 'ramp': ramp, 'source': row.mat.name}
+        self.report({'INFO'}, f'Copied the Source Material Settings of {row.mat.name}')
+        return {'FINISHED'}
+
+
+class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
+    """Paste the copied Source Material Settings onto this material, light warp ramp included"""
+    bl_idname = 'sio_character.paste_material_settings'
+    bl_label = 'Paste Source Material Settings'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+
+    @classmethod
+    def poll(cls, context):
+        return _copied_settings is not None
+
+    @classmethod
+    def description(cls, context, properties):
+        if _copied_settings is None:
+            return 'Copy a material\'s Source Material Settings first'
+        return f'Paste the Source Material Settings copied from {_copied_settings["source"]}'
+
+    def execute(self, context):
+        row = _material_row(context, self.material_name)
+        if row is None:
+            self.report({'ERROR'}, f'{self.material_name}: no such material row')
+            return {'CANCELLED'}
+        for name, value in _copied_settings['values'].items():
+            setattr(row, name, value)
+        row.phong_initialized = True  # a rescan must not set them from the material again
+        ramp = _copied_settings['ramp']
+        row.use_lightwarp = ramp is not None  # unticking keeps this row's own ramp aside
+        if ramp is not None:
+            target = row.lightwarp.color_ramp  # this row's own texture, never the source's
+            target.color_mode, target.interpolation = ramp['color_mode'], ramp['interpolation']
+            target.hue_interpolation = ramp['hue_interpolation']
+            elements = target.elements
+            while len(elements) > 1:
+                elements.remove(elements[-1])
+            (position, colour), *rest = ramp['elements']
+            elements[0].position, elements[0].color = position, colour
+            for position, colour in rest:
+                elements.new(position).color = colour
         return {'FINISHED'}
 
 
@@ -863,4 +943,4 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_NewBoneTable, SCB_OT_ImportQci,
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
-           SCB_OT_PhongFromMaterial)
+           SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings)

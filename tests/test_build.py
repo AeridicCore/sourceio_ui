@@ -301,6 +301,28 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(row.lightwarp, ramp)
         self.assertEqual(tuple(row.lightwarp.color_ramp.elements[-1].color), (1.0, 0.0, 0.0, 1.0))
 
+    def test_material_settings_copy_and_paste_with_their_own_ramp(self):
+        body, head = self.material_row('body_female'), self.material_row('head')
+        body.phong_exponent, body.phong_boost, body.phong_tint = 12.5, 3.3, (0.3, 0.6, 0.9)
+        body.phong_fresnel_ranges, body.rimlight, body.rimlight_exponent = (1, 2, 3), False, 6.0
+        body.use_lightwarp = True
+        body.lightwarp.color_ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)
+        bpy.ops.sio_character.copy_material_settings(material_name='body_female')
+        body.phong_boost = 9.0  # changes after the copy don't follow
+        bpy.ops.sio_character.paste_material_settings(material_name='head')
+        self.assertEqual((head.phong_exponent, round(head.phong_boost, 4), head.rimlight,
+                          head.rimlight_exponent), (12.5, 3.3, False, 6.0))
+        self.assertEqual(tuple(round(c, 4) for c in head.phong_tint), (0.3, 0.6, 0.9))
+        self.assertEqual(tuple(head.phong_fresnel_ranges), (1.0, 2.0, 3.0))
+        self.assertEqual([tuple(e.color) for e in head.lightwarp.color_ramp.elements],
+                         [tuple(e.color) for e in body.lightwarp.color_ramp.elements])
+        body.lightwarp.color_ramp.elements[-1].color = (0.0, 0.0, 1.0, 1.0)  # its own ramp:
+        self.assertEqual(tuple(head.lightwarp.color_ramp.elements[-1].color), (1.0, 0.0, 0.0, 1.0))
+        bpy.ops.sio_character.copy_material_settings(material_name='shirt_loona')  # no light warp
+        bpy.ops.sio_character.paste_material_settings(material_name='head')
+        self.assertIsNone(head.lightwarp)
+        self.assertIsNotNone(head.lightwarp_off)  # head's ramp is kept for ticking again
+
     def test_metal_goes_into_the_base_alpha_and_darkens_only_its_diffuse(self):
         principled = fixtures.principled(self.s['materials']['body_female'])
         principled.inputs['Metallic'].default_value = 0.6
