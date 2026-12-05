@@ -214,6 +214,16 @@ tuned in SFM. Build then:
 - Bakes of Roughness and Metallic go through a Math node first, so a colour or
   vector source is baked as the single value the Principled input reads (the
   average of a vector), not as its separate channels.
+- The panel's sphere (`phong_preview.py`) runs the same maths on a 256² sphere
+  seen head-on: half-Lambert squared (or the light warp ramp) for a key light
+  (upper left, front, 1.0) and a back light (upper right, behind, 0.6), ambient
+  0.05, `$color2` 0.3 by the metalness; Phong `pow(R·L, n)` × mask (1 -
+  roughness) × Fresnel × boost × tint, or on `$phongexponent 0` the warp's lobe
+  1 / (1 - n/9 · ln R·L)² with its Fresnel rows and energy mask; the untinted
+  rim (ambient × boost × (1 - N·V)^exponent, up-facing) over it by `max()`.
+  Roughness, metalness and colour are the texture averages (images read once
+  and cached). Soft-clipped with 1 - e^(-x), then sRGB. Redrawn only when an
+  input changes.
 
 ### Eyes
 

@@ -5,13 +5,12 @@ from collections import Counter
 from pathlib import Path
 
 import bpy
-import bpy.utils.previews
-import numpy as np
 from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
-                    new_lightwarp, source_fresnel, sourceio_available, sourceio_current)
+                    new_lightwarp, sourceio_available, sourceio_current)
+from . import phong_preview
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
@@ -498,8 +497,8 @@ def _split(panel):
 
 
 def _draw_phong(layout, row):
-    """The material's Phong settings, by the part of the look they set: highlight, Fresnel,
-    rim light, light warp. Each is the VMT value written."""
+    """The material's Phong settings, by the part of the look they set: highlight (with a
+    sphere showing the phong values), rim light, light warp. Each is the VMT value written."""
     header, body = layout.panel(f'sio_phong_{row.mat.name}', default_closed=False)
     header.prop(row, 'phong')
     if body is None or not row.phong:
@@ -510,25 +509,15 @@ def _draw_phong(layout, row):
                     emboss=False).material_name = row.mat.name
     if panel is not None:
         col = _split(panel)
-        for name in ('phong_exponent', 'phong_boost', 'phong_tint'):
+        for name in ('phong_exponent', 'phong_boost', 'phong_tint', 'phong_fresnel_ranges'):
             col.prop(row, name)
+        panel.row().template_icon(icon_value=phong_preview.icon(row), scale=8.0)
         # Roughness sets the phong mask (and the exponent at 0); Metallic the metal base alpha.
         for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
             text, icon = _phong_source(row, name, baked)
             panel.label(text=text, icon=icon)
         if row.normal_image is None:
             panel.label(text='No normal map: a flat one is used', icon='INFO')
-    header, panel = body.panel(f'sio_fresnel_{row.mat.name}', default_closed=False)
-    header.label(text='Fresnel')
-    if panel is not None:
-        _split(panel).prop(row, 'phong_fresnel_ranges')
-        sphere = panel.row()
-        sphere.template_icon(icon_value=_fresnel_icon(tuple(row.phong_fresnel_ranges)), scale=6.0)
-        notes = sphere.column(align=True)
-        notes.label(text='Highlight strength by angle')
-        notes.label(text='centre: facing you')
-        notes.label(text='rim: seen edge-on')
-        notes.label(text='mid grey ×1, white ×4')
     header, panel = body.panel(f'sio_rim_{row.mat.name}', default_closed=False)
     header.prop(row, 'rimlight', text='Rim light')
     if panel is not None and row.rimlight:
@@ -546,45 +535,6 @@ def _draw_phong(layout, row):
             warp.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
             op = warp.operator('sio_character.lightwarp', text='Remove light warp', icon='X')
             op.material_name, op.remove = row.mat.name, True
-
-
-#: Fresnel spheres, keyed by their ranges (bpy.utils.previews collection).
-_fresnel_previews = None
-FRESNEL_ICON = 128
-#: Supersampling per side of the sphere's pixels, for a smooth silhouette.
-FRESNEL_SAMPLES = 3
-
-
-def _fresnel_icon(ranges):
-    """``icon_id`` of a sphere seen head-on, bright where Source's Fresnel multiplier for
-    ``ranges`` is high: the centre faces the camera (0°), the rim is edge-on (90°), as on a
-    material sphere in SFM. Brightness 1 - e^(-0.69 F): ×1 is mid grey, ×4 nearly white; a
-    faint light from the top left shows the shape where the multiplier is 0."""
-    global _fresnel_previews
-    if _fresnel_previews is None or len(_fresnel_previews) > 64:
-        if _fresnel_previews is not None:
-            bpy.utils.previews.remove(_fresnel_previews)
-        _fresnel_previews = bpy.utils.previews.new()
-    key = 'fresnel {:.4g} {:.4g} {:.4g}'.format(*ranges)
-    preview = _fresnel_previews.get(key)
-    if preview is None:
-        size, samples = FRESNEL_ICON, FRESNEL_SAMPLES
-        axis = (np.arange(size * samples) + 0.5) / (size * samples) * 2.0 - 1.0
-        x, y = np.meshgrid(axis, axis)  # y up: Blender images run bottom to top
-        inside = (x * x + y * y < 1.0).astype(np.float32)
-        facing = np.sqrt(np.clip(1.0 - x * x - y * y, 0.0, 1.0))  # N·V
-        fresnel = np.maximum(source_fresnel(ranges, np.degrees(np.arccos(facing))), 0.0)
-        shade = 0.05 + 0.08 * np.clip((y - x + facing) / np.sqrt(3.0), 0.0, 1.0)
-        value = (shade + (1.0 - shade) * (1.0 - np.exp(-0.69 * fresnel))) * inside
-        # Average the samples (colour premultiplied by coverage), then back to straight alpha.
-        blocks = np.stack((value, value, value, inside), axis=-1)
-        pixels = blocks.reshape(size, samples, size, samples, 4).mean(axis=(1, 3))
-        coverage = pixels[..., 3:]
-        pixels[..., :3] /= np.maximum(coverage, 1e-6)
-        preview = _fresnel_previews.new(key)
-        preview.image_size = (size, size)
-        preview.image_pixels_float.foreach_set(pixels.astype(np.float32).ravel())
-    return preview.icon_id
 
 
 def _material_row(context, name):
@@ -629,11 +579,8 @@ class SCB_OT_PhongFromMaterial(bpy.types.Operator):
 
 
 def unregister():
-    """Free the Fresnel graph previews."""
-    global _fresnel_previews
-    if _fresnel_previews is not None:
-        bpy.utils.previews.remove(_fresnel_previews)
-        _fresnel_previews = None
+    """Free the sphere previews."""
+    phong_preview.unregister()
 
 
 def _eye_rows(settings):

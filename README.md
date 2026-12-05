@@ -134,7 +134,12 @@ grouped by what they change. When a material is first scanned they're set
 from it: metal (by its Metallic value) gets a highlight from its roughness,
 `$phongboost` 40 and `$rimlightboost` 10; non-metal gets a broad sheen,
 `$phongexponent 1`, `$phongboost 1`. Change them freely afterwards; the
-refresh button next to **Highlight** sets them from the material again.
+refresh button next to **Highlight** sets them from the material again. The
+sphere under the highlight settings shows what they do, with the rim light and
+light warp: a key light from the upper left and a back light from the upper
+right, Source's own shading maths, the material's average colour, roughness
+and metalness. It's a guide, not SFM: your scene's lights decide how bright
+the real thing gets.
 
 ![Phong settings](docs/images/phong.png)
 
@@ -144,7 +149,7 @@ refresh button next to **Highlight** sets them from the material again.
 | **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). |
 | **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha: roughness 0.5 gives half, 1 none, and in a roughness texture rougher parts get less still. The lines under these settings say where Roughness and Metallic come from; *layered* means press **Bake textures**. |
 | **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
-| **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. The sphere shows it the way it lands on a model: its centre faces you, its rim is seen edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |
+| **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |
 | **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |
 | **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. **Add light warp** starts with Source's own falloff. |
 

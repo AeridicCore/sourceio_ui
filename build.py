@@ -232,16 +232,11 @@ def fresnel_ranges(f0):
     return (1.0, round((f0 + (1.0 - f0) * 0.5 ** 2.5) / f0, 3), round(1.0 / f0, 3))
 
 
-def _fresnel_at(ranges, f):
+def fresnel_at(ranges, f):
     """Source's Fresnel multiplier at f = (1 - N·V)²: linear from low (f 0) through mid
     (f 0.5) to high (f 1)."""
     low, mid, high = ranges
     return np.where(f < 0.5, low + (mid - low) * 2.0 * f, mid + (high - mid) * (2.0 * f - 1.0))
-
-
-def source_fresnel(ranges, degrees):
-    """Source's Fresnel multiplier at ``degrees`` from facing the camera (array)."""
-    return _fresnel_at(ranges, (1.0 - np.cos(np.radians(degrees))) ** 2)
 
 
 def _samples(source):
@@ -298,15 +293,20 @@ def new_lightwarp(name):
     return texture
 
 
+def lightwarp_ramp(row, width):
+    """The row's light warp ramp sampled at ``width`` points across (N·L + 1) / 2, as the linear
+    RGB light it gives (white = full light)."""
+    ramp = row.lightwarp.color_ramp
+    return np.array([ramp.evaluate((i + 0.5) / width)[:3] for i in range(width)], np.float32)
+
+
 def lightwarp_image(row):
     """The row's light warp ramp as a packed LIGHTWARP_SIZE image. The shader looks it up at
     (N·L + 1) / 2 and doubles the texel, so the ramp's colours are stored at half value
     (white = full light) and linear (Source reads light warps without sRGB decoding)."""
     width, height = LIGHTWARP_SIZE
-    ramp = row.lightwarp.color_ramp
-    line = np.array([ramp.evaluate((i + 0.5) / width) for i in range(width)], np.float32)
-    line[:, :3] = np.clip(line[:, :3] * 0.5, 0.0, 1.0)
-    line[:, 3] = 1.0
+    line = np.ones((width, 4), np.float32)
+    line[:, :3] = np.clip(lightwarp_ramp(row, width) * 0.5, 0.0, 1.0)
     image = bpy.data.images.new(f'{row.mat.name}_lightwarp', width, height)
     image[IMAGE_TAG] = True
     image.colorspace_settings.name = 'Non-Color'
@@ -337,7 +337,7 @@ def _warp_fresnel(ranges):
     """Fresnel multiplier per phong warp row, top (facing the camera) to bottom (edge-on), for
     rows looked up at f = (1 - N·V)² (``$phongfresnelranges [0 0.5 1]``)."""
     height = PHONG_WARP_SIZE[1]
-    return _fresnel_at(ranges, (np.arange(height) + 0.5) / height)
+    return fresnel_at(ranges, (np.arange(height) + 0.5) / height)
 
 
 def _warp_texels(ranges, tail):

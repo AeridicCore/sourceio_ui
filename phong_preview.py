@@ -1,0 +1,157 @@
+"""A material sphere for the Phong panel: what the exported VMT's phong values do, worked out
+with the shader's own math (SDK 2013 VertexLitGeneric, as decompiled from SFM) under one
+fixed key light, so a change to any phong value shows at once.
+
+Not a render: one light, no shadows or environment, and the material's roughness, metalness and
+base colour as their texture averages."""
+
+import bpy
+import bpy.utils.previews
+import numpy as np
+
+from .build import (METAL_DIFFUSE, REFERENCE_PEAK, SPREAD, WARP_SCALE, fresnel_at, fresnel_ranges,
+                    lightwarp_ramp, sourceio_module)
+from .scan import phong_sources, trace_base, trace_specular
+
+#: Pixels per side of the sphere (Blender scales icons down smoothly, up with steps), and
+#: supersampling per side for a smooth silhouette.
+SIZE, SAMPLES = 256, 2
+#: ``(direction, strength)`` of the lights: a key from the upper left in front, and a back light
+#: from the upper right behind, which is where Fresnel shows (on the edges facing it). The
+#: ambient light also lights the rim. Picked so a dark cloth and the reference gold both read.
+LIGHTS = tuple((np.array(d) / np.linalg.norm(d), s)
+               for d, s in (((-0.45, 0.55, 0.7), 1.0), ((0.6, 0.45, -0.65), 0.6)))
+AMBIENT = 0.05
+
+#: Means of images already read, keyed by name, size and packed data: reading a 4K image takes
+#: a moment, and the panel redraws often.
+_means = {}
+
+
+def _image_mean(image):
+    """``(raw RGBA mean, linear RGB mean)`` of ``image``; 8-bit colour images hold sRGB."""
+    key = (image.name, tuple(image.size),
+           image.packed_file.as_pointer() if image.packed_file else image.filepath)
+    if key not in _means:
+        pixels = np.empty(len(image.pixels), np.float32)
+        image.pixels.foreach_get(pixels)
+        pixels = pixels.reshape(-1, 4)
+        rgb = pixels[:, :3]
+        if not image.is_float and image.colorspace_settings.name != 'Non-Color':
+            rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+        if len(_means) > 32:
+            _means.clear()
+        _means[key] = (pixels.mean(axis=0), rgb.mean(axis=0))
+    return _means[key]
+
+
+def _scalar(source):
+    """Mean of an ``(image, channel, value)`` source."""
+    image, channel, value = source
+    return value if image is None else float(_image_mean(image)[0]['RGBA'.index(channel)])
+
+
+def look(row):
+    """The row's preview inputs as a hashable tuple (rounded, so it keys the icon cache)."""
+    sources = phong_sources(row)
+    metal = min(max(_scalar(sources['Metalness']), 0.0), 1.0)
+    rough = min(max(_scalar(sources['Roughness']), 0.0), 1.0)
+    base = (tuple(_image_mean(row.base_image)[1]) if row.base_image is not None
+            else tuple(row.base_color[:3]))
+    # As build.mean_f0: the colour Blender renders sets metal's reflectance.
+    rendered = base if row.base_image is not None else tuple(trace_base(row.mat)[1][:3])
+    luminance = float(np.dot(rendered, (0.2126, 0.7152, 0.0722)))
+    dielectric = trace_specular(row.mat)[0]
+    f0 = dielectric + (luminance - dielectric) * metal
+    ramp = (tuple(map(tuple, lightwarp_ramp(row, 16))) if row.lightwarp is not None else None)
+    values = (base, metal, rough, f0, dielectric, row.phong_exponent, row.phong_boost,
+              tuple(row.phong_tint), tuple(row.phong_fresnel_ranges), row.rimlight,
+              row.rimlight_boost, row.rimlight_exponent)
+    rounded = lambda value: round(float(value), 4)  # noqa: E731 (also turns numpy floats into keys)
+    return tuple(tuple(map(rounded, v)) if isinstance(v, tuple) else
+                 v if isinstance(v, bool) else rounded(v) for v in values) + (ramp,)
+
+
+def sphere(look_values):
+    """``(SIZE, SIZE, 4)`` display (sRGB) RGBA pixels, bottom row first, of a sphere seen
+    head-on with the look's phong values (see :func:`look`)."""
+    (base, metal, rough, f0, dielectric, exponent, boost, tint, ranges, rimlight,
+     rim_boost, rim_exponent, ramp) = look_values
+    base, tint = np.array(base), np.array(tint)
+    axis = (np.arange(SIZE * SAMPLES) + 0.5) / (SIZE * SAMPLES) * 2.0 - 1.0
+    x, y = np.meshgrid(axis, axis)  # y up: Blender images run bottom to top
+    inside = (x * x + y * y < 1.0).astype(np.float32)
+    facing = np.sqrt(np.clip(1.0 - x * x - y * y, 0.0, 1.0))  # N·V, V = (0, 0, 1)
+    normal = np.stack((x, y, facing), axis=-1)
+    reflected = 2.0 * facing[..., None] * normal - (0.0, 0.0, 1.0)  # the view mirrored about N
+    fresnel = np.maximum(fresnel_at(ranges, (1.0 - facing) ** 2), 0.0)
+    if exponent > 0.0:  # one exponent; the mask is 1 - roughness (build.roughness_mask)
+        mask, strength = 1.0 - rough, fresnel
+        lobe_of = lambda r_dot_l: r_dot_l ** exponent  # noqa: E731
+    else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
+        n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
+            np.float32(rough)))
+        level = (dielectric / SPREAD ** 2) + (1.0 - dielectric / SPREAD ** 2) * metal
+        mask = min(level * (n + 2.0) / REFERENCE_PEAK, 1.0)
+        # The warp's row at the ranges' value holds the material's own Schlick curve.
+        rows = fresnel_at(fresnel_ranges(f0), np.clip(fresnel, 0.0, 1.0))
+        strength = np.minimum(rows / WARP_SCALE, 1.0)
+        lobe_of = lambda r_dot_l: 1.0 / (1.0 - n / SPREAD ** 2 * np.log(r_dot_l)) ** 2  # noqa: E731
+        if tuple(tint) == (1.0, 1.0, 1.0):  # $phongalbedotint by the metalness
+            tint = 1.0 + (base - 1.0) * metal
+
+    light, specular = AMBIENT, 0.0
+    for direction, power in LIGHTS:
+        n_dot_l = normal @ direction
+        # Diffuse: half-Lambert squared (the phong path), or the light warp ramp at (N·L + 1) / 2.
+        half = np.clip(n_dot_l * 0.5 + 0.5, 0.0, 1.0)
+        if ramp is None:
+            falloff = (half * half)[..., None]
+        else:
+            table = np.array(ramp)
+            falloff = table[np.minimum((half * len(table)).astype(int), len(table) - 1)]
+        light = light + power * falloff
+        r_dot_l = np.clip(reflected @ direction, 1e-6, 1.0)
+        specular = specular + power * lobe_of(r_dot_l) * np.clip(n_dot_l, 0.0, 1.0)
+    diffuse = base * light * (1.0 + (METAL_DIFFUSE - 1.0) * metal)
+    specular = (specular * strength * mask * boost)[..., None] * tint
+    rim = 0.0
+    if rimlight:  # ambient-lit, up-facing, untinted (as seen in SFM)
+        rim = (AMBIENT * rim_boost * (1.0 - facing) ** rim_exponent * np.clip(y, 0.0, 1.0))[..., None]
+    colour = diffuse + np.maximum(specular, rim)
+
+    # Soft clip, so a boosted highlight keeps its shape instead of a flat white disc; then sRGB.
+    colour = (1.0 - np.exp(-colour)) * inside[..., None]
+    colour = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * colour ** (1 / 2.4) - 0.055)
+    blocks = np.concatenate((colour, inside[..., None]), axis=-1)
+    pixels = blocks.reshape(SIZE, SAMPLES, SIZE, SAMPLES, 4).mean(axis=(1, 3))
+    pixels[..., :3] /= np.maximum(pixels[..., 3:], 1e-6)  # premultiplied → straight alpha
+    return pixels.astype(np.float32)
+
+
+_previews = None
+
+
+def icon(row):
+    """``icon_id`` of the row's sphere, drawn again only when a value it shows changes."""
+    global _previews
+    values = look(row)
+    if _previews is None or len(_previews) > 64:
+        if _previews is not None:
+            bpy.utils.previews.remove(_previews)
+        _previews = bpy.utils.previews.new()
+    key = str(hash(values))
+    preview = _previews.get(key)
+    if preview is None:
+        preview = _previews.new(key)
+        preview.image_size = (SIZE, SIZE)
+        preview.image_pixels_float.foreach_set(sphere(values).ravel())
+    return preview.icon_id
+
+
+def unregister():
+    """Free the sphere previews."""
+    global _previews
+    if _previews is not None:
+        bpy.utils.previews.remove(_previews)
+        _previews = None
