@@ -5,6 +5,7 @@ from collections import Counter
 from itertools import chain, count
 
 import bpy
+import numpy as np
 
 from .flex_plan import MeshShapes
 from .model_plan import default_entry_name
@@ -194,6 +195,52 @@ def trace_scalar(material, name):
     return None, 'R', value, True
 
 
+def phong_sources(row):
+    """``{'Roughness': (image, channel, value), 'Metalness': …}`` feeding PBR to Phong: the
+    row's baked image while the input is still layered, else what :func:`trace_scalar` finds
+    (an image channel or a value). A bake left over from before the input was flattened is
+    ignored."""
+    sources = {}
+    for label, name, baked in (('Roughness', 'Roughness', row.roughness_image),
+                               ('Metalness', 'Metallic', row.metallic_image)):
+        image, channel, value, layered = trace_scalar(row.mat, name)
+        sources[label] = (baked, 'R', value) if baked is not None and layered else (image, channel, value)
+    return sources
+
+
+#: Metal highlight tint from a solid base colour: base ** this (linear). The owner's reference
+#: gold, base #FFD67A, was tuned to $phongtint [1 0.57 0.14]; 1.2 gives [1 0.62 0.14].
+METAL_TINT_POWER = 1.2
+
+
+def init_phong(row):
+    """The row's starting VMT values from its material, once (``phong_initialized``); the user
+    edits them afterwards. From the mean metalness m: ``$phongexponent`` 0 on metal (from the
+    roughness, through the exponent texture) and 1 on non-metal (one broad sheen),
+    ``$phongboost`` 1 → 40 and ``$rimlightboost`` 1 → 10 with m (from the owner's gold and
+    cloth tuned in SFM). ``$phongtint``: uniform metal on a solid colour gets that colour^1.2,
+    non-metal its Specular Tint, the rest white (metal then takes ``$phongalbedotint``)."""
+    image, channel, value = phong_sources(row)['Metalness']
+    if image is None:
+        metal = value
+    else:
+        pixels = np.empty(len(image.pixels), np.float32)
+        image.pixels.foreach_get(pixels)
+        metal = float(pixels['RGBA'.index(channel)::4].mean())
+    metal = min(max(metal, 0.0), 1.0)
+    row.phong_exponent = 0.0 if metal > 0.0 else 1.0
+    row.phong_boost = 1.0 + 39.0 * metal
+    row.rimlight_boost = 1.0 + 9.0 * metal
+    if metal <= 0.0:
+        row.phong_tint = trace_specular(row.mat)[1]
+    elif image is None and row.base_image is None:
+        tint = np.array(row.base_color[:3]) ** METAL_TINT_POWER
+        row.phong_tint = tuple(1.0 + (tint - 1.0) * metal)
+    else:
+        row.phong_tint = (1.0, 1.0, 1.0)
+    row.phong_initialized = True
+
+
 def needs_bake(material):
     """Some channel the export reads can't be read as one image: base colour, normal,
     roughness or metallic."""
@@ -354,6 +401,9 @@ def scan_scene(scene):
         row.needs_check = needs_bake(material)
         row.normal_image, row.flip_green = trace_normal(material)
         row.shader = _default_shader(material)  # after tracing: Eyes moves the image to iris
+    for row in settings.materials:
+        if not row.phong_initialized:  # new rows, and rows from before these values existed
+            init_phong(row)
 
 
 def mesh_shapes(rows):

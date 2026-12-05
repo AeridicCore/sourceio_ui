@@ -127,25 +127,27 @@ stops it after that material. Blender doesn't respond while a material bakes;
 **Window › Toggle System Console** shows each texture as it's baked.
 
 **Phong** (every VertexLitGeneric material has one, switched on) gives the
-material shiny highlights in SFM. It's made from the material's Roughness,
-Metallic, IOR, Specular IOR Level, Specular Tint and normal map, the way
-SourceIO's *PBR to Phong* node does it, so most materials need no settings.
-The top lines say where Roughness and Metallic come from; if one says
-*layered*, press **Bake textures**. The settings are named after the VMT
-values they write.
+material shiny highlights in SFM. Its settings are the VMT values themselves,
+grouped by what they change. When a material is first scanned they're set
+from it: metal (by its Metallic value) gets a highlight from its roughness,
+`$phongboost` 40 and `$rimlightboost` 10; non-metal gets a broad sheen,
+`$phongexponent 1`, `$phongboost 1`. Change them freely afterwards; the
+refresh button next to **Highlight** sets them from the material again.
 
 ![Phong settings](docs/images/phong.png)
 
 | Setting | What it does |
 |---|---|
 | **Phong** checkbox | Turns the highlights on or off for this material. |
-| **Spread** | How many times wider than the roughness alone the highlight is: Blender's large lights and environment make highlights broader than Source's. Metal keeps its brightness; on skin, cloth and other non-metal the same light spreads, so it also gets dimmer. Lower looks wetter. |
-| **$phongboost** | *Auto*: from the material, calibrated on gold tuned in SFM; the value it wrote last is shown. Untick it to type your own, starting from that value. |
-| **$color2** | How much ordinary lighting metal areas keep. Lower looks more like bare metal; there's no reflection map, so 0 is black. |
-| **$phongtint** | Highlight colour. White: from the material (metal: its base colour, a solid colour slightly deepened the way gold reads in SFM; non-metal: its Specular Tint). Any other colour is written as is. |
-| **Custom Fresnel** | Off: highlight strength by view angle from the material's IOR and metalness. On: **Facing** (looking straight at the surface), **Edge** (the silhouette) and **Width** (how far in from the silhouette it starts rising); the graph shows the curve from facing (left) to edge-on (right). Below 1 dims the highlight at that angle. |
-| **$rimlight** / **$rimlightboost** / **Metal** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness on non-metal and on metal areas, and its thickness (higher is thinner). SFM doesn't colour it by the texture. |
+| **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here; the lines under it say where Roughness and Metallic come from, and *layered* means press **Bake textures**). |
+| **$phongboost** | Highlight brightness. |
+| **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
+| **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on; the graph shows it from facing (left) to edge-on (right). `[0 0.5 8]`: none facing you, rising toward the edges. |
+| **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |
 | **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. **Add light warp** starts with Source's own falloff. |
+
+Metal areas also keep only 0.3 of their ordinary lighting (`$color2`), so
+they look like bare metal.
 
 Changed a setting? Press **Build nodes** again.
 

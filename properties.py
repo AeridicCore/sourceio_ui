@@ -142,12 +142,6 @@ class SCB_MeshRow(bpy.types.PropertyGroup):
         description='Degrees the iris is turned outward from straight ahead (Valve uses 2-4)')
 
 
-def _start_manual_boost(row, _context):
-    """Switching $phongboost to manual starts from the value the last build wrote."""
-    if not row.phong_boost_auto:
-        row.phong_boost = row.phong_boost_built
-
-
 class SCB_MaterialRow(bpy.types.PropertyGroup):
     """One Blender material and the VMT built for it."""
     mat: PointerProperty(name='Material', type=bpy.types.Material)
@@ -171,61 +165,40 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         name='Iris texture', type=bpy.types.Image,
         description='Front view of the iris (Eyes shader); bake it from the material if '
                     'the eye has no texture')
-    # Phong (VertexLitGeneric): SourceIO's PBR to Phong node turns the material's roughness,
-    # metallic and normal map into $phongexponenttexture and a normal map with the phong mask;
-    # metal also goes into the base alpha, where $blendtintbybasealpha darkens its diffuse.
-    # Everything else (highlight strength from IOR and Specular IOR Level, tint, Fresnel) is
-    # read from the Principled BSDF; these settings only adjust or override it.
+    # Phong (VertexLitGeneric): the VMT values themselves, set from the material when the row
+    # is first scanned (scan.init_phong) and the user's afterwards. SourceIO's PBR to Phong
+    # writes the normal map with the phong mask; metal also goes into the base alpha, where
+    # $blendtintbybasealpha with $color2 0.3 darkens its diffuse.
     phong: BoolProperty(name='Phong', default=True,
                         description='Shiny highlights in SFM, made from the material\'s roughness, '
                                     'metallic and normal map')
-    phong_spread: FloatProperty(
-        name='Spread', default=3.0, min=1.0, soft_max=6.0,
-        description='How many times wider than the roughness alone the highlight is. Metal keeps '
-                    'its brightness (it stands in for the lights and environment metal reflects '
-                    'in Blender); on non-metal the same light spreads, so it also gets dimmer. '
-                    'Lower looks wetter')
-    phong_boost_auto: BoolProperty(
-        name='Auto', default=True, update=_start_manual_boost,
-        description='$phongboost from the material (calibrated on gold tuned in SFM). Off: the '
-                    'value typed here, starting from the last built one')
+    phong_initialized: BoolProperty(options={'HIDDEN'},
+                                    description='The phong values were set from the material')
+    phong_exponent: FloatProperty(
+        name='$phongexponent', default=1.0, min=0.0, max=150.0,
+        description='Highlight size: 1 is a broad sheen, higher is smaller and sharper. 0: from '
+                    'the material\'s roughness, per texel ($phongexponenttexture, with a soft '
+                    'wide highlight; metal starts here)')
     phong_boost: FloatProperty(name='$phongboost', default=1.0, min=0.0,
-                               description='$phongboost written to the VMT')
-    phong_boost_built: FloatProperty(options={'HIDDEN'},
-                                     description='$phongboost of the last Build nodes')
-    phong_metal_diffuse: FloatProperty(
-        name='$color2', default=0.3, min=0.0, max=1.0,
-        description='Metal diffuse: how much ordinary lighting metal areas keep ($color2, '
-                    'applied by the metalness in the base alpha with $blendtintbybasealpha). '
-                    'There is no reflection map, so 0 is black')
+                               description='Highlight brightness. Starts at 1 for non-metal and '
+                                           '40 for metal, in between by the Metallic value')
     phong_tint: FloatVectorProperty(name='$phongtint', subtype='COLOR', size=3, min=0.0,
                                     default=(1.0, 1.0, 1.0),
-                                    description='White: from the material (metal: its base colour; '
-                                                'non-metal: its Specular Tint). Any other colour '
-                                                'is written as is')
-    phong_fresnel: BoolProperty(name='Custom Fresnel',
-                                description='Off: the Fresnel curve from the material\'s IOR, '
-                                            'metalness and base colour (Schlick). On: Facing, '
-                                            'Edge and Width')
-    fresnel_facing: FloatProperty(
-        name='Facing', default=1.0, min=0.0, soft_max=4.0,
-        description='Highlight strength where the surface faces the camera (below 1 dims it)')
-    fresnel_edge: FloatProperty(
-        name='Edge', default=25.0, min=0.0, soft_max=30.0,
-        description='Highlight strength at the silhouette, where the surface is seen edge-on')
-    fresnel_width: FloatProperty(
-        name='Width', default=0.18, min=0.0, max=1.0, subtype='FACTOR',
-        description='How far in from the silhouette the rise begins: 0 only the last few degrees, '
-                    '1 most of the surface. Real materials (Schlick) are 0.18')
+                                    description='Highlight colour. Starts as the base colour on '
+                                                'metal and the Specular Tint on non-metal. White '
+                                                'on metal with $phongexponent 0: tinted by the '
+                                                'base texture ($phongalbedotint)')
+    phong_fresnel_ranges: FloatVectorProperty(
+        name='$phongfresnelranges', size=3, min=0.0, default=(0.0, 0.5, 8.0),
+        description='Highlight strength facing the camera, at the side (73°) and edge-on. With '
+                    '$phongexponent 0 they pick the row of the warp texture, which holds the '
+                    'material\'s own Fresnel curve')
     rimlight: BoolProperty(name='$rimlight', default=True,
                            description='A light edge around the silhouette, lit by the ambient '
-                                       'light (it stands in for Blender\'s environment and sheen '
-                                       'at grazing angles). SFM doesn\'t tint it')
+                                       'light. SFM doesn\'t tint it')
     rimlight_boost: FloatProperty(name='$rimlightboost', default=1.0, min=0.0,
-                                  description='Rim brightness on non-metal areas')
-    rim_metal_boost: FloatProperty(name='Metal', default=10.0, min=0.0,
-                                   description='Rim brightness on metal areas; $rimlightboost is the '
-                                               'larger of the two and $rimmask scales it per texel')
+                                  description='Rim brightness. Starts at 1 for non-metal and 10 '
+                                              'for metal, in between by the Metallic value')
     rimlight_exponent: FloatProperty(name='$rimlightexponent', default=4.0, min=0.0,
                                      description='Higher is a thinner rim')
     lightwarp: PointerProperty(

@@ -10,13 +10,12 @@ import numpy as np
 from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
-from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, custom_fresnel_ranges,
-                    flex_controller_count, new_lightwarp, source_fresnel, sourceio_available,
-                    sourceio_current)
+from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
+                    new_lightwarp, source_fresnel, sourceio_available, sourceio_current)
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
-from .scan import (assign_to_bodygroup, mesh_shapes, remove_bodygroup, trace_scalar,
+from .scan import (assign_to_bodygroup, init_phong, mesh_shapes, remove_bodygroup, trace_scalar,
                    split_into_own_bodygroup, unique_bodygroup_name)
 
 _LIST_PREVIEW = 5
@@ -490,46 +489,50 @@ def _phong_source(row, name, baked):
     return f'{name}: {value:.2f}', 'DOT'
 
 
+def _split(panel):
+    col = panel.column()
+    col.use_property_split = True
+    col.use_property_decorate = False
+    return col
+
+
 def _draw_phong(layout, row):
-    """The material's Phong settings: PBR to Phong, then the VMT's $phong values."""
+    """The material's Phong settings, by the part of the look they set: highlight, Fresnel,
+    rim light, light warp. Each is the VMT value written."""
     header, body = layout.panel(f'sio_phong_{row.mat.name}', default_closed=False)
     header.prop(row, 'phong')
     if body is None or not row.phong:
         return
-    for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
-        text, icon = _phong_source(row, name, baked)
-        body.label(text=text, icon=icon)
-    if row.normal_image is None:
-        body.label(text='No normal map: a flat one is used', icon='INFO')
-    col = body.column()
-    col.use_property_split = True
-    col.use_property_decorate = False
-    col.prop(row, 'phong_spread')
-    boost = col.row(heading='$phongboost', align=True)
-    boost.prop(row, 'phong_boost_auto', text='Auto')
-    if not row.phong_boost_auto:
-        boost.prop(row, 'phong_boost', text='')
-    elif row.phong_boost_built:
-        boost.label(text=f'{row.phong_boost_built:.4g}')
-    for name in ('phong_metal_diffuse', 'phong_tint', 'phong_fresnel'):
-        col.prop(row, name)
-    if row.phong_fresnel:
-        for name in ('fresnel_facing', 'fresnel_edge', 'fresnel_width'):
+    header, panel = body.panel(f'sio_highlight_{row.mat.name}', default_closed=False)
+    header.label(text='Highlight')
+    header.operator('sio_character.phong_from_material', text='', icon='FILE_REFRESH',
+                    emboss=False).material_name = row.mat.name
+    if panel is not None:
+        col = _split(panel)
+        for name in ('phong_exponent', 'phong_boost', 'phong_tint'):
             col.prop(row, name)
-        ranges = custom_fresnel_ranges(row.fresnel_facing, row.fresnel_edge, row.fresnel_width)
-        graph = col.row()
-        graph.template_icon(icon_value=_fresnel_icon(ranges), scale=6.0)
+        if row.phong_exponent <= 0.0:
+            for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
+                text, icon = _phong_source(row, name, baked)
+                panel.label(text=text, icon=icon)
+        if row.normal_image is None:
+            panel.label(text='No normal map: a flat one is used', icon='INFO')
+    header, panel = body.panel(f'sio_fresnel_{row.mat.name}', default_closed=False)
+    header.label(text='Fresnel')
+    if panel is not None:
+        _split(panel).prop(row, 'phong_fresnel_ranges')
+        graph = panel.row()
+        graph.template_icon(icon_value=_fresnel_icon(tuple(row.phong_fresnel_ranges)), scale=6.0)
         notes = graph.column(align=True)
-        notes.label(text='Highlight strength')
+        notes.label(text='Strength by view angle')
         notes.label(text='left: facing you (0°)')
         notes.label(text='right: edge-on (90°)')
         notes.label(text='lines: 45°, 73°, ×1')
-        notes.label(text='[{:.3g} {:.3g} {:.3g}]'.format(*ranges))
-    else:
-        col.label(text='Fresnel: from IOR, metalness and base colour', icon='INFO')
-    col.prop(row, 'rimlight')
-    if row.rimlight:
-        for name in ('rimlight_boost', 'rim_metal_boost', 'rimlight_exponent'):
+    header, panel = body.panel(f'sio_rim_{row.mat.name}', default_closed=False)
+    header.prop(row, 'rimlight', text='Rim light')
+    if panel is not None and row.rimlight:
+        col = _split(panel)
+        for name in ('rimlight_boost', 'rimlight_exponent'):
             col.prop(row, name)
     header, warp = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
     header.label(text='Light warp: ' + ('on' if row.lightwarp else 'off'))
@@ -580,6 +583,11 @@ def _fresnel_icon(ranges):
     return preview.icon_id
 
 
+def _material_row(context, name):
+    return next((r for r in context.scene.sio_character.materials
+                 if r.mat is not None and r.mat.name == name), None)
+
+
 class SCB_OT_LightWarp(bpy.types.Operator):
     """Give the material a light warp colour ramp ($lightwarptexture), or remove it"""
     bl_idname = 'sio_character.lightwarp'
@@ -590,12 +598,29 @@ class SCB_OT_LightWarp(bpy.types.Operator):
     remove: bpy.props.BoolProperty()
 
     def execute(self, context):
-        row = next((r for r in context.scene.sio_character.materials
-                    if r.mat is not None and r.mat.name == self.material_name), None)
+        row = _material_row(context, self.material_name)
         if row is None:
             self.report({'ERROR'}, f'{self.material_name}: no such material row')
             return {'CANCELLED'}
         row.lightwarp = None if self.remove else new_lightwarp(f'{row.mat.name}_lightwarp')
+        return {'FINISHED'}
+
+
+class SCB_OT_PhongFromMaterial(bpy.types.Operator):
+    """Set $phongexponent, $phongboost, $phongtint and $rimlightboost from the material again
+    (its Metallic, base colour and Specular Tint), as when it was first scanned"""
+    bl_idname = 'sio_character.phong_from_material'
+    bl_label = 'Phong from material'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+
+    def execute(self, context):
+        row = _material_row(context, self.material_name)
+        if row is None:
+            self.report({'ERROR'}, f'{self.material_name}: no such material row')
+            return {'CANCELLED'}
+        init_phong(row)
         return {'FINISHED'}
 
 
@@ -898,4 +923,4 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_NewBoneTable, SCB_OT_ImportQci,
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
-           SCB_OT_LightWarp)
+           SCB_OT_LightWarp, SCB_OT_PhongFromMaterial)
