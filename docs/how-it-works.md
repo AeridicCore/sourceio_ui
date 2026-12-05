@@ -125,12 +125,14 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
 - No transparent or black areas: everything outside the UV islands takes the
   colour of the nearest baked pixel (a jump-flood fill, on a grid at most 1024
   wide: about 2.5 s for a 4096² texture), as in the eye bake.
-- Each texture is announced in the System Console (`SourceIO UI: baking
-  body_female: normal (4096×4096) on the GPU`). **Bake all layered** bakes one
-  material at a time and shows which in the status bar; **Esc** stops it after
-  the current material, keeping what's baked.
-- On the GPU when Cycles has one enabled (Preferences › System › Cycles Render
-  Devices), whatever the scene's Device setting; otherwise on the CPU.
+- Each texture is announced in the System Console with its time
+  (`SourceIO UI: baking body_female: normal (4096×4096)`, then `… baked
+  body_female: normal in 9.6 s`). **Bake all layered** bakes one material at a
+  time and shows which in the status bar; **Esc** stops it after the current
+  material, keeping what's baked.
+- On the CPU, like the iris bake: on the owner's eGPU a live-session bake ran
+  8× slower on the GPU (10 s against 1.3 s at 1024²), and an eGPU can drop out
+  mid-bake.
 - The .blend is saved first. Your objects and materials are not changed.
 
 Press **Bake again** after editing the layers; it reuses its images.

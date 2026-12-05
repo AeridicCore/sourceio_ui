@@ -7,6 +7,8 @@ tangent-space Normal bake. Everything runs on temporary copies in a temporary sc
 data is unchanged.
 """
 
+import time
+
 import bmesh
 import bpy
 import numpy as np
@@ -60,18 +62,6 @@ def _bake_image(current, name, size, non_color):
     if non_color:
         image.colorspace_settings.name = 'Non-Color'
     return image, True
-
-
-def bake_device():
-    """``'GPU'`` when Cycles' preferences have a GPU backend with an enabled GPU device, else
-    ``'CPU'``; whatever the scene's own Device setting. Cycles itself falls back to the CPU when
-    that GPU is gone (an eGPU unplugged since)."""
-    addon = bpy.context.preferences.addons.get('cycles')
-    prefs = addon.preferences if addon else None
-    if prefs is None or prefs.compute_device_type == 'NONE':
-        return 'CPU'
-    prefs.refresh_devices()
-    return 'GPU' if any(device.use and device.type != 'CPU' for device in prefs.devices) else 'CPU'
 
 
 def _uses(obj, material):
@@ -136,7 +126,8 @@ def _bake(scene, objects, material, image, kind, label):
     black.
     """
     width, height = image.size
-    print(f'SourceIO UI: baking {label} ({width}×{height}) on {_device_name()}', flush=True)
+    print(f'SourceIO UI: baking {label} ({width}×{height})', flush=True)
+    started = time.perf_counter()
     node = material.node_tree.nodes.new('ShaderNodeTexImage')
     node.image = image
     material.node_tree.nodes.active = node
@@ -154,11 +145,7 @@ def _bake(scene, objects, material, image, kind, label):
     pixels = np.empty(width * height * 4, dtype=np.float32)
     image.pixels.foreach_get(pixels)
     image.pixels.foreach_set(fill_outside(pixels, width))  # bake images are square (_bake_image)
-    print(f'SourceIO UI: baked {label}', flush=True)
-
-
-def _device_name():
-    return 'the GPU' if bake_device() == 'GPU' else 'the CPU'
+    print(f'SourceIO UI: baked {label} in {time.perf_counter() - started:.1f} s', flush=True)
 
 
 def bake_material(scene, row):
@@ -189,7 +176,9 @@ def bake_material(scene, row):
         bake_scene = bpy.data.scenes.new('sio_material_bake')
         bake_scene.render.engine = 'CYCLES'
         bake_scene.cycles.samples = 1
-        bake_scene.cycles.device = bake_device()
+        # The CPU: on the eGPU a bake ran 8× slower in a live session (1.3 s vs 10 s at 1024²),
+        # and an eGPU can drop out mid-bake. The iris bake does the same.
+        bake_scene.cycles.device = 'CPU'
         for obj, mesh in zip(objects, meshes):
             temp = bpy.data.objects.new(f'sio_bake_{obj.name}', mesh)
             temp.matrix_world = obj.matrix_world
