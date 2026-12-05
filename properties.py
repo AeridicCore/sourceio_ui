@@ -194,7 +194,7 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
     phong_boost: FloatProperty(name='$phongboost', default=1.0, min=0.0,
                                description='Highlight brightness. Starts at 1 for non-metal and '
                                            '40 for metal, in between by the Metallic value')
-    phong_tint: FloatVectorProperty(name='$phongtint', subtype='COLOR', size=3, min=0.0,
+    phong_tint: FloatVectorProperty(name='$phongtint', subtype='COLOR', size=3, min=0.0, max=1.0,
                                     default=(1.0, 1.0, 1.0),
                                     description='Highlight colour. Starts as the base colour on '
                                                 'metal and the Specular Tint on non-metal. White '
