@@ -191,7 +191,7 @@ class BuildTest(unittest.TestCase):
         self.make_gold()
         self.material_row('body_female').use_phong_warp = False  # the generated warp, exact
         plan, text = self.export()
-        for key, value in (('$phongboost', '40'), ('$phongfresnelranges', '[0 0.5 8]'),
+        for key, value in (('$phongboost', '15'), ('$phongfresnelranges', '[0 0.5 8]'),
                            ('$color2', '[0.3 0.3 0.3]'), ('$blendtintbybasealpha', '1'),
                            ('$rimlightboost', '10'), ('$rimlightexponent', '4'),
                            ('$phongwarptexture', 'models/test/body_female_phongwarp')):
@@ -306,7 +306,7 @@ class BuildTest(unittest.TestCase):
         fixtures.principled(self.s['materials']['body_female']).inputs['Metallic'].default_value = 0.5
         bpy.ops.sio_character.phong_from_material(material_name='body_female')
         row = self.material_row('body_female')
-        self.assertEqual((row.phong_exponent, row.phong_boost, row.rimlight_boost), (0.0, 20.5, 5.5))
+        self.assertEqual((row.phong_exponent, row.phong_boost, row.rimlight_boost), (0.0, 8.0, 5.5))
         self.assertEqual(tuple(row.phong_tint), (1.0, 1.0, 1.0))  # a textured base: albedo tint
         self.assertIn('"$phongalbedotint" "1"', self.export()[1])
 
@@ -322,7 +322,7 @@ class BuildTest(unittest.TestCase):
         row = self.material_row('body_female')
         fixtures.principled(row.mat).inputs['Metallic'].default_value = 1.0
         row.phong_initialized = False
-        self.assertIn('"$phongboost" "40"', self.export()[1])
+        self.assertIn('"$phongboost" "15"', self.export()[1])
 
     def test_non_metal_specular_tint_starts_the_tint(self):
         principled = fixtures.principled(self.s['materials']['body_female'])

@@ -162,11 +162,12 @@ def _phong_warp_changed(row, _context):
 
 
 class SCB_PhongWarpRow(bpy.types.PropertyGroup):
-    """One colour ramp of the phong warp, at the Fresnel value it applies to."""
+    """One colour ramp of the phong warp, at the view angle it applies to (its row)."""
+    # Identifier kept as ``fresnel`` so saved files keep their rows; the user sees "View angle".
     fresnel: FloatProperty(
-        name='Fresnel', min=0.0, max=1.0, subtype='FACTOR',
-        description='The Fresnel value this ramp sits at, as $phongfresnelranges give it: low '
-                    'facing the camera, rising towards the edges. Between ramps the colours blend')
+        name='View angle', min=0.0, max=1.0, subtype='FACTOR',
+        description='Where this ramp sits between facing the camera (0) and edge-on (1), as '
+                    '$phongfresnelranges map the angle. Between ramps the colours blend')
     ramp: PointerProperty(
         name='Ramp', type=bpy.types.Texture,
         description='The warp texture across the highlight: left its faint edge, right its '
@@ -212,7 +213,7 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                     'wide highlight; metal starts here)')
     phong_boost: FloatProperty(name='$phongboost', default=1.0, min=0.0,
                                description='Highlight brightness. Starts at 1 for non-metal and '
-                                           '40 for metal, in between by the Metallic value')
+                                           '15 for metal, in between by the Metallic value')
     phong_tint: FloatVectorProperty(name='$phongtint', subtype='COLOR', size=3, min=0.0, max=1.0,
                                     default=(1.0, 1.0, 1.0),
                                     description='Highlight colour. Starts as the base colour on '
@@ -247,7 +248,7 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
     use_phong_warp: BoolProperty(
         name='Phong warp', update=_phong_warp_changed,
         description='$phongwarptexture: colour ramps that shape and colour the highlight from its '
-                    'edge to its centre, changing with the Fresnel value (iridescence). Ticked, the '
+                    'edge to its centre, changing with the view angle (iridescence). Ticked, the '
                     'ramps are the texture; they start as the warp the material gets anyway '
                     '(metal: the soft highlight, the reference gold\'s at Metallic 1)')
     phong_warp_rows: CollectionProperty(type=SCB_PhongWarpRow)

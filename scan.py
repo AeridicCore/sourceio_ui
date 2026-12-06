@@ -237,7 +237,7 @@ def init_phong(row):
     """The row's starting VMT values from its material, once (``phong_initialized``); the user
     edits them afterwards. From the mean metalness m: ``$phongexponent`` 0 on metal (from the
     roughness, through the exponent texture) and 1 on non-metal (one broad sheen),
-    ``$phongboost`` 1 → 40 and ``$rimlightboost`` 1 → 10 with m (from the owner's gold and
+    ``$phongboost`` 1 → 15 and ``$rimlightboost`` 1 → 10 with m (from the owner's gold and
     cloth tuned in SFM). ``$phongtint``: uniform metal on a solid colour gets that colour^1.2,
     non-metal its Specular Tint, the rest white (metal then takes ``$phongalbedotint``). The
     phong warp: metal gets it ticked with the warp it exports as ramps (``build.set_default_warp``,
@@ -251,7 +251,7 @@ def init_phong(row):
         metal = float(pixels['RGBA'.index(channel)::4].mean())
     metal = min(max(metal, 0.0), 1.0)
     row.phong_exponent = 0.0 if metal > 0.0 else 1.0
-    row.phong_boost = 1.0 + 39.0 * metal
+    row.phong_boost = 1.0 + 14.0 * metal
     row.rimlight_boost = 1.0 + 9.0 * metal
     if metal <= 0.0:
         row.phong_tint = trace_specular(row.mat)[1]

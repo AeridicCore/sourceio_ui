@@ -557,8 +557,8 @@ def _draw_phong(layout, row):
         strip = panel.box().row()
         strip.alignment = 'CENTER'
         strip.template_icon(icon_value=phong_preview.warp_icon(row), scale=6.0)
-        panel.label(text='Across: highlight edge → centre · down: Fresnel 0 → 1')
-        # Shown by Fresnel value, top to bottom like the texture; remove takes the stored index.
+        panel.label(text='Across: highlight edge → centre · down: view angle, facing → edge-on')
+        # Shown by view angle, top to bottom like the texture; remove takes the stored index.
         for index, warp_row in sorted(enumerate(row.phong_warp_rows), key=lambda item: item[1].fresnel):
             box = panel.box()
             line = box.row(align=True)
@@ -698,7 +698,7 @@ class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
 
 
 class SCB_OT_PhongWarpAdd(bpy.types.Operator):
-    """Add a phong warp ramp in the middle of the widest Fresnel gap, a copy of the nearest one"""
+    """Add a phong warp ramp in the middle of the widest view angle gap, a copy of the nearest one"""
     bl_idname = 'sio_character.phong_warp_add'
     bl_label = 'Add phong warp ramp'
     bl_options = {'REGISTER', 'UNDO'}

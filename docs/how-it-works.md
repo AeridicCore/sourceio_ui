@@ -167,13 +167,14 @@ the mean metalness m (the Metallic value, or its image's mean):
 | Value | Starts at |
 |---|---|
 | `$phongexponent` | 0 on metal (from the roughness, below), 1 on non-metal |
-| `$phongboost` | 1 + 39 m (1 non-metal, 40 metal) |
+| `$phongboost` | 1 + 14 m (1 non-metal, 15 metal) |
 | `$phongtint` | non-metal: the Specular Tint; uniform metal on a solid colour: lerp(1, Solid colour^1.2, m), linear; otherwise white |
 | `$phongfresnelranges` | `[0 0.5 8]` |
 | `$rimlight` / `$rimlightboost` / `$rimlightexponent` | on / 1 + 9 m / 4 |
 
-These are the owner's gold (metal 1, roughness 0.25) and cloth (non-metal)
-tuned in SFM. Build then:
+These are the owner's gold (metal 1, roughness 0.25; `$phongboost` 15, as set
+in its SFM VMT) and cloth (non-metal) tuned in SFM. The panel calls a phong
+warp row's position (`fresnel`) *View angle*. Build then:
 
 - Any metalness (an image, or a value above 0): the base texture gets the
   metalness in its alpha and the VMT `$blendtintbybasealpha 1` with
