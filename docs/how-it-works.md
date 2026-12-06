@@ -238,7 +238,8 @@ tuned in SFM. Build then:
   (Source's skipped Fresnel multiply, so white ramps change nothing up to the
   cap at 1). At exponent > 0 a ticked warp is written as the same 256×32
   `<material>_phongwarp.vtf`; `$phongfresnelranges` are always written as set.
-  The sphere and the panel's square use the same `warp_at` as Build.
+  The sphere uses the same `warp_at` as Build; the panel's square shows the
+  ramps blended (the user layer, without the base).
 - VMT numbers are written with 6 significant digits, so float32 values come
   out as typed (`0.3`, not `0.300000012`).
 - Phong off: the normal map is exported as before and the VMT has no phong.

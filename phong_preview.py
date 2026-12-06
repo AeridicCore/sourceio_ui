@@ -9,9 +9,9 @@ import bpy
 import bpy.utils.previews
 import numpy as np
 
-from .build import (METAL_DIFFUSE, PHONG_WARP_SIZE, REFERENCE_PEAK, SOFT_TAIL, SPREAD, WARP_SCALE,
-                    fresnel_at, fresnel_ranges, lightwarp_ramp, phong_warp_texels, roughness_mask,
-                    sourceio_module, warp_at, warp_rows)
+from .build import (METAL_DIFFUSE, REFERENCE_PEAK, SOFT_TAIL, SPREAD, WARP_SCALE, fresnel_at,
+                    fresnel_ranges, lightwarp_ramp, roughness_mask, sourceio_module, warp_at,
+                    warp_rows)
 from .scan import phong_sources, trace_base, trace_specular
 
 #: Columns the sphere samples each phong warp ramp at.
@@ -83,13 +83,6 @@ def look(row):
                  v if isinstance(v, bool) else rounded(v) for v in values) + (ramp, warp)
 
 
-def _soft_tail(rough):
-    """:func:`build.soft_tail` for one roughness: the sphere's exponent n and the tail K."""
-    n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
-        np.float32(rough)))
-    return n, max(min(SOFT_TAIL, n / SPREAD ** 2), 1e-6)
-
-
 def sphere(look_values):
     """``(SIZE, SIZE, 4)`` display (sRGB) RGBA pixels, bottom row first, of a sphere seen
     head-on with the look's phong values (see :func:`look`)."""
@@ -110,8 +103,10 @@ def sphere(look_values):
             strength = v
         lobe_of = lambda r_dot_l: r_dot_l ** exponent  # noqa: E731
     else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
-        n, tail = _soft_tail(rough)
-        written = n / (tail * SPREAD ** 2)  # the lowered exponent the warp columns are read at
+        n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
+            np.float32(rough)))
+        # build.soft_tail for one roughness; the warp columns are read at the lowered exponent.
+        written = n / (max(min(SOFT_TAIL, n / SPREAD ** 2), 1e-6) * SPREAD ** 2)
         level = (dielectric / SPREAD ** 2) + (1.0 - dielectric / SPREAD ** 2) * metal
         mask = min(level * (n + 2.0) / REFERENCE_PEAK, 1.0)
         # The warp's row at the ranges' value holds the material's own Schlick curve.
@@ -179,22 +174,18 @@ def icon(row):
 
 
 def warp_icon(row):
-    """``icon_id`` of the row's ``$phongwarptexture`` as Build writes it (the material's mean
-    roughness and reflectance at exponent 0), stretched square: across the highlight's edge →
-    centre, down Fresnel 0 → 1."""
+    """``icon_id`` of the row's phong warp ramps blended (what the user designs; the sphere shows
+    them over the highlight): across the highlight's edge → centre, down Fresnel 0 → 1."""
     values = look(row)
-    rough, f0, exponent = values[2], values[3], values[5]
 
     def make():
-        if exponent > 0.0:
-            texels = phong_warp_texels(row, None, None)
-        else:
-            texels = phong_warp_texels(row, fresnel_ranges(f0), _soft_tail(rough)[1])
-        width, height = PHONG_WARP_SIZE
-        rows = np.arange(WARP_ICON) * height // WARP_ICON
-        columns = np.arange(WARP_ICON) * width // WARP_ICON
+        centres = (np.arange(WARP_ICON) + 0.5) / WARP_ICON
+        u, v = np.meshgrid(centres, centres)
+        colour = np.clip(warp_at(*warp_rows(row, WARP_ICON), u, v), 0.0, 1.0)
+        # sRGB, as the ramp widgets above it show the same colours.
+        colour = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * colour ** (1 / 2.4) - 0.055)
         pixels = np.ones((WARP_ICON, WARP_ICON, 4), np.float32)
-        pixels[..., :3] = texels[rows][:, columns][::-1]  # icons run bottom to top
+        pixels[..., :3] = colour[::-1]  # icons run bottom to top
         return pixels
 
     return _cached('warp' + str(hash(values)), WARP_ICON, make)
