@@ -64,7 +64,7 @@ Where the model goes and how it's compiled.
 | Field / button | What it does |
 |---|---|
 | **Rig** | Your character's armature. **Scan scene** fills it in for you (it prefers one called `rig_deform`). |
-| **Bone renames** | Optional. A list that renames bones for SFM (for example to `bip_` names). The refresh button fills it with all your bones; the **A** button names every bone the way ReVAmped's `bip_ify.qci` does (`DEF-forearm.L` → `bip_lowerArm_L`, `dress.L.001` → `bip_dress_2_L`; on a Rigify rig only the `DEF-` bones); the folder button reads renames from a `.qci` file. |
+| **Bone renames** | Optional. A list that renames bones for SFM (for example to `bip_` names). The **A** button fills it with every bone, named the way ReVAmped's `bip_ify.qci` does (`DEF-forearm.L` → `bip_lowerArm_L`, `dress.L.001` → `bip_dress_2_L`; on a Rigify rig only the `DEF-` bones are renamed); the folder button reads renames from a `.qci` file. |
 | **Model path** | Where the model ends up in SFM, such as `models/mychar/mychar.mdl`. This is what you look for in SFM's model browser. |
 | **Material folder** | Where the textures go. It follows **Model path** on its own; change it only if you want textures somewhere else. |
 | **Game root** | Your SFM mod folder, usually `…\SourceFilmmaker\game\usermod\`. Picking it also fills in **Content root**. |
@@ -228,6 +228,7 @@ how many triggers it has.
 | **+** / **−** | Add a helper / remove the selected one. |
 | ● | Record: saves the current pose of the selected helper and its control into the selected trigger. |
 | ⤓ | Import: loads helpers from a `.vrd` file (the file other Source tools use for procedural bones). |
+| **A** | Auto: adds a twist helper for every bone renamed to `hlp_…` in **Bone renames**. It follows the bone next to it in the chain (the forearm's twist follows the hand) with three triggers: rest, and the control twisted 90° either way along its length with the helper turning 45°. Helpers already in the list are left alone. |
 | **Helper** | The bone SFM moves (for example `DEF-forearm.R.001`). |
 | **Control** | The bone it follows (for example `DEF-hand.R`). |
 
@@ -248,6 +249,8 @@ means it's in use).
 
 **Using it**
 
+- *Twist helpers* (`hlp_` bones): press **A**, then adjust any helper that
+  should turn more or less than half.
 - *You have a `.vrd` file* (ReVAmped models come with one): press ⤓ and pick
   it. Helpers whose bones your rig doesn't have are skipped and listed.
 - *Making your own*: press **+** and pick the **Helper** and **Control**

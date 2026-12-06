@@ -392,6 +392,32 @@ class MirrorTest(HelperRowsTest):
         self.assertAlmostEqual(self.left().triggers[0].tolerance, 55.0)
 
 
+class AutoHelpersTest(ProceduralTest):
+    def test_hlp_bones_get_twist_helpers_following_their_sibling(self):
+        added, kept, skipped = procedural.auto_helpers(self.settings)
+        self.assertEqual((sorted(added), kept, skipped),
+                         (sorted(['DEF-upper_arm.R.001', 'DEF-forearm.R.001',
+                                  'DEF-upper_arm.L.001', 'DEF-forearm.L.001']), [], []))
+        rows = {row.bone: row for row in self.settings.helpers}
+        self.assertEqual(rows['DEF-upper_arm.R.001'].control_bone, 'DEF-forearm.R')
+        self.assertEqual(rows['DEF-forearm.L.001'].control_bone, 'DEF-hand.L')
+        # The hand twisted 90 degrees either way turns the forearm's twist 45 the same way.
+        for twist in (90, -90):
+            self.rig.pose.bones['DEF-hand.R'].matrix_basis = Euler((0, radians(twist), 0)).to_matrix().to_4x4()
+            bpy.context.view_layer.update()
+            procedural.preview_helper(rows['DEF-forearm.R.001'], self.rig)
+            basis = self.rig.pose.bones['DEF-forearm.R.001'].matrix_basis
+            self.assertTrue(close(basis.to_euler(), (0, radians(twist / 2), 0)))
+
+    def test_listed_helpers_are_kept(self):
+        procedural.import_vrd(self.settings, self.vrd())
+        added, kept, _ = procedural.auto_helpers(self.settings)
+        self.assertEqual(kept, ['DEF-forearm.R.001'])
+        self.assertNotIn('DEF-forearm.R.001', added)
+        row = next(row for row in self.settings.helpers if row.bone == 'DEF-forearm.R.001')
+        self.assertEqual(len(row.triggers), len(FOREARM.triggers))
+
+
 class BuildHelperTest(ProceduralTest):
     def setUp(self):
         super().setUp()

@@ -829,17 +829,6 @@ class BoneRenameTest(_EyeScene):
         self.settings.bone_table = table
         self._refuses('line 1')
 
-    def test_new_table_from_rig_keeps_existing_renames(self):
-        bpy.ops.sio_character.new_bone_table()
-        table = self.settings.bone_table
-        lines = [line for line in table.as_string().splitlines() if line and not line.startswith('#')]
-        self.assertEqual(lines, ['root = root', 'DEF-head = DEF-head', 'DEF-eye.L = DEF-eye.L',
-                                 'DEF-eye.R = DEF-eye.R'])
-        table.from_string(table.as_string().replace('DEF-head = DEF-head', 'DEF-head = bip_head'))
-        bpy.ops.sio_character.new_bone_table()
-        self.assertIs(self.settings.bone_table, table)
-        self.assertIn('DEF-head = bip_head', table.as_string())
-
     def test_auto_names_keep_hand_renames(self):
         table = self.settings.bone_table = bpy.data.texts.new('bones')
         table.write('DEF-head = DEF-head\nDEF-eye.R = my_eye\n')

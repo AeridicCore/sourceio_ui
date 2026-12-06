@@ -225,6 +225,49 @@ def import_vrd(settings, text):
     return [recipe.bone for recipe in recipes], skipped
 
 
+#: The usual twist helper's triggers, (control, helper) Y rotation: rest, then the control
+#: twisted 90° either way along its length with the helper following half of it.
+TWIST_TRIGGERS = ((0.0, 0.0), (radians(90), radians(45)), (radians(-90), radians(-45)))
+
+
+def auto_helpers(settings):
+    """Add a twist helper row for every bone the bone rename table exports as ``hlp_…``. Its
+    control is the other child of the helper's parent (``DEF-forearm.L.001``, the forearm's
+    twist segment, follows ``DEF-hand.L``), its triggers :data:`TWIST_TRIGGERS`. Helpers
+    already listed are left as they are.
+
+    Returns ``(added, kept, skipped)`` Blender names, skipped being helpers without exactly one
+    such bone to follow. Raises ``ValueError`` (nothing changed) without a rig or ``hlp_`` bones.
+    """
+    rig = settings.rig
+    if rig is None:
+        raise ValueError('Pick the rig in Model Setup first')
+    bones = rig.data.bones
+    helpers = [bone for bone, name in bone_names(settings).items()
+               if name.startswith('hlp_') and bone in bones]
+    if not helpers:
+        raise ValueError('No bone is renamed to hlp_… in the bone rename table (Model Setup)')
+    listed = {row.bone.strip() for row in settings.helpers}
+    added, kept, skipped = [], [], []
+    with no_mirroring():  # the triggers are symmetric: both sides get the same ones
+        for name in helpers:
+            bone = bones[name]
+            controls = [child.name for child in bone.parent.children if child != bone] if bone.parent else []
+            if name in listed:
+                kept.append(name)
+            elif len(controls) != 1:
+                skipped.append(name)
+            else:
+                row = settings.helpers.add()
+                row.bone, row.control_bone = name, controls[0]
+                for control, helper in TWIST_TRIGGERS:
+                    trigger = row.triggers.add()
+                    trigger.control_rotation = (0.0, control, 0.0)
+                    trigger.helper_rotation = (0.0, helper, 0.0)
+                added.append(name)
+    return added, kept, skipped
+
+
 def _records(row):
     return [tuple(line.split('\t', 1)) for line in row.muted.splitlines() if '\t' in line]
 
@@ -658,4 +701,28 @@ class SCB_OT_ImportVrd(bpy.types.Operator, ImportHelper):
         return {'FINISHED'}
 
 
-classes = (SCB_OT_HelperEdit, SCB_OT_HelperTrigger, SCB_OT_ImportVrd)
+class SCB_OT_AutoHelpers(bpy.types.Operator):
+    """Add a twist helper for every bone renamed to hlp_… in the bone rename table: it follows
+    the other child of its parent (the hand for the forearm's twist), turning 45° when that one
+    turns 90° along its length either way. Helpers already listed are kept"""
+    bl_idname = 'sio_character.auto_helpers'
+    bl_label = 'Auto twist helpers'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        try:
+            added, kept, skipped = auto_helpers(settings)
+        except ValueError as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        message = f'{len(added)} helper bones added'
+        if kept:
+            message += f', {len(kept)} already listed'
+        if skipped:
+            message += f'; no single bone to follow: {", ".join(skipped)}'
+        self.report({'WARNING'} if skipped else {'INFO'}, message)
+        return {'FINISHED'}
+
+
+classes = (SCB_OT_HelperEdit, SCB_OT_HelperTrigger, SCB_OT_ImportVrd, SCB_OT_AutoHelpers)

@@ -28,8 +28,6 @@ A custom command takes `{game}` and `{qc}`, for example:
 
 Bone renames, beside the field:
 
-- **Refresh** fills the Text with every bone of the rig and keeps the renames
-  already in it. Edit the right-hand names.
 - **Auto** (A) fills the Text with `bip_` names by the pattern of ReVAmped's
   `bip_ify.qci` (`bip_names.py`). On a rig with `DEF-` bones only those are
   renamed (named without the prefix); on any other rig every bone is, except
@@ -336,6 +334,7 @@ helper, and SourceIO writes the `.vrd` next to the QC.
 | List, **+** / **−** | The helpers, in VRD order. Removing one restores its constraints. Selecting a helper or control bone in the viewport selects its helper here. |
 | Record (beside the list, ●) | Store the current pose of the control and helper in the selected trigger. |
 | Import (beside the list) | Add the helpers of a `.vrd` (see below). |
+| Auto (beside the list, A) | Add a twist helper for every bone the bone rename table exports as `hlp_…` (see below). |
 | Helper / Control | The two bones, picked from the rig. |
 | Trigger list, **+** / **−** | Add a copy of the selected trigger / remove it. Beside each trigger: its part of the blend for the current pose. Double-click a trigger to pose its control and helper like it (their constraints are muted until Restore). |
 | Below | The selected trigger: control and helper pose, tolerance, and its `<trigger>` line (read only). |
@@ -348,6 +347,14 @@ rounds them to 0.0001° and 0.001 mm, so axes you didn't turn stay at exactly
 parent, the helper's rotation relative to its parent, and the helper's move
 from its rest position in Source units (counted from `<basepos>`). Angles past
 ±90° up or down can show as an equivalent set of angles, the same rotation.
+
+**Auto twist helpers.** Each `hlp_` bone gets a row whose control is the other
+child of the helper's parent (`DEF-forearm.L.001` → `DEF-hand.L`,
+`DEF-thigh.L.001` → `DEF-shin.L`) and three triggers, tolerance 90: rest;
+control Y +90° → helper Y +45°; control Y −90° → helper Y −45°. The set is the
+same on both sides, so it isn't mirrored. Helpers already listed keep their
+rows; a helper whose parent has no other child, or several, is skipped and
+reported.
 
 **Fixing a trigger by hand.** Turn on Live preview. Pose the control (through
 the control rig is fine), select the trigger, then select the helper bone in

@@ -241,7 +241,6 @@ class SCB_PT_setup(_Panel, bpy.types.Panel):
         layout.prop(settings, 'rig')
         row = layout.row(align=True)
         row.prop(settings, 'bone_table')
-        row.operator('sio_character.new_bone_table', text='', icon='FILE_REFRESH')
         row.operator('sio_character.auto_bone_table', text='', icon='AUTO')
         row.operator('sio_character.import_qci', text='', icon='FILEBROWSER')
         for name in ('model_path', 'material_dir', 'game_root', 'content_root', 'keep_vmts',
@@ -291,26 +290,6 @@ def parse_qci_renames(text):
     return renames
 
 
-class SCB_OT_NewBoneTable(bpy.types.Operator):
-    """Fill the bone rename table with every bone of the rig, each keeping its
-    name; existing renames are kept. Edit the right-hand names afterwards"""
-    bl_idname = 'sio_character.new_bone_table'
-    bl_label = 'Bone table from rig'
-    bl_options = {'REGISTER', 'UNDO'}
-
-    def execute(self, context):
-        settings = context.scene.sio_character
-        if settings.rig is None:
-            self.report({'ERROR'}, 'Pick the rig first')
-            return {'CANCELLED'}
-        existing = _read_table(settings.bone_table)
-        bones = settings.rig.data.bones
-        table = _write_table(settings, [(bone.name, existing.get(bone.name, bone.name))
-                                        for bone in bones])
-        self.report({'INFO'}, f'{table.name}: {len(bones)} bones')
-        return {'FINISHED'}
-
-
 class SCB_OT_AutoBoneTable(bpy.types.Operator):
     """Fill the bone rename table with bip_ names by the pattern of ReVAmped's
     bip_ify.qci (on a Rigify rig only the DEF- bones); renames already in the table are kept"""
@@ -325,7 +304,7 @@ class SCB_OT_AutoBoneTable(bpy.types.Operator):
             return {'CANCELLED'}
         bones = [bone.name for bone in settings.rig.data.bones]
         existing, auto = _read_table(settings.bone_table), bip_names(bones)
-        # A line mapping a bone to itself (from Refresh) is not a rename: auto-name it
+        # A line mapping a bone to itself is not a rename: auto-name it
         names = {bone: existing.get(bone, bone) for bone in bones}
         names = {bone: auto[bone] if name == bone else name for bone, name in names.items()}
         table = _write_table(settings, names.items())
@@ -831,6 +810,7 @@ class SCB_PT_procedural(_Panel, bpy.types.Panel):
         col.separator()
         col.operator('sio_character.helper_trigger', text='', icon='REC').action = 'RECORD'
         col.operator('sio_character.import_vrd', text='', icon='IMPORT')
+        col.operator('sio_character.auto_helpers', text='', icon='AUTO')
         row = active_helper(settings)
         if row is None:
             return
@@ -968,8 +948,7 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
 
 
 classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers,
-           SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_NewBoneTable,
-           SCB_OT_AutoBoneTable, SCB_OT_ImportQci,
+           SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_AutoBoneTable, SCB_OT_ImportQci,
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings)
