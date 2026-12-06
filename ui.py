@@ -482,25 +482,30 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
                          icon='RENDER_STILL').material_name = row.mat.name
         if row.shader == 'VERTEXLIT':
             # Roughness sets the phong mask (and the exponent at 0); Metallic the metal base alpha.
+            # The sliders show what the export reads (offset included) and move only the export.
             info = layout.column(align=True)
-            for name, baked in (('Roughness', row.roughness_image), ('Metallic', row.metallic_image)):
+            for name, prop, baked in (('Roughness', 'roughness', row.roughness_image),
+                                      ('Metallic', 'metallic', row.metallic_image)):
+                info.prop(row, prop, slider=True)
                 text, icon = _phong_source(row, name, baked)
-                info.label(text=text, icon=icon)
+                if text:
+                    info.label(text=text, icon=icon)
             if row.normal_image is None:
                 info.label(text='No normal map: a flat one is used', icon='INFO')
             _draw_phong(layout, row)
 
 
 def _phong_source(row, name, baked):
-    """``(text, icon)`` saying where PBR to Phong reads ``name`` (Roughness, Metallic) from."""
+    """``(text, icon)`` saying where PBR to Phong reads ``name`` (Roughness, Metallic) from when
+    it isn't a plain value (the slider shows that), else ``(None, None)``."""
     image, channel, value, layered = trace_scalar(row.mat, name)
     if baked is not None and layered:  # as build.phong_sources: a stale bake is ignored
-        return f'{name}: {baked.name} (baked)', 'CHECKMARK'
+        return f'From {baked.name} (baked), average', 'CHECKMARK'
     if image is not None:
-        return f'{name}: {image.name} ({channel})', 'IMAGE_DATA'
+        return f'From {image.name} ({channel}), average', 'IMAGE_DATA'
     if layered:
-        return f'{name}: layered, press Bake textures ({value:.2f} until then)', 'ERROR'
-    return f'{name}: {value:.2f}', 'DOT'
+        return f'Layered: press Bake textures ({value:.2f} until then)', 'ERROR'
+    return None, None
 
 
 def _split(panel):

@@ -21,7 +21,8 @@ from .flex_plan import (CorrectiveRule, PlanError, ShapeRule, SidedRule,
 from .model_plan import MeshRow, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
-from .scan import drop_warp_rows, init_phong, mesh_shapes, phong_sources, trace_base, trace_specular
+from .scan import (drop_warp_rows, init_phong, mesh_shapes, phong_sources, shifted, trace_base,
+                   trace_specular)
 from .sourceio_api import sourceio_module
 
 TREE_TYPE = 'sourceio.model_definition'
@@ -191,13 +192,14 @@ F0_SAMPLES = 64
 
 
 def _thumbnail(image):
-    """``image``'s pixels as an (F0_SAMPLES, F0_SAMPLES, 4) float array, nearest-sampled.
+    """``image``'s pixels as an (F0_SAMPLES, F0_SAMPLES, 4) float array, nearest-sampled at
+    evenly spaced points (so every pixel of a small image weighs the same in a mean).
     Reads the pixels themselves: a copy of a generated or unsaved image loses its edits."""
     width, height = image.size
     pixels = np.empty(width * height * 4, np.float32)
     image.pixels.foreach_get(pixels)
-    rows = np.linspace(0, height - 1, F0_SAMPLES).astype(int)
-    columns = np.linspace(0, width - 1, F0_SAMPLES).astype(int)
+    rows = ((np.arange(F0_SAMPLES) + 0.5) * height / F0_SAMPLES).astype(int)
+    columns = ((np.arange(F0_SAMPLES) + 0.5) * width / F0_SAMPLES).astype(int)
     return pixels.reshape(height, width, 4)[np.ix_(rows, columns)], image.is_float
 
 
@@ -206,8 +208,8 @@ def mean_f0(row, base, metal):
     material's non-metal F0 (:func:`scan.trace_specular`) and the base colour's linear
     luminance for metal, mixed by the metalness. ``base`` is the exported base image; ``None``
     uses the colour Blender renders (the Principled Base Color), not the row's Solid colour,
-    which only overrides the export. ``metal`` is the ``(image, channel, value)`` metalness
-    source."""
+    which only overrides the export. ``metal`` is the metalness :class:`scan.Source` (its
+    offset applied)."""
     if base is None:
         rgb = np.array(trace_base(row.mat)[1][:3], np.float32)
     else:
@@ -216,8 +218,7 @@ def mean_f0(row, base, metal):
         if not is_float:  # 8-bit colour images hold sRGB values
             rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
     albedo = rgb @ np.array((0.2126, 0.7152, 0.0722), np.float32)
-    image, channel, value = metal
-    metalness = value if image is None else _thumbnail(image)[0][..., 'RGBA'.index(channel)]
+    metalness = _samples(metal)
     dielectric = trace_specular(row.mat)[0]
     return float(np.mean(dielectric + (albedo - dielectric) * np.clip(metalness, 0.0, 1.0)))
 
@@ -242,12 +243,12 @@ def fresnel_at(ranges, f):
 
 
 def _samples(source):
-    """An ``(image, channel, value)`` source as a sample array (an image's channel, nearest
-    sampled to F0_SAMPLES², or the value)."""
-    image, channel, value = source
+    """A :class:`scan.Source` as a sample array (an image's channel, nearest sampled to
+    F0_SAMPLES², with the row's offset), or its value."""
+    image, channel, value, offset = source
     if image is None:
-        return np.float32(value)
-    return _thumbnail(image)[0][..., 'RGBA'.index(channel)]
+        return shifted(value, offset)
+    return shifted(_thumbnail(image)[0][..., 'RGBA'.index(channel)], offset)
 
 
 #: How many times wider than the roughness alone the soft (exponent texture) highlight is: it
@@ -545,12 +546,18 @@ def phong_warp_image(row, texels):
     return image
 
 
-def _channel(tree, image, channel, size, location):
-    """``channel`` of ``image`` through Split Channels, resized to ``size`` when it differs."""
+def _channel(tree, image, channel, size, location, offset=0.0):
+    """``channel`` of ``image`` through Split Channels, plus the row's ``offset`` (clamped to
+    0..1, through a Math node) when it has one, resized to ``size`` when it differs."""
     x, y = location
     split = _node(tree, 'SourceIOTextureSplitChannelsNode', (x, y))
     tree.links.new(_image_texture(tree, image, (x - 300, y)), split.inputs['texture'])
     output = split.outputs[channel]
+    if offset:
+        add = _node(tree, 'SourceIOTextureMathNode', (x + 150, y), operation='ADD', clamp_result=True)
+        tree.links.new(output, add.inputs['A channel'])
+        add.inputs['B channel'].default_value = offset
+        output = add.outputs['channel']
     if tuple(image.size) != size:
         output = _resized(tree, output, 'channel', size, (x + 300, y))
     return output
@@ -563,11 +570,11 @@ def _metal_base(tree, base, metal, vtf_name, target, y):
     combine = _node(tree, 'SourceIOTextureCombineChannelsNode', (300, y))
     for name in 'RGB':
         tree.links.new(split.outputs[name], combine.inputs[name])
-    image, channel, value = metal
+    image, channel, value, offset = metal
     if image is None:
-        combine.inputs['A'].default_value = value
+        combine.inputs['A'].default_value = float(shifted(value, offset))
     else:
-        tree.links.new(_channel(tree, image, channel, tuple(base.size), (-300, y + 250)),
+        tree.links.new(_channel(tree, image, channel, tuple(base.size), (-300, y + 250), offset),
                        combine.inputs['A'])
     _vtf_output(tree, combine.outputs['texture'], vtf_name, target, y)
 
@@ -600,7 +607,7 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     base_image = base or _solid_image(row)
     base_vtf = vtf_path(material_dir, name)
     metal = sources['Metalness']
-    is_metal = metal[0] is not None or metal[2] > 0.0
+    is_metal = metal.image is not None or float(shifted(metal.value, metal.offset)) > 0.0
     if is_metal:
         _metal_base(tree, base_image, metal, base_vtf, vmt.inputs['Base texture'], y)
         vmt.blend_tint_by_base_alpha = True
@@ -628,10 +635,10 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330), **mask)
     tree.links.new(normal, phong.inputs['Normal'])
     for index, label in enumerate(linked):
-        image, channel, value = sources[label]
-        phong.inputs[label].default_value = value
+        image, channel, value, offset = sources[label]
+        phong.inputs[label].default_value = float(shifted(value, offset))
         if image is not None:
-            tree.links.new(_channel(tree, image, channel, size, (-300, y - 450 - index * 200)),
+            tree.links.new(_channel(tree, image, channel, size, (-300, y - 450 - index * 200), offset),
                            phong.inputs[label])
     _vtf_output(tree, phong.outputs['Normal'], vtf_path(material_dir, name, '_n'),
                 vmt.inputs['Normal texture'], y - 220, is_normal=True)

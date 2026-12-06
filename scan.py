@@ -1,7 +1,7 @@
 """Scene → editable rows: which meshes, which materials, which textures."""
 
 import re
-from collections import Counter
+from collections import Counter, namedtuple
 from itertools import chain, count
 
 import bpy
@@ -195,16 +195,30 @@ def trace_scalar(material, name):
     return None, 'R', value, True
 
 
+#: A roughness or metalness source: an image ``channel`` (``image`` set) or the material's
+#: ``value``, and the row's export-only ``offset``, added to the value or every texel
+#: (:func:`shifted`) wherever the export reads them.
+Source = namedtuple('Source', 'image channel value offset')
+
+
+def shifted(samples, offset):
+    """Roughness or metalness ``samples`` with the row's ``offset``, as the export reads them."""
+    return np.clip(np.asarray(samples, np.float32) + offset, 0.0, 1.0)
+
+
 def phong_sources(row):
-    """``{'Roughness': (image, channel, value), 'Metalness': …}`` feeding PBR to Phong: the
-    row's baked image while the input is still layered, else what :func:`trace_scalar` finds
-    (an image channel or a value). A bake left over from before the input was flattened is
-    ignored."""
+    """``{'Roughness': Source, 'Metalness': Source}`` feeding PBR to Phong: the row's baked
+    image while the input is still layered, else what :func:`trace_scalar` finds (an image
+    channel or a value), with the row's offsets (the Roughness and Metallic sliders; the
+    material itself is never changed). A bake left over from before the input was flattened
+    is ignored."""
     sources = {}
-    for label, name, baked in (('Roughness', 'Roughness', row.roughness_image),
-                               ('Metalness', 'Metallic', row.metallic_image)):
+    for label, name, baked, offset in (('Roughness', 'Roughness', row.roughness_image, row.roughness_offset),
+                                       ('Metalness', 'Metallic', row.metallic_image, row.metallic_offset)):
         image, channel, value, layered = trace_scalar(row.mat, name)
-        sources[label] = (baked, 'R', value) if baked is not None and layered else (image, channel, value)
+        if baked is not None and layered:
+            image, channel = baked, 'R'
+        sources[label] = Source(image, channel, value, offset)
     return sources
 
 
@@ -242,14 +256,13 @@ def init_phong(row):
     non-metal its Specular Tint, the rest white (metal then takes ``$phongalbedotint``). The
     phong warp: metal gets it ticked with the warp it exports as ramps (``build.set_default_warp``,
     the reference gold's on full metal), non-metal unticked and empty."""
-    image, channel, value = phong_sources(row)['Metalness']
+    image, channel, value, offset = phong_sources(row)['Metalness']
     if image is None:
-        metal = value
+        metal = float(shifted(value, offset))
     else:
         pixels = np.empty(len(image.pixels), np.float32)
         image.pixels.foreach_get(pixels)
-        metal = float(pixels['RGBA'.index(channel)::4].mean())
-    metal = min(max(metal, 0.0), 1.0)
+        metal = float(shifted(pixels['RGBA'.index(channel)::4], offset).mean())
     row.phong_exponent = 0.0 if metal > 0.0 else 1.0
     row.phong_boost = 1.0 + 14.0 * metal
     row.rimlight_boost = 1.0 + 9.0 * metal

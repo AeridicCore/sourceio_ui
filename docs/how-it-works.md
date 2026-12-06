@@ -155,6 +155,17 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
 
 Press **Bake again** after editing the layers; it reuses its images.
 
+**Roughness / Metallic sliders** (above Source Material Settings): export-only
+offsets (`roughness_offset`, `metallic_offset`, −1..1) on what `scan.phong_sources`
+traces. A value gets the offset added; an image channel gets it per texel
+through a SourceIO Math node (ADD, clamped 0..1) before PBR to Phong and the
+base alpha, and every sampled use (mean F0, soft tail, full metal, reset
+defaults, the sphere) applies the same `scan.shifted`. The sliders show the
+mean as the export reads it (per-texel clamped, over `build._thumbnail`'s 64²
+evenly spaced samples) and set the offset that gives the dragged mean by
+bisection. The Blender material is never written. Copy/paste of material
+settings doesn't carry them: they're relative to each material's own maps.
+
 **Source Material Settings** (VertexLitGeneric only, settings per material):
 Phong (on by default), Rim light, Light warp and Phong warp, each with its
 checkbox; rim light and the warps grey out without Phong. The panel holds the VMT values

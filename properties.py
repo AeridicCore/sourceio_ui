@@ -161,6 +161,25 @@ def _phong_warp_changed(row, _context):
         set_default_warp(row)
 
 
+def _slider_get(label):
+    """Getter of the Roughness/Metallic slider: the source's mean as the export reads it."""
+    def get(row):
+        from .phong_preview import source_mean  # phong_preview imports build, which imports this
+        from .scan import phong_sources
+        return source_mean(phong_sources(row)[label]) if row.mat else 0.0
+    return get
+
+
+def _slider_set(label, offset_name):
+    """Setter of the Roughness/Metallic slider: the offset that gives that mean."""
+    def set_(row, total):
+        from .phong_preview import slider_offset
+        from .scan import phong_sources
+        if row.mat:
+            setattr(row, offset_name, slider_offset(phong_sources(row)[label], total))
+    return set_
+
+
 class SCB_PhongWarpRow(bpy.types.PropertyGroup):
     """One colour ramp of the phong warp, at the view angle it applies to (its row)."""
     # Identifier kept as ``fresnel`` so saved files keep their rows; the user sees "View angle".
@@ -258,6 +277,23 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
     metallic_image: PointerProperty(
         name='Baked metallic', type=bpy.types.Image,
         description='Layered metallic baked by Bake textures; used instead of tracing the material')
+    # Export-only adjustments of the material's Roughness and Metallic (the Blender material is
+    # never changed): added to the value or to every texel, clamped to 0..1.
+    roughness_offset: FloatProperty(options={'HIDDEN'}, min=-1.0, max=1.0)
+    metallic_offset: FloatProperty(options={'HIDDEN'}, min=-1.0, max=1.0)
+    roughness: FloatProperty(
+        name='Roughness', min=0.0, max=1.0, subtype='FACTOR',
+        get=_slider_get('Roughness'), set=_slider_set('Roughness', 'roughness_offset'),
+        description='The roughness the export uses: the material\'s own (a texture\'s average) '
+                    'until you drag it. Only the export changes, never the Blender material; a '
+                    'texture is shifted as a whole, every texel by the same amount')
+    metallic: FloatProperty(
+        name='Metallic', min=0.0, max=1.0, subtype='FACTOR',
+        get=_slider_get('Metalness'), set=_slider_set('Metalness', 'metallic_offset'),
+        description='The metalness the export uses: the material\'s own (a texture\'s average) '
+                    'until you drag it. Only the export changes, never the Blender material; a '
+                    'texture is shifted as a whole, every texel by the same amount. Phong from '
+                    'material (the refresh button) reads it with this applied')
 
 
 class SCB_BodygroupChoice(bpy.types.PropertyGroup):

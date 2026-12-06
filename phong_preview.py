@@ -10,9 +10,9 @@ import bpy.utils.previews
 import numpy as np
 
 from .build import (FULL_METAL, METAL_DIFFUSE, PHONG_WARP_SIZE, REFERENCE_PEAK, REFERENCE_RANGES,
-                    SOFT_TAIL, SPREAD, WARP_SCALE, fresnel_at, fresnel_ranges, lightwarp_ramp,
-                    roughness_mask, soft_tail, sourceio_module, warp_at, warp_rows)
-from .scan import phong_sources, trace_base, trace_specular
+                    SOFT_TAIL, SPREAD, WARP_SCALE, _thumbnail, fresnel_at, fresnel_ranges,
+                    lightwarp_ramp, roughness_mask, soft_tail, sourceio_module, warp_at, warp_rows)
+from .scan import phong_sources, shifted, trace_base, trace_specular
 
 #: Columns the sphere samples each phong warp ramp at: the texture's own, so the steep start of
 #: the soft highlight's curve shows as written (64 left a ring around the highlight).
@@ -30,15 +30,20 @@ LIGHTS = tuple((np.array(d) / np.linalg.norm(d), s)
                for d, s in (((-0.45, 0.55, 0.7), 1.0), ((0.6, 0.45, -0.65), 0.6)))
 AMBIENT = 0.05
 
-#: Means of images already read, keyed by name, size and packed data: reading a 4K image takes
-#: a moment, and the panel redraws often.
+#: Means of images already read, keyed by :func:`_image_key`: reading a 4K image takes a
+#: moment, and the panel redraws often.
 _means = {}
+
+
+def _image_key(image):
+    """Cache key of ``image``: its name, size and packed data or file."""
+    return (image.name, tuple(image.size),
+            image.packed_file.as_pointer() if image.packed_file else image.filepath)
 
 
 def _image_mean(image):
     """``(raw RGBA mean, linear RGB mean)`` of ``image``; 8-bit colour images hold sRGB."""
-    key = (image.name, tuple(image.size),
-           image.packed_file.as_pointer() if image.packed_file else image.filepath)
+    key = _image_key(image)
     if key not in _means:
         pixels = np.empty(len(image.pixels), np.float32)
         image.pixels.foreach_get(pixels)
@@ -52,26 +57,57 @@ def _image_mean(image):
     return _means[key]
 
 
-def _scalar(source):
-    """Mean of an ``(image, channel, value)`` source."""
-    image, channel, value = source
-    return value if image is None else float(_image_mean(image)[0]['RGBA'.index(channel)])
+#: Channel samples (build's F0_SAMPLES² thumbnail) of images already read, keyed as :data:`_means`.
+_thumbnails = {}
 
 
-#: Build's soft tail K per roughness image, keyed as :data:`_means`: it reads the whole image.
+def _source_samples(source):
+    """A :class:`scan.Source`'s samples before its offset: the value, or its image channel's
+    thumbnail (cached: the panel reads it on every redraw)."""
+    image, channel, value, offset = source
+    if image is None:
+        return np.float32(value)
+    key = _image_key(image)
+    if key not in _thumbnails:
+        if len(_thumbnails) > 32:
+            _thumbnails.clear()
+        _thumbnails[key] = _thumbnail(image)[0]
+    return _thumbnails[key][..., 'RGBA'.index(channel)]
+
+
+def source_mean(source):
+    """Mean of a :class:`scan.Source` as the export reads it: offset and clamped per texel."""
+    return float(np.mean(shifted(_source_samples(source), source.offset)))
+
+
+def slider_offset(source, total):
+    """The offset that makes the source's mean (offset and clamped per texel) ``total``: the
+    mean rises with the offset, so bisect between taking every texel to 0 and to 1."""
+    samples = np.asarray(_source_samples(source), np.float32)
+    low, high = -float(samples.max()), 1.0 - float(samples.min())
+    for _ in range(40):
+        middle = (low + high) / 2.0
+        if np.mean(shifted(samples, middle)) < total:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2.0
+
+
+#: Build's soft tail K per roughness image and offset, keyed as :data:`_means`: it reads the
+#: whole image.
 _tails = {}
 
 
 def warp_tail(sources):
     """:func:`build.soft_tail` of the ``phong_sources``, cached per roughness image: the tail K
     that sets the exponent Build writes, so the sphere reads the warp ramps where SFM will."""
-    if _scalar(sources['Metalness']) >= FULL_METAL:  # as build.full_metal, from the cached mean
+    if source_mean(sources['Metalness']) >= FULL_METAL:  # as build.full_metal, from the cached mean
         return SOFT_TAIL
-    image, channel, value = sources['Roughness']
+    image, channel, value, offset = sources['Roughness']
     if image is None:
         return soft_tail(sources)
-    key = (image.name, tuple(image.size), channel,
-           image.packed_file.as_pointer() if image.packed_file else image.filepath)
+    key = _image_key(image) + (channel, round(offset, 4))
     if key not in _tails:
         if len(_tails) > 32:
             _tails.clear()
@@ -82,8 +118,8 @@ def warp_tail(sources):
 def look(row):
     """The row's preview inputs as a hashable tuple (rounded, so it keys the icon cache)."""
     sources = phong_sources(row)
-    metal = min(max(_scalar(sources['Metalness']), 0.0), 1.0)
-    rough = min(max(_scalar(sources['Roughness']), 0.0), 1.0)
+    metal = source_mean(sources['Metalness'])
+    rough = source_mean(sources['Roughness'])
     base = (tuple(_image_mean(row.base_image)[1]) if row.base_image is not None
             else tuple(row.base_color[:3]))
     # As build.mean_f0: the colour Blender renders sets metal's reflectance.

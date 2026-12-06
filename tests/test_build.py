@@ -187,6 +187,55 @@ class BuildTest(unittest.TestCase):
         self.assertAlmostEqual(alpha[3], 128, delta=1)
         self.assertEqual(alpha[3], int(head[3]))
 
+    def roughness_texture(self):
+        """body_female's Roughness from a texture whose columns are 0.2, 0.45, 0.5, 0.5."""
+        material = self.s['materials']['body_female']
+        rough = bpy.data.images.new('body_rough', 4, 4, float_buffer=True)
+        rough.colorspace_settings.name = 'Non-Color'
+        rough.pixels.foreach_set([v for _ in range(4) for r in (0.2, 0.45, 0.5, 0.5)
+                                  for v in (r, r, r, 1.0)])
+        tex = material.node_tree.nodes.new('ShaderNodeTexImage')
+        tex.image = rough
+        material.node_tree.links.new(tex.outputs['Color'], fixtures.principled(material).inputs['Roughness'])
+        return rough
+
+    def test_roughness_slider_moves_the_export_not_the_material(self):
+        row = self.material_row('body_female')
+        principled = fixtures.principled(row.mat)
+        self.assertAlmostEqual(row.roughness, 0.5, places=4)  # the material's own value
+        row.roughness = 0.2
+        self.assertAlmostEqual(row.roughness_offset, -0.3, places=4)
+        self.assertAlmostEqual(principled.inputs['Roughness'].default_value, 0.5, places=4)
+        pixels, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_n.vtf'))
+        self.assertEqual(int(pixels[3]), 255)  # roughness 0.2: full mask (0.5 gave 128)
+
+    def test_roughness_slider_on_a_texture_shows_and_shifts_its_average(self):
+        rough = self.roughness_texture()
+        row = self.material_row('body_female')
+        self.assertAlmostEqual(row.roughness, 0.4125, places=3)
+        row.roughness = 0.5125  # every texel + 0.1
+        self.assertAlmostEqual(row.roughness_offset, 0.1, places=3)
+        self.assertAlmostEqual(row.roughness, 0.5125, places=3)
+        self.assertAlmostEqual(rough.pixels[8], 0.5, places=4)  # the image itself is untouched
+        body, width, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_n.vtf'))
+        alpha = [int(body[column * 4 + 3]) for column in range(0, width, width // 4)]
+        # 0.3 → full; 0.6 → ((1 - 0.6) / 0.7) ^ 2.06 = 0.315 → 80.
+        self.assertEqual(alpha[0], 255)
+        self.assertAlmostEqual(alpha[3], 80, delta=1)
+        row.roughness = 0.0  # every texel down to 0: the average is clamped, not negative
+        self.assertAlmostEqual(row.roughness, 0.0, places=3)
+
+    def test_metallic_slider_sets_the_metal_mask_and_the_reset_defaults(self):
+        self.make_gold()
+        row = self.material_row('body_female')
+        row.metallic = 0.6
+        self.assertAlmostEqual(fixtures.principled(row.mat).inputs['Metallic'].default_value, 1.0)
+        bpy.ops.sio_character.phong_from_material(material_name='body_female')
+        self.assertAlmostEqual(row.phong_boost, 1.0 + 14.0 * 0.6, places=4)  # read with the offset
+        self.assertAlmostEqual(row.metallic, 0.6, places=4)  # the reset keeps the offset
+        pixels, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'test/body_female.vtf'))
+        self.assertAlmostEqual(int(pixels[3]), 153, delta=1)  # metalness 0.6 in the base alpha
+
     def test_reference_gold_reproduces_the_owner_tuned_vmt(self):
         self.make_gold()
         self.material_row('body_female').use_phong_warp = False  # the generated warp, exact
