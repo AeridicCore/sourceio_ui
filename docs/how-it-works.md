@@ -294,12 +294,11 @@ warp row's position (`fresnel`) *View angle*. Build then:
   ≥ 7ddf7396), `hlmv_preview.py` renders the same look through SourceIO's HLMV
   `OffscreenViewer`: one viewer per session with a UV sphere of radius 10 (about
   a head; clockwise triangles, Source's front faces) and an empty temporary game
-  folder, an orthographic camera in front on −Y in Source's axes (Z up), and
-  REDxEYE's preview lights (`hlmv_preview.LIGHTS`): a warm directional key
-  travelling (0, 1, −1), so from the front above, a cool point light at
-  (20, −30, 40) with quadratic falloff 0.001, ambient 0.1. These differ from the
-  numpy sphere's two white lights on purpose: SFM's rim light comes from the
-  lights and ambient, which the numpy sphere only approximates. One in-memory `Material` updated in place, with 4×4 `Texture`s: base
+  folder, an orthographic camera in front on −Y in Source's axes (Z up), and the
+  numpy sphere's lights and ambient (`hlmv_preview.LIGHTS`: view (x, y, z) →
+  model (x, −z, y), as directions of travel). SFM's rim light comes from those
+  lights and the ambient, which the numpy sphere only approximates, so the rims
+  still differ. One in-memory `Material` updated in place, with 4×4 `Texture`s: base
   (average colour in sRGB, metalness in alpha), normal (*Flat normal*, the mask
   in alpha), exponent (R = (n′ − 1) / 149, G = metalness), plus the real phong
   warp (`build.phong_warp_texels`) and light warp; VMT values as Build writes

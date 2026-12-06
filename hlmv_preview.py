@@ -19,14 +19,22 @@ from .sourceio_api import sourceio_module
 
 #: UV sphere segments around and from pole to pole.
 _SEGMENTS = (96, 48)
-#: Sphere radius in model units: about a head, the scale the point light's falloff is set for.
+#: Sphere radius in model units: about a head.
 RADIUS = 10.0
-#: REDxEYE's preview lights, model space with Source's axes (Z up, the camera in front on −Y):
-#: ``(kind, vector, linear RGB, quadratic falloff)``. A warm directional key travelling away from
-#: the camera and down (so lit from the front, above), and a cool point light front right above.
-LIGHTS = (('directional', (0.0, 1.0, -1.0), (1.0, 0.9, 0.8), 0.0),
-          ('point', (20.0, -30.0, 40.0), (0.2, 0.4, 1.0), 0.001))
-AMBIENT = (0.1, 0.1, 0.1)
+
+
+def _to_model(view):
+    """A view-space vector of the numpy sphere (x right, y up, z towards the camera) in the HLMV
+    sphere's model space (Source's axes: z up, the camera in front on −Y)."""
+    x, y, z = view
+    return (float(x), float(-z), float(y))
+
+
+#: The numpy sphere's lights (``phong_preview.LIGHTS``, ``AMBIENT``) as HLMV lights:
+#: ``(kind, direction of travel in model space, linear RGB, quadratic falloff)``.
+LIGHTS = tuple(('directional', _to_model(-direction), (power,) * 3, 0.0)
+               for direction, power in phong_preview.LIGHTS)
+AMBIENT = (phong_preview.AMBIENT,) * 3
 #: Distance from the camera to the sphere's centre.
 _CAMERA = 4.0 * RADIUS
 #: Columns of the light warp texture (as Build's LIGHTWARP_SIZE).
