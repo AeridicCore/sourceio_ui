@@ -1,5 +1,24 @@
 # Backlog
 
+## Preview Source Materials: live materials on SourceIO's compiled model (paused)
+
+**Status:** paused by the owner (2026-12-07) until SourceIO has gradient nodes for
+the light and phong warps (REDxEYE).
+
+**Plan as discussed:** a *Preview Source Materials* button builds and compiles
+once, turns on SourceIO's *Show compiled model* (`compiled_preview`, the HLMV
+viewer in the viewport), and keeps every material slot bound to an in-memory
+`Material` from the panel. VMT values (boost, tint, Fresnel ranges, exponent,
+rim, albedo tint), the warps and the flat normal update instantly; the Roughness
+and Metallic sliders need the full-size textures recomputed (on release);
+meshes, bones, flexes and new materials need a recompile.
+
+**Open:** the viewer isn't public (`compiled_preview._previews`); ask REDxEYE
+for a hook or read the internals. SourceIO's own `sync_graph` polls the tree's
+VMT text every 0.3 s; it shouldn't override, since the tree only changes on
+Build (unchecked). With gradient nodes the warps may come from the tree
+instead of in-memory textures.
+
 ## viewTarget: check in SFM (owner)
 
 **Status:** the eye position patch is merged upstream (SourceIO `master` `271303c`; the
