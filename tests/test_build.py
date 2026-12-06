@@ -840,6 +840,14 @@ class BoneRenameTest(_EyeScene):
         self.assertIs(self.settings.bone_table, table)
         self.assertIn('DEF-head = bip_head', table.as_string())
 
+    def test_auto_names_keep_hand_renames(self):
+        table = self.settings.bone_table = bpy.data.texts.new('bones')
+        table.write('DEF-head = DEF-head\nDEF-eye.R = my_eye\n')
+        bpy.ops.sio_character.auto_bone_table()
+        lines = [line for line in table.as_string().splitlines() if line and not line.startswith('#')]
+        self.assertEqual(lines, ['root = root', 'DEF-head = bip_head', 'DEF-eye.L = bip_eye_L',
+                                 'DEF-eye.R = my_eye'])
+
     def test_import_qci_skips_bones_the_rig_lacks(self):
         qci = Path(self.tmp.name) / 'bip_ify.qci'
         qci.write_text('// renames\n$RenameBone DEF-head bip_head\n'

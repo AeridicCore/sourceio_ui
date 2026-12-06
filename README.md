@@ -64,7 +64,7 @@ Where the model goes and how it's compiled.
 | Field / button | What it does |
 |---|---|
 | **Rig** | Your character's armature. **Scan scene** fills it in for you (it prefers one called `rig_deform`). |
-| **Bone renames** | Optional. A list that renames bones for SFM (for example to `bip_` names). The refresh button fills it with all your bones; the folder button reads renames from a `.qci` file. |
+| **Bone renames** | Optional. A list that renames bones for SFM (for example to `bip_` names). The refresh button fills it with all your bones; the **A** button names every `DEF-` bone the way ReVAmped's `bip_ify.qci` does (`DEF-forearm.L` → `bip_lowerArm_L`, `DEF-dress.L.001` → `bip_dress_2_L`); the folder button reads renames from a `.qci` file. |
 | **Model path** | Where the model ends up in SFM, such as `models/mychar/mychar.mdl`. This is what you look for in SFM's model browser. |
 | **Material folder** | Where the textures go. It follows **Model path** on its own; change it only if you want textures somewhere else. |
 | **Game root** | Your SFM mod folder, usually `…\SourceFilmmaker\game\usermod\`. Picking it also fills in **Content root**. |
