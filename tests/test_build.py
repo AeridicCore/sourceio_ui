@@ -16,12 +16,12 @@ from SourceIO.blender_bindings.ui.export_nodes.build_graph import export_plan, p
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
 from sourceio_ui import phong_preview
-from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings,
-                                              build_tree, flex_controller_count, linear_to_srgb, warp_at)
+from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree,
+                                              flex_controller_count, linear_to_srgb, soft_tail, warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
 from sourceio_ui.flex_plan import PlanError, plan_flex
 from sourceio_ui.model_plan import vmt_path
-from sourceio_ui.scan import mesh_shapes, scan_scene, trace_specular
+from sourceio_ui.scan import mesh_shapes, phong_sources, scan_scene, trace_specular
 from sourceio_ui.tests import fixtures
 
 
@@ -367,6 +367,23 @@ class BuildTest(unittest.TestCase):
         red = phong_preview.sphere(phong_preview.look(row))
         highlight = np.unravel_index(np.argmax(plain[..., 1]), plain.shape[:2])
         self.assertLess(red[highlight][1], plain[highlight][1] - 0.05)  # its green drops
+
+    def test_sphere_reads_the_warp_at_the_exponent_build_writes(self):
+        # A roughness texture whose roughest texel (0.5) lowers Build's tail K below its mean's:
+        # the sphere must place the ramps where SFM will, with Build's K.
+        material = self.s['materials']['body_female']
+        rough = bpy.data.images.new('body_rough', 4, 4, float_buffer=True)
+        rough.colorspace_settings.name = 'Non-Color'
+        rough.pixels.foreach_set([v for _ in range(4) for r in (0.2, 0.2, 0.2, 0.5)
+                                  for v in (r, r, r, 1.0)])
+        tex = material.node_tree.nodes.new('ShaderNodeTexImage')
+        tex.image = rough
+        material.node_tree.links.new(tex.outputs['Color'], fixtures.principled(material).inputs['Roughness'])
+        row = self.material_row('body_female')
+        row.phong_exponent = 0.0
+        expected = soft_tail(phong_sources(row))
+        self.assertLess(expected, 3.0)  # the roughest texel sets it, not the mean (0.275 → 3.5)
+        self.assertAlmostEqual(phong_preview.warp_tail(phong_sources(row)), expected, places=4)
 
     def test_phong_warp_rows_add_remove_and_paste(self):
         body, head = self.material_row('body_female'), self.material_row('head')

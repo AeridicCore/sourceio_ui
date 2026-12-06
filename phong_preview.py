@@ -9,9 +9,8 @@ import bpy
 import bpy.utils.previews
 import numpy as np
 
-from .build import (METAL_DIFFUSE, REFERENCE_PEAK, SOFT_TAIL, SPREAD, WARP_SCALE, fresnel_at,
-                    fresnel_ranges, lightwarp_ramp, roughness_mask, sourceio_module, warp_at,
-                    warp_rows)
+from .build import (METAL_DIFFUSE, REFERENCE_PEAK, SPREAD, WARP_SCALE, fresnel_at, fresnel_ranges,
+                    lightwarp_ramp, roughness_mask, soft_tail, sourceio_module, warp_at, warp_rows)
 from .scan import phong_sources, trace_base, trace_specular
 
 #: Columns the sphere samples each phong warp ramp at.
@@ -57,6 +56,25 @@ def _scalar(source):
     return value if image is None else float(_image_mean(image)[0]['RGBA'.index(channel)])
 
 
+#: Build's soft tail K per roughness image, keyed as :data:`_means`: it reads the whole image.
+_tails = {}
+
+
+def warp_tail(sources):
+    """:func:`build.soft_tail` of the ``phong_sources``, cached per roughness image: the tail K
+    that sets the exponent Build writes, so the sphere reads the warp ramps where SFM will."""
+    image, channel, value = sources['Roughness']
+    if image is None:
+        return soft_tail(sources)
+    key = (image.name, tuple(image.size), channel,
+           image.packed_file.as_pointer() if image.packed_file else image.filepath)
+    if key not in _tails:
+        if len(_tails) > 32:
+            _tails.clear()
+        _tails[key] = soft_tail(sources)
+    return _tails[key]
+
+
 def look(row):
     """The row's preview inputs as a hashable tuple (rounded, so it keys the icon cache)."""
     sources = phong_sources(row)
@@ -75,7 +93,7 @@ def look(row):
     if row.use_phong_warp:
         positions, ramps = warp_rows(row, WARP_COLUMNS)
         warp = (tuple(np.round(positions, 4).tolist()), tuple(np.round(ramps, 4).ravel().tolist()))
-    values = (base, metal, rough, f0, dielectric, row.phong_exponent, row.phong_boost,
+    values = (base, metal, rough, f0, dielectric, warp_tail(sources), row.phong_exponent, row.phong_boost,
               tuple(row.phong_tint), tuple(row.phong_fresnel_ranges), row.rimlight,
               row.rimlight_boost, row.rimlight_exponent)
     rounded = lambda value: round(float(value), 4)  # noqa: E731 (also turns numpy floats into keys)
@@ -86,7 +104,7 @@ def look(row):
 def sphere(look_values):
     """``(SIZE, SIZE, 4)`` display (sRGB) RGBA pixels, bottom row first, of a sphere seen
     head-on with the look's phong values (see :func:`look`)."""
-    (base, metal, rough, f0, dielectric, exponent, boost, tint, ranges, rimlight,
+    (base, metal, rough, f0, dielectric, tail, exponent, boost, tint, ranges, rimlight,
      rim_boost, rim_exponent, ramp, warp) = look_values
     base, tint = np.array(base), np.array(tint)
     axis = (np.arange(SIZE * SAMPLES) + 0.5) / (SIZE * SAMPLES) * 2.0 - 1.0
@@ -105,8 +123,7 @@ def sphere(look_values):
     else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
         n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
             np.float32(rough)))
-        # build.soft_tail for one roughness; the warp columns are read at the lowered exponent.
-        written = n / (max(min(SOFT_TAIL, n / SPREAD ** 2), 1e-6) * SPREAD ** 2)
+        written = n / (max(tail, 1e-6) * SPREAD ** 2)  # the lowered exponent Build writes: warp columns
         level = (dielectric / SPREAD ** 2) + (1.0 - dielectric / SPREAD ** 2) * metal
         mask = min(level * (n + 2.0) / REFERENCE_PEAK, 1.0)
         # The warp's row at the ranges' value holds the material's own Schlick curve.
