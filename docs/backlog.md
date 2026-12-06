@@ -1,10 +1,19 @@
 # Backlog
 
-## Material sphere rendered by HLMV (waiting on REDxEYE)
+## Material sphere rendered by HLMV (ready to pick up)
 
-**Status:** on hold until REDxEYE has a better way for live materials (owner,
+**Status:** was on hold until REDxEYE had a better way for live materials (owner,
 2026-12-06). Then: show the HLMV sphere next to the numpy one
 (`phong_preview.sphere`, kept as the reference), side by side for comparison.
+
+**Unblocked by SourceIO `master` `7ddf7396`** (installed 2026-12-06): in-memory
+`Material` and `Texture` objects. `Texture.from_pixels((H, W, 4) uint8/float32,
+srgb=, normal=, clamp_s=, clamp_t=, mipmaps=)` and `texture.update(pixels)`
+(bound viewers re-upload); `Material('VertexLitGeneric', {'$basetexture': tex,
+'$bumpmap': ..., '$phongboost': 15, ...})`, `material.update({...})` re-renders
+every viewer it's bound to; `viewer.set_material(slot, material)` binds it
+(None restores the file). No VTF files needed, which removes the blocker below;
+`set_material_vmt` / `set_material_params` / `save_material` are gone.
 
 **API REDxEYE sent** (`pylib.studiomdl.OffscreenViewer`, in the installed SourceIO):
 
