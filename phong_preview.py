@@ -9,8 +9,9 @@ import bpy
 import bpy.utils.previews
 import numpy as np
 
-from .build import (METAL_DIFFUSE, REFERENCE_PEAK, SPREAD, WARP_SCALE, fresnel_at, fresnel_ranges,
-                    lightwarp_ramp, roughness_mask, soft_tail, sourceio_module, warp_at, warp_rows)
+from .build import (FULL_METAL, METAL_DIFFUSE, REFERENCE_PEAK, REFERENCE_RANGES, SOFT_TAIL, SPREAD,
+                    WARP_SCALE, fresnel_at, fresnel_ranges, lightwarp_ramp, roughness_mask, soft_tail,
+                    sourceio_module, warp_at, warp_rows)
 from .scan import phong_sources, trace_base, trace_specular
 
 #: Columns the sphere samples each phong warp ramp at.
@@ -63,6 +64,8 @@ _tails = {}
 def warp_tail(sources):
     """:func:`build.soft_tail` of the ``phong_sources``, cached per roughness image: the tail K
     that sets the exponent Build writes, so the sphere reads the warp ramps where SFM will."""
+    if _scalar(sources['Metalness']) >= FULL_METAL:  # as build.full_metal, from the cached mean
+        return SOFT_TAIL
     image, channel, value = sources['Roughness']
     if image is None:
         return soft_tail(sources)
@@ -87,13 +90,15 @@ def look(row):
     luminance = float(np.dot(rendered, (0.2126, 0.7152, 0.0722)))
     dielectric = trace_specular(row.mat)[0]
     f0 = dielectric + (luminance - dielectric) * metal
+    # As build.warp_ranges: the Fresnel curve in the warp's rows.
+    rows = REFERENCE_RANGES if metal >= FULL_METAL else fresnel_ranges(f0)
     # 64 steps: fewer show as rings on the sphere.
     ramp = (tuple(map(tuple, lightwarp_ramp(row, 64))) if row.lightwarp is not None else None)
     warp = None
     if row.use_phong_warp:
         positions, ramps = warp_rows(row, WARP_COLUMNS)
         warp = (tuple(np.round(positions, 4).tolist()), tuple(np.round(ramps, 4).ravel().tolist()))
-    values = (base, metal, rough, f0, dielectric, warp_tail(sources), row.phong_exponent, row.phong_boost,
+    values = (base, metal, rough, rows, dielectric, warp_tail(sources), row.phong_exponent, row.phong_boost,
               tuple(row.phong_tint), tuple(row.phong_fresnel_ranges), row.rimlight,
               row.rimlight_boost, row.rimlight_exponent)
     rounded = lambda value: round(float(value), 4)  # noqa: E731 (also turns numpy floats into keys)
@@ -104,7 +109,7 @@ def look(row):
 def sphere(look_values):
     """``(SIZE, SIZE, 4)`` display (sRGB) RGBA pixels, bottom row first, of a sphere seen
     head-on with the look's phong values (see :func:`look`)."""
-    (base, metal, rough, f0, dielectric, tail, exponent, boost, tint, ranges, rimlight,
+    (base, metal, rough, rows, dielectric, tail, exponent, boost, tint, ranges, rimlight,
      rim_boost, rim_exponent, ramp, warp) = look_values
     base, tint = np.array(base), np.array(tint)
     axis = (np.arange(SIZE * SAMPLES) + 0.5) / (SIZE * SAMPLES) * 2.0 - 1.0
@@ -123,12 +128,19 @@ def sphere(look_values):
     else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
         n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
             np.float32(rough)))
-        written = n / (max(tail, 1e-6) * SPREAD ** 2)  # the lowered exponent Build writes: warp columns
+        # The lowered exponent Build writes (Source's exponent texture floors it at 1): the warp
+        # columns are read at s = pow(R·L, it), and the warp turns s into the lobe.
+        written = max(n / (max(tail, 1e-6) * SPREAD ** 2), 1.0)
         level = (dielectric / SPREAD ** 2) + (1.0 - dielectric / SPREAD ** 2) * metal
         mask = min(level * (n + 2.0) / REFERENCE_PEAK, 1.0)
-        # The warp's row at the ranges' value holds the material's own Schlick curve.
-        strength = np.minimum(fresnel_at(fresnel_ranges(f0), v) / WARP_SCALE, 1.0)
-        lobe_of = lambda r_dot_l: 1.0 / (1.0 - n / SPREAD ** 2 * np.log(r_dot_l)) ** 2  # noqa: E731
+        # The warp's row at the ranges' value holds the warp's Fresnel curve.
+        strength = np.minimum(fresnel_at(rows, v) / WARP_SCALE, 1.0)
+
+        def lobe_of(r_dot_l):
+            """s × the warp's lobe term, capped at 1 as build._warp_texels caps it."""
+            s = r_dot_l ** written
+            return np.minimum(1.0 / (1.0 - tail * np.log(s)) ** 2, s)
+
         if tuple(tint) == (1.0, 1.0, 1.0):  # $phongalbedotint by the metalness
             tint = 1.0 + (base - 1.0) * metal
     if warp is not None:

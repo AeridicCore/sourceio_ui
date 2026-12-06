@@ -202,6 +202,9 @@ tuned in SFM. Build then:
     uncompressed RGBA8888: these low exponents sit in a few levels of red that
     DXT would round away), K = 3.5, or the roughest texel's n / 9 when that is
     lower (so rough materials still widen instead of clamping at exponent 1).
+    Full metal (Metallic averaging 1) always uses K = 3.5, to match its warp
+    (below): its texels rougher than about 0.35 clamp at exponent 1, a narrower
+    highlight than 3 times the roughness's.
   - A 256×32 `<material>_phongwarp.vtf` (`$phongwarptexture`, BGR888, clamped,
     no mipmaps) turns the shader's s = pow(R·L, n') back into a GGX-like lobe
     3 times wider than the roughness's (standing in for Blender's large lights
@@ -214,6 +217,11 @@ tuned in SFM. Build then:
     The texture is divided by the reference gold's largest value (Fresnel
     `[1 1.334 2.89]`), clipping at 1, so `$phongboost` means the same on every
     material.
+  - Full metal gets the owner's reference gold warp whatever its colour or
+    roughness: Fresnel `[1 1.334 2.89]` (the gold's F0 0.346) and K 3.5, the
+    `gold_phongwarp.vtf` tuned in SFM byte for byte. Metallic below 1 keeps its
+    own Fresnel curve and K. The sphere preview follows both, including the
+    clamp at exponent 1.
   - The mask is energy-scaled against the reference gold: 1 on metal and
     F0 / 9 on non-metal texels, × (n + 2) / 129.5, because Source's
     `pow(R·L, n)` peaks at 1 whatever the exponent.

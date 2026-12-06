@@ -322,16 +322,37 @@ PHONG_WARP_SIZE = (256, 32)
 #: a GGX-like lobe with a long tail. n' = n / (K × SPREAD²) makes it SPREAD times wider than
 #: the roughness's own lobe. Rough materials use a smaller K (:func:`soft_tail`).
 SOFT_TAIL = 3.5
+#: Fresnel curve of the owner's reference gold (F0 0.346): its warp, ``gold_phongwarp.vtf``
+#: tuned in SFM, is every full metal's.
+REFERENCE_RANGES = (1.0, 1.334, 2.89)
+#: Metalness at and above which a material is full metal (255 of 255, less half a step).
+FULL_METAL = 1.0 - 0.5 / 255
+
+
+def full_metal(sources):
+    """The material is metal throughout: its Metalness (value or image channel) averages 1."""
+    return float(np.mean(_samples(sources['Metalness']))) >= FULL_METAL
 
 
 def soft_tail(sources):
     """K for this material: :data:`SOFT_TAIL`, or less when its roughest texel's n / SPREAD²
     is below it, so that texel still gets exponent n' = 1 instead of clamping to 1 with a lobe
-    narrower than SPREAD asks (the lobe 1 / (1 - (n / SPREAD²) ln R·L)² is the same either way)."""
+    narrower than SPREAD asks (the lobe 1 / (1 - (n / SPREAD²) ln R·L)² is the same either way).
+    Full metal keeps SOFT_TAIL, to match the reference gold's warp it gets."""
+    if full_metal(sources):
+        return SOFT_TAIL
     texture_ops = sourceio_module('ui.export_nodes.nodes.textures.texture_ops')
     roughness = np.clip(_samples(sources['Roughness']), 0.0, 1.0)
     lowest = float(np.min(texture_ops.phong_exponent(roughness)))
     return min(SOFT_TAIL, lowest / SPREAD ** 2)
+
+
+def warp_ranges(row, base, sources):
+    """The Fresnel curve in the warp's rows: :data:`REFERENCE_RANGES` on full metal, else the
+    material's own Schlick curve (:func:`fresnel_ranges` of :func:`mean_f0`)."""
+    if full_metal(sources):
+        return REFERENCE_RANGES
+    return fresnel_ranges(mean_f0(row, base, sources['Metalness']))
 
 
 def _warp_fresnel(ranges):
@@ -353,7 +374,7 @@ def _warp_texels(ranges, tail):
 
 #: The phong warp's scale: the owner's reference gold (Fresnel [1 1.334 2.89], K 3.5) peaks at
 #: 1, so $phongboost means the same on every material (brighter-edged ones clip at 1).
-WARP_SCALE = float(_warp_texels((1.0, 1.334, 2.89), SOFT_TAIL).max())
+WARP_SCALE = float(_warp_texels(REFERENCE_RANGES, SOFT_TAIL).max())
 
 
 def new_warp_ramp(name):
@@ -469,7 +490,8 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     roughness: ``<name>_phong.vtf`` holds it lowered for a SPREAD-times wider lobe, the mask
     is energy-scaled against the reference gold, and ``<name>_phongwarp.vtf``
     (:func:`phong_warp_image`) shapes the lobe back and carries the material's Schlick Fresnel
-    curve; white ``$phongtint`` then means ``$phongalbedotint`` on metal. Channels are resized
+    curve (full metal: the reference gold's warp, :func:`warp_ranges`); white ``$phongtint``
+    then means ``$phongalbedotint`` on metal. Channels are resized
     to the normal map, or the normal to the largest channel image. A light warp ramp becomes
     ``<name>_lightwarp.vtf``."""
     if not row.phong_initialized:  # built before a rescan set its values
@@ -526,7 +548,7 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
                     vmt.inputs['Phong exponent texture'], y - 440,
                     # Lowered exponents sit in R 0..6/255 on smooth metal: DXT's 5-bit red rounds them away.
                     img_format='RGBA8888')
-        texels = phong_warp_texels(row, fresnel_ranges(mean_f0(row, base, metal)), tail)
+        texels = phong_warp_texels(row, warp_ranges(row, base, sources), tail)
         # The exponent texture's G is the metalness; $phongtint, when set, overrides it.
         vmt.phong_albedo_tint = is_metal and tuple(row.phong_tint) == (1.0, 1.0, 1.0)
     else:

@@ -153,7 +153,7 @@ editing one doesn't change the other.
 | Setting | What it does |
 |---|---|
 | **Phong** | Shiny highlights in SFM. Rim light and the warps need it. |
-| **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). |
+| **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). Full metal (Metallic 1) gets the highlight shape and edge brightening of the tuned reference gold, whatever its colour or roughness. |
 | **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha, the same way in every material: roughness 0.3 or smoother gives full, 0.5 half, 1 none. |
 | **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
 | **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |

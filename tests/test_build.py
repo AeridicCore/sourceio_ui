@@ -218,6 +218,33 @@ class BuildTest(unittest.TestCase):
         self.assertTrue(vtf.get_flag(TextureFlags.CLAMPS) and vtf.get_flag(TextureFlags.CLAMPT))
         self.assertEqual(self.warp_edges(plan), (91, 255))  # Fresnel [1 1.334 2.89] in the rows
 
+    def test_every_full_metal_gets_the_reference_gold_warp(self):
+        # The owner's gold_phongwarp.vtf is the warp for Metallic 1, whatever the colour or
+        # roughness: a dark, rough metal gets the gold's texture byte for byte.
+        self.make_gold()
+        gold, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
+        principled = fixtures.principled(self.s['materials']['body_female'])
+        principled.inputs['Base Color'].default_value = (0.05, 0.05, 0.05, 1.0)
+        principled.inputs['Roughness'].default_value = 0.5
+        row = self.material_row('body_female')
+        row.base_color = (0.05, 0.05, 0.05, 1.0)
+        plan, _ = self.export()
+        dark, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
+        self.assertEqual(bytes(dark), bytes(gold))
+        # Its exponent texture uses the gold's K too: roughness 0.5 (7.5 / 31.5 < 1) clamps to 0.
+        exponent, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phong.vtf'))
+        self.assertEqual(int(exponent[0]), 0)
+        sources = phong_sources(row)
+        self.assertEqual((soft_tail(sources), phong_preview.warp_tail(sources)), (3.5, 3.5))
+
+    def test_partial_metal_still_fits_its_own_warp(self):
+        self.make_gold()
+        gold, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
+        principled = fixtures.principled(self.s['materials']['body_female'])
+        principled.inputs['Metallic'].default_value = 0.9
+        warp, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
+        self.assertNotEqual(bytes(warp), bytes(gold))  # its Fresnel rows follow its own F0
+
     def test_starting_values_follow_the_metallic_value(self):
         fixtures.principled(self.s['materials']['body_female']).inputs['Metallic'].default_value = 0.5
         bpy.ops.sio_character.phong_from_material(material_name='body_female')
