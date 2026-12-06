@@ -312,8 +312,8 @@ class SCB_OT_NewBoneTable(bpy.types.Operator):
 
 
 class SCB_OT_AutoBoneTable(bpy.types.Operator):
-    """Fill the bone rename table with bip_ names for every DEF- bone, by the pattern
-    of ReVAmped's bip_ify.qci; renames already in the table are kept"""
+    """Fill the bone rename table with bip_ names by the pattern of ReVAmped's
+    bip_ify.qci (on a Rigify rig only the DEF- bones); renames already in the table are kept"""
     bl_idname = 'sio_character.auto_bone_table'
     bl_label = 'Auto bip_ names'
     bl_options = {'REGISTER', 'UNDO'}

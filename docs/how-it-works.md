@@ -30,20 +30,24 @@ Bone renames, beside the field:
 
 - **Refresh** fills the Text with every bone of the rig and keeps the renames
   already in it. Edit the right-hand names.
-- **Auto** (A) fills the Text with a `bip_` name for every `DEF-` bone, by
-  the pattern of ReVAmped's `bip_ify.qci` (`bip_names.py`). Rigify spine,
-  limbs, toes and fingers get Valve biped names (`DEF-forearm.L` →
-  `bip_lowerArm_L`, twist segment `DEF-forearm.L.001` → `hlp_forearm_L`).
-  Other bones: `DEF-<stem>[.<qualifier>…][.L|.R][.NNN]` →
-  `bip_<stem>[_<qualifier>…][_n][_L|_R]` with `n = NNN + 1`; a chain's first
-  bone gets `_1` when the rig has more of it, a lone bone no number; digits in
-  the stem go before the qualifiers (`DEF-lid1.B.L` → `bip_lid_1_B_L`) except
-  on lips (`DEF-lip1.T.L` → `bip_lip_T_2_L`); CamelCase is split and
-  lower-cased, all-caps words stay. Other bones keep their names, renames
-  already in the Text stay, and bones that end up with the same name are
-  reported. The qci's legacy names (`DEF-LeftForearm`), `pompom`, skirt
-  `jiggle` and `Upper/LowerTeeth` lines don't follow the pattern: import the
-  qci afterwards for those.
+- **Auto** (A) fills the Text with `bip_` names by the pattern of ReVAmped's
+  `bip_ify.qci` (`bip_names.py`). On a rig with `DEF-` bones only those are
+  renamed (named without the prefix); on any other rig every bone is, except
+  names already `bip_`/`hlp_`. Spine, limbs, toes and fingers get Valve biped
+  names, from Rigify names (`forearm.L` → `bip_lowerArm_L`, twist segment
+  `forearm.L.001` → `hlp_forearm_L`) and the older ReVAmped ones
+  (`LeftForearm`, `Spine1`, `LeftFinger21`). Every other bone:
+  `<stem>[.<qualifier>…][.L|.R][.NNN]` → `bip_<stem>[_<qualifier>…][_n][_L|_R]`
+  with `n = NNN + 1`; the side may also be a last `_L`/`_R` or a
+  `Left`/`Right` word; a chain's first bone gets `_1` when the rig has more of
+  it, a lone bone no number; digits in the stem go before the qualifiers
+  (`lid1.B.L` → `bip_lid_1_B_L`) except on lips (`lip1.T.L` → `bip_lip_T_2_L`);
+  CamelCase is split and lower-cased (`UpperTeeth.L` → `bip_upper_teeth_L`),
+  all-caps words stay. Renames already in the Text stay, and bones that end up
+  with the same name are reported. A few qci lines are one-off choices the
+  rule doesn't reproduce (`pompom_handle` → `bip_pompom_1`, `UpperTeeth` →
+  `bip_teeth_T_1`, `LeftEarTip` → `bip_ear_2`); import the qci after Auto
+  when an existing model must keep those.
 - **Folder** imports the `$RenameBone` lines of a `.qci` (e.g. `bip_ify.qci`).
   Names match in any case, as in studiomdl (`DEF-Head` renames `DEF-head`),
   and a line in the rig's own case wins. A rename from the file replaces that

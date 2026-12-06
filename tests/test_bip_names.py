@@ -46,6 +46,24 @@ class BipNamesTest(unittest.TestCase):
                          {'DEF-dress.L': 'bip_dress_1_L', 'DEF-dress.L.001': 'bip_dress_2_L',
                           'DEF-handle.L': 'bip_handle_L'})
 
+    def test_legacy_revamped_names(self):
+        legacy = {'DEF-LeftClavicle': 'bip_collar_L', 'DEF-RightShoulder': 'bip_upperArm_R',
+                  'DEF-LeftShoulder.001': 'hlp_upperarm_L', 'DEF-RightHam.001': 'hlp_calf_R',
+                  'DEF-Spine1': 'bip_spine_0', 'DEF-Pelvis': 'bip_pelvis',
+                  'DEF-LeftFinger11': 'bip_thumb_0_L', 'DEF-RightFinger43': 'bip_ring_3_R',
+                  'DEF-LeftToe32': 'bip_toe_3_2_L', 'DEF-RightWing2': 'bip_wing_2_R',
+                  'DEF-PussyFrontLeft': 'bip_pussy_front_L', 'DEF-Tail10': 'bip_tail_10'}
+        self.assertEqual(bip_names(list(legacy)), legacy)
+
+    def test_rig_without_def_bones(self):
+        # every bone is renamed; names without a known pattern fall back to the rule
+        self.assertEqual(
+            bip_names(['root', 'upper_arm_L', 'hair', 'hair.001', 'UpperTeeth.L', 'pompom.R',
+                       'bip_head']),
+            {'root': 'bip_root', 'upper_arm_L': 'bip_upperArm_L', 'hair': 'bip_hair_1',
+             'hair.001': 'bip_hair_2', 'UpperTeeth.L': 'bip_upper_teeth_L',
+             'pompom.R': 'bip_pompom_R', 'bip_head': 'bip_head'})
+
 
 if __name__ == '__main__':
     unittest.main()
