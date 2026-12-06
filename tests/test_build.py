@@ -167,23 +167,29 @@ class BuildTest(unittest.TestCase):
         pixels, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_n.vtf'))
         self.assertAlmostEqual(int(pixels[3]), 128, delta=1)  # roughness 0.5: mask 0.5
 
-    def test_non_metal_mask_follows_the_roughness_texture(self):
-        # Left half roughness 0.3, right half 0.45: the glossiest part gets mask 1 - 0.3, the rest
-        # less by the Phong lobe's peak energy, (n(0.45) + 2) / (n(0.3) + 2) = 13.6 / 61.6.
+    def test_equal_roughness_gets_equal_mask_across_materials(self):
+        # The head/hair seam: body_female has a roughness texture (0.2, 0.45, 0.5, 0.5), head a
+        # single 0.5. Where both are 0.5 the masks must match, whatever else each one holds.
         material = self.s['materials']['body_female']
-        rough = bpy.data.images.new('body_rough.png', 4, 4)
+        rough = bpy.data.images.new('body_rough', 4, 4, float_buffer=True)
         rough.colorspace_settings.name = 'Non-Color'
-        rough.pixels.foreach_set([v for _ in range(4) for r in (0.3, 0.3, 0.45, 0.45)
+        rough.pixels.foreach_set([v for _ in range(4) for r in (0.2, 0.45, 0.5, 0.5)
                                   for v in (r, r, r, 1.0)])
         tex = material.node_tree.nodes.new('ShaderNodeTexImage')
         tex.image = rough
         material.node_tree.links.new(tex.outputs['Color'], fixtures.principled(material).inputs['Roughness'])
+        fixtures.principled(self.s['materials']['head']).inputs['Roughness'].default_value = 0.5
         scan_scene(self.scene)
         plan, text = self.export()
         self.assertIn('"$phongexponent" "1"', text)  # still one broad sheen; the mask varies
-        pixels, width, _, _ = load_vtf_texture(self.asset(plan, 'body_female_n.vtf'))
-        self.assertAlmostEqual(int(pixels[3]), 178, delta=2)  # 0.698 (the 8-bit 0.302)
-        self.assertAlmostEqual(int(pixels[(width - 1) * 4 + 3]), 39, delta=2)  # 0.698 × 0.22
+        body, width, _, _ = load_vtf_texture(self.asset(plan, 'body_female_n.vtf'))
+        head, _, _, _ = load_vtf_texture(self.asset(plan, 'head_n.vtf'))
+        alpha = [int(body[column * 4 + 3]) for column in range(0, width, width // 4)]
+        # ((1 - r) / 0.7) ^ 2.06: 0.2 and smoother full, 0.45 → 0.61, 0.5 → 0.5.
+        self.assertEqual(alpha[0], 255)
+        self.assertAlmostEqual(alpha[1], 155, delta=1)
+        self.assertAlmostEqual(alpha[3], 128, delta=1)
+        self.assertEqual(alpha[3], int(head[3]))
 
     def test_reference_gold_reproduces_the_owner_tuned_vmt(self):
         self.make_gold()

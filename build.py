@@ -264,18 +264,19 @@ def dielectric_mask(row):
     return trace_specular(row.mat)[0] / SPREAD ** 2
 
 
-def roughness_mask(sources):
-    """``(level, peak)`` for the phong mask with ``$phongexponent`` set:
-    mask = level × (n + 2) / peak. The material's glossiest roughness r_g (the 1st percentile,
-    so a few stray glossier texels clip instead of dimming the rest) gets level = 1 - r_g, as
-    the owner asked (roughness 0.5: mask 0.5); rougher parts fall from there as a Phong lobe's
-    peak energy does, peak = n(r_g) + 2 (the contrast the owner picked in SFM).
-    shortcut: percentile of F0_SAMPLES² nearest samples; sample every texel if a small glossy
-    area sets the reference wrong."""
-    texture_ops = sourceio_module('ui.export_nodes.nodes.textures.texture_ops')
-    roughness = np.clip(_samples(sources['Roughness']), 0.0, 1.0)
-    glossiest = np.float32(np.percentile(roughness, 1))
-    return 1.0 - float(glossiest), float(texture_ops.phong_exponent(glossiest)) + 2.0
+#: The phong mask with ``$phongexponent`` set, the same rule in every material so equal
+#: roughness meets without a seam: full at MASK_FULL_ROUGHNESS and smoother, half at
+#: roughness 0.5, none at 1, as ((1 - r) / (1 - MASK_FULL_ROUGHNESS)) ** MASK_POWER. Both
+#: points are the owner's calls in SFM (the body's glossiest skin at full mask, a single
+#: roughness 0.5 at half); picked there over a linear and a steeper curve.
+MASK_FULL_ROUGHNESS = 0.3
+MASK_POWER = float(np.log(0.5) / np.log(0.5 / (1.0 - MASK_FULL_ROUGHNESS)))  # 2.06
+
+
+def roughness_mask(roughness):
+    """The phong mask for ``roughness`` (a value or an array) with ``$phongexponent`` set."""
+    gloss = 1.0 - np.clip(roughness, 0.0, 1.0)
+    return np.minimum((gloss / (1.0 - MASK_FULL_ROUGHNESS)) ** MASK_POWER, 1.0)
 
 
 #: Light warp texture size; TF2's are 256 wide, a few rows tall.
@@ -443,9 +444,13 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
         normal = _image_texture(tree, _flat_normal(), (-600, y - 220))
         if size != (SOLID_SIZE, SOLID_SIZE):
             normal = _resized(tree, normal, 'texture', size, (-300, y - 220))
-    level, peak = (dielectric_mask(row), REFERENCE_PEAK) if textured else roughness_mask(sources)
-    phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330), mask_gloss_power=0.0,
-                  dielectric_mask=level, energy_peak=peak)
+    if textured:
+        mask = {'dielectric_mask': dielectric_mask(row), 'mask_gloss_power': 0.0,
+                'energy_peak': REFERENCE_PEAK}
+    else:  # roughness_mask, as the node computes it
+        mask = {'dielectric_mask': 1.0, 'mask_gloss_power': MASK_POWER,
+                'mask_gloss_reference': 1.0 - MASK_FULL_ROUGHNESS}
+    phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330), **mask)
     tree.links.new(normal, phong.inputs['Normal'])
     for index, label in enumerate(linked):
         image, channel, value = sources[label]

@@ -165,14 +165,13 @@ tuned in SFM. Build then:
   flat normal), goes through SourceIO's *PBR to Phong*, whose output with the
   phong mask in alpha becomes `<material>_n.vtf` (`$bumpmap`).
 - `$phongexponent` above 0: written as is, no exponent or warp texture. The
-  phong mask (normal map alpha) follows the roughness:
-  (1 - r_g) × (n + 2) / (n_g + 2), where r_g is the material's glossiest
-  roughness (its 1st percentile, 64×64 samples), n the exponent matching each
-  texel's roughness (below) and n_g that of r_g. So a single roughness r gives
-  mask 1 - r everywhere (0.5 → 0.5), and in a roughness texture rougher parts
-  fall from the glossiest part's level the way a Phong lobe's peak energy
-  does. The owner picked this contrast in SFM over a linear inverted-roughness
-  mask, which was too faint.
+  phong mask (normal map alpha) is one rule of the roughness for every
+  material, `min(1, ((1 - r) / 0.7) ^ 2.06)`: full at 0.3 and smoother, 0.5 at
+  0.5, 0 at 1. Equal roughness gets equal mask wherever two materials meet;
+  an earlier rule anchored each material at its own glossiest part and left a
+  seam between head and hair, both 0.5 there. The two points are the owner's
+  calls in SFM (the body's glossiest skin at full mask, a single 0.5 at half);
+  the curve was picked there over linear 1 - r and a steeper energy curve.
 - `$phongexponent` 0: from the roughness per texel. Roughness and Metallic are
   the baked image while the input is still layered (a bake left from before it
   was flattened is ignored), else an Image Texture plugged straight into the

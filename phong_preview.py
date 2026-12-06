@@ -10,7 +10,7 @@ import bpy.utils.previews
 import numpy as np
 
 from .build import (METAL_DIFFUSE, REFERENCE_PEAK, SPREAD, WARP_SCALE, fresnel_at, fresnel_ranges,
-                    lightwarp_ramp, sourceio_module)
+                    lightwarp_ramp, roughness_mask, sourceio_module)
 from .scan import phong_sources, trace_base, trace_specular
 
 #: Pixels per side of the sphere (Blender scales icons down smoothly, up with steps), and
@@ -86,8 +86,8 @@ def sphere(look_values):
     normal = np.stack((x, y, facing), axis=-1)
     reflected = 2.0 * facing[..., None] * normal - (0.0, 0.0, 1.0)  # the view mirrored about N
     fresnel = np.maximum(fresnel_at(ranges, (1.0 - facing) ** 2), 0.0)
-    if exponent > 0.0:  # one exponent; the mask is 1 - roughness (build.roughness_mask)
-        mask, strength = 1.0 - rough, fresnel
+    if exponent > 0.0:  # one exponent; the mask from the roughness, as the export
+        mask, strength = float(roughness_mask(rough)), fresnel
         lobe_of = lambda r_dot_l: r_dot_l ** exponent  # noqa: E731
     else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
         n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(

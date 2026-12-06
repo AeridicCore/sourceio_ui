@@ -154,7 +154,7 @@ doesn't change the other.
 |---|---|
 | **Phong** | Shiny highlights in SFM. Rim light and light warp need it. |
 | **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). |
-| **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha: roughness 0.5 gives half, 1 none, and in a roughness texture rougher parts get less still. |
+| **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha, the same way in every material: roughness 0.3 or smoother gives full, 0.5 half, 1 none. |
 | **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
 | **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |
 | **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |
