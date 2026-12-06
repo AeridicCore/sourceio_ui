@@ -15,6 +15,7 @@ from mathutils import Matrix, Vector
 from SourceIO.blender_bindings.ui.export_nodes.build_graph import export_plan, plan_model
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
+from sourceio_ui import phong_preview
 from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings,
                                               build_tree, flex_controller_count, linear_to_srgb, warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
@@ -354,6 +355,18 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn('$phongwarptexture', self.export()[1])
         row.use_phong_warp = True
         self.assertEqual([round(r.fresnel, 4) for r in row.phong_warp_rows], [0.3, 1.0])
+
+    def test_phong_warp_shows_on_the_sphere(self):
+        row = self.material_row('body_female')
+        row.phong_fresnel_ranges = (0.2, 0.5, 1.0)  # at most 1: a white warp changes nothing
+        plain = phong_preview.sphere(phong_preview.look(row))
+        row.use_phong_warp = True
+        np.testing.assert_allclose(phong_preview.sphere(phong_preview.look(row)), plain, atol=2e-3)
+        for warp_row in row.phong_warp_rows:
+            warp_row.ramp.color_ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)
+        red = phong_preview.sphere(phong_preview.look(row))
+        highlight = np.unravel_index(np.argmax(plain[..., 1]), plain.shape[:2])
+        self.assertLess(red[highlight][1], plain[highlight][1] - 0.05)  # its green drops
 
     def test_material_settings_copy_and_paste_with_their_own_ramp(self):
         body, head = self.material_row('body_female'), self.material_row('head')

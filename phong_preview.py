@@ -9,9 +9,15 @@ import bpy
 import bpy.utils.previews
 import numpy as np
 
-from .build import (METAL_DIFFUSE, REFERENCE_PEAK, SPREAD, WARP_SCALE, fresnel_at, fresnel_ranges,
-                    lightwarp_ramp, roughness_mask, sourceio_module)
+from .build import (METAL_DIFFUSE, PHONG_WARP_SIZE, REFERENCE_PEAK, SOFT_TAIL, SPREAD, WARP_SCALE,
+                    fresnel_at, fresnel_ranges, lightwarp_ramp, phong_warp_texels, roughness_mask,
+                    sourceio_module, warp_at, warp_rows)
 from .scan import phong_sources, trace_base, trace_specular
+
+#: Columns the sphere samples each phong warp ramp at.
+WARP_COLUMNS = 64
+#: Pixels per side of the phong warp icon.
+WARP_ICON = 128
 
 #: Pixels per side of the sphere (Blender scales icons down smoothly, up with steps), and
 #: supersampling per side for a smooth silhouette.
@@ -65,19 +71,30 @@ def look(row):
     f0 = dielectric + (luminance - dielectric) * metal
     # 64 steps: fewer show as rings on the sphere.
     ramp = (tuple(map(tuple, lightwarp_ramp(row, 64))) if row.lightwarp is not None else None)
+    warp = None
+    if row.use_phong_warp:
+        positions, ramps = warp_rows(row, WARP_COLUMNS)
+        warp = (tuple(np.round(positions, 4).tolist()), tuple(np.round(ramps, 4).ravel().tolist()))
     values = (base, metal, rough, f0, dielectric, row.phong_exponent, row.phong_boost,
               tuple(row.phong_tint), tuple(row.phong_fresnel_ranges), row.rimlight,
               row.rimlight_boost, row.rimlight_exponent)
     rounded = lambda value: round(float(value), 4)  # noqa: E731 (also turns numpy floats into keys)
     return tuple(tuple(map(rounded, v)) if isinstance(v, tuple) else
-                 v if isinstance(v, bool) else rounded(v) for v in values) + (ramp,)
+                 v if isinstance(v, bool) else rounded(v) for v in values) + (ramp, warp)
+
+
+def _soft_tail(rough):
+    """:func:`build.soft_tail` for one roughness: the sphere's exponent n and the tail K."""
+    n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
+        np.float32(rough)))
+    return n, max(min(SOFT_TAIL, n / SPREAD ** 2), 1e-6)
 
 
 def sphere(look_values):
     """``(SIZE, SIZE, 4)`` display (sRGB) RGBA pixels, bottom row first, of a sphere seen
     head-on with the look's phong values (see :func:`look`)."""
     (base, metal, rough, f0, dielectric, exponent, boost, tint, ranges, rimlight,
-     rim_boost, rim_exponent, ramp) = look_values
+     rim_boost, rim_exponent, ramp, warp) = look_values
     base, tint = np.array(base), np.array(tint)
     axis = (np.arange(SIZE * SAMPLES) + 0.5) / (SIZE * SAMPLES) * 2.0 - 1.0
     x, y = np.meshgrid(axis, axis)  # y up: Blender images run bottom to top
@@ -86,21 +103,25 @@ def sphere(look_values):
     normal = np.stack((x, y, facing), axis=-1)
     reflected = 2.0 * facing[..., None] * normal - (0.0, 0.0, 1.0)  # the view mirrored about N
     fresnel = np.maximum(fresnel_at(ranges, (1.0 - facing) ** 2), 0.0)
+    v = np.clip(fresnel, 0.0, 1.0)  # the phong warp row: Source reads it clamped
     if exponent > 0.0:  # one exponent; the mask from the roughness, as the export
-        mask, strength = float(roughness_mask(rough)), fresnel
+        mask, strength, written = float(roughness_mask(rough)), fresnel, exponent
+        if warp is not None:  # the warp replaces Source's Fresnel multiply, its rows hold v
+            strength = v
         lobe_of = lambda r_dot_l: r_dot_l ** exponent  # noqa: E731
     else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
-        n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
-            np.float32(rough)))
+        n, tail = _soft_tail(rough)
+        written = n / (tail * SPREAD ** 2)  # the lowered exponent the warp columns are read at
         level = (dielectric / SPREAD ** 2) + (1.0 - dielectric / SPREAD ** 2) * metal
         mask = min(level * (n + 2.0) / REFERENCE_PEAK, 1.0)
         # The warp's row at the ranges' value holds the material's own Schlick curve.
-        rows = fresnel_at(fresnel_ranges(f0), np.clip(fresnel, 0.0, 1.0))
-        strength = np.minimum(rows / WARP_SCALE, 1.0)
+        strength = np.minimum(fresnel_at(fresnel_ranges(f0), v) / WARP_SCALE, 1.0)
         lobe_of = lambda r_dot_l: 1.0 / (1.0 - n / SPREAD ** 2 * np.log(r_dot_l)) ** 2  # noqa: E731
         if tuple(tint) == (1.0, 1.0, 1.0):  # $phongalbedotint by the metalness
             tint = 1.0 + (base - 1.0) * metal
-
+    if warp is not None:
+        positions = np.array(warp[0], np.float32)
+        ramps = np.array(warp[1], np.float32).reshape(len(positions), WARP_COLUMNS, 3)
     light, specular = AMBIENT, 0.0
     for direction, power in LIGHTS:
         n_dot_l = normal @ direction
@@ -113,9 +134,12 @@ def sphere(look_values):
             falloff = table[np.minimum((half * len(table)).astype(int), len(table) - 1)]
         light = light + power * falloff
         r_dot_l = np.clip(reflected @ direction, 1e-6, 1.0)
-        specular = specular + power * lobe_of(r_dot_l) * np.clip(n_dot_l, 0.0, 1.0)
+        term = (power * lobe_of(r_dot_l) * np.clip(n_dot_l, 0.0, 1.0))[..., None]
+        if warp is not None:  # the ramps at the highlight strength the shader reads
+            term = term * warp_at(positions, ramps, r_dot_l ** written, v)
+        specular = specular + term
     diffuse = base * light * (1.0 + (METAL_DIFFUSE - 1.0) * metal)
-    specular = (specular * strength * mask * boost)[..., None] * tint
+    specular = specular * (strength * mask * boost)[..., None] * tint
     rim = 0.0
     if rimlight:  # ambient-lit, up-facing, untinted (as seen in SFM)
         rim = (AMBIENT * rim_boost * (1.0 - facing) ** rim_exponent * np.clip(y, 0.0, 1.0))[..., None]
@@ -133,21 +157,47 @@ def sphere(look_values):
 _previews = None
 
 
-def icon(row):
-    """``icon_id`` of the row's sphere, drawn again only when a value it shows changes."""
+def _cached(key, size, make):
+    """``icon_id`` of the preview ``key``, its RGBA float pixels made by ``make()`` when new."""
     global _previews
-    values = look(row)
     if _previews is None or len(_previews) > 64:
         if _previews is not None:
             bpy.utils.previews.remove(_previews)
         _previews = bpy.utils.previews.new()
-    key = str(hash(values))
     preview = _previews.get(key)
     if preview is None:
         preview = _previews.new(key)
-        preview.image_size = (SIZE, SIZE)
-        preview.image_pixels_float.foreach_set(sphere(values).ravel())
+        preview.image_size = (size, size)
+        preview.image_pixels_float.foreach_set(make().ravel())
     return preview.icon_id
+
+
+def icon(row):
+    """``icon_id`` of the row's sphere, drawn again only when a value it shows changes."""
+    values = look(row)
+    return _cached(str(hash(values)), SIZE, lambda: sphere(values))
+
+
+def warp_icon(row):
+    """``icon_id`` of the row's ``$phongwarptexture`` as Build writes it (the material's mean
+    roughness and reflectance at exponent 0), stretched square: across the highlight's edge →
+    centre, down Fresnel 0 → 1."""
+    values = look(row)
+    rough, f0, exponent = values[2], values[3], values[5]
+
+    def make():
+        if exponent > 0.0:
+            texels = phong_warp_texels(row, None, None)
+        else:
+            texels = phong_warp_texels(row, fresnel_ranges(f0), _soft_tail(rough)[1])
+        width, height = PHONG_WARP_SIZE
+        rows = np.arange(WARP_ICON) * height // WARP_ICON
+        columns = np.arange(WARP_ICON) * width // WARP_ICON
+        pixels = np.ones((WARP_ICON, WARP_ICON, 4), np.float32)
+        pixels[..., :3] = texels[rows][:, columns][::-1]  # icons run bottom to top
+        return pixels
+
+    return _cached('warp' + str(hash(values)), WARP_ICON, make)
 
 
 def unregister():
