@@ -10,7 +10,7 @@ from bpy_extras.io_utils import ImportHelper
 from .bake import is_baked, layered_rows
 from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
-                    sourceio_available, sourceio_current)
+                    new_warp_ramp, sourceio_available, sourceio_current)
 from . import phong_preview
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
@@ -512,8 +512,8 @@ def _split(panel):
 
 def _draw_phong(layout, row):
     """Source Material Settings: the VMT values written, by the part of the look they set:
-    Phong (with a sphere showing them), rim light, light warp. Rim light and light warp need
-    Phong, so they grey out without it."""
+    Phong (with a sphere showing them), rim light, light warp, phong warp. Rim light and the
+    warps need Phong, so they grey out without it."""
     header, body = layout.panel(f'sio_source_material_{row.mat.name}', default_closed=False)
     header.label(text='Source Material Settings')
     header.operator('sio_character.copy_material_settings', text='', icon='COPYDOWN',
@@ -549,6 +549,26 @@ def _draw_phong(layout, row):
         panel.active = row.phong
         panel.label(text='Left: light behind · middle: shadow edge · right: lit')
         panel.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
+    header, panel = body.panel(f'sio_phongwarp_{row.mat.name}', default_closed=not row.use_phong_warp)
+    header.active = row.phong
+    header.prop(row, 'use_phong_warp')
+    if panel is not None and row.use_phong_warp:
+        panel.active = row.phong
+        strip = panel.box().row()
+        strip.alignment = 'CENTER'
+        strip.template_icon(icon_value=phong_preview.warp_icon(row), scale=6.0)
+        panel.label(text='Across: highlight edge → centre · down: Fresnel 0 → 1')
+        # Shown by Fresnel value, top to bottom like the texture; remove takes the stored index.
+        for index, warp_row in sorted(enumerate(row.phong_warp_rows), key=lambda item: item[1].fresnel):
+            box = panel.box()
+            line = box.row(align=True)
+            line.prop(warp_row, 'fresnel')
+            remove = line.operator('sio_character.phong_warp_remove', text='', icon='X')
+            remove.material_name, remove.index = row.mat.name, index
+            if warp_row.ramp is not None:
+                box.template_color_ramp(warp_row.ramp, 'color_ramp', expand=True)
+        panel.operator('sio_character.phong_warp_add', text='Add ramp',
+                       icon='ADD').material_name = row.mat.name
 
 
 def _material_row(context, name):
@@ -574,16 +594,52 @@ class SCB_OT_PhongFromMaterial(bpy.types.Operator):
         return {'FINISHED'}
 
 
-#: Source Material Settings copied with the copy button: the row's values, and the light warp
-#: ramp as data (``None`` when light warp is off), so the source can change or go afterwards.
+#: Source Material Settings copied with the copy button: the row's values, the light warp ramp
+#: and the phong warp rows as data (``None`` when off), so the source can change or go afterwards.
 _copied_settings = None
 #: The row values copy and paste carry.
 MATERIAL_SETTINGS = ('phong', 'phong_exponent', 'phong_boost', 'phong_tint',
                      'phong_fresnel_ranges', 'rimlight', 'rimlight_boost', 'rimlight_exponent')
 
 
+def _ramp_data(ramp):
+    """A colour ramp as plain data, for :func:`_set_ramp`."""
+    return {'color_mode': ramp.color_mode, 'interpolation': ramp.interpolation,
+            'hue_interpolation': ramp.hue_interpolation,
+            'elements': [(e.position, tuple(e.color)) for e in ramp.elements]}
+
+
+def _set_ramp(ramp, data):
+    """Make ``ramp`` the one :func:`_ramp_data` gave ``data`` for."""
+    ramp.color_mode, ramp.interpolation = data['color_mode'], data['interpolation']
+    ramp.hue_interpolation = data['hue_interpolation']
+    elements = ramp.elements
+    while len(elements) > 1:
+        elements.remove(elements[-1])
+    (position, colour), *rest = data['elements']
+    elements[0].position, elements[0].color = position, colour
+    for position, colour in rest:
+        elements.new(position).color = colour
+
+
+def _drop_ramps(textures):
+    """Delete the phong warp ramp ``textures`` nothing uses any more."""
+    for texture in textures:
+        if texture is not None and texture.users == 0:
+            bpy.data.textures.remove(texture)
+
+
+def _add_warp_row(row, fresnel, data):
+    """A phong warp row at ``fresnel`` with a ramp of its own, made from ``data`` (white: ``None``)."""
+    warp_row = row.phong_warp_rows.add()
+    warp_row.fresnel, warp_row.ramp = fresnel, new_warp_ramp(f'{row.mat.name}_phongwarp')
+    if data is not None:
+        _set_ramp(warp_row.ramp.color_ramp, data)
+    return warp_row
+
+
 class SCB_OT_CopyMaterialSettings(bpy.types.Operator):
-    """Copy this material's Source Material Settings, light warp ramp included"""
+    """Copy this material's Source Material Settings, light and phong warp ramps included"""
     bl_idname = 'sio_character.copy_material_settings'
     bl_label = 'Copy Source Material Settings'
 
@@ -597,19 +653,17 @@ class SCB_OT_CopyMaterialSettings(bpy.types.Operator):
             return {'CANCELLED'}
         values = {name: getattr(row, name) for name in MATERIAL_SETTINGS}
         values = {name: tuple(v) if hasattr(v, '__len__') else v for name, v in values.items()}
-        ramp = None
-        if row.lightwarp is not None:
-            source = row.lightwarp.color_ramp
-            ramp = {'color_mode': source.color_mode, 'interpolation': source.interpolation,
-                    'hue_interpolation': source.hue_interpolation,
-                    'elements': [(e.position, tuple(e.color)) for e in source.elements]}
-        _copied_settings = {'values': values, 'ramp': ramp, 'source': row.mat.name}
+        ramp = _ramp_data(row.lightwarp.color_ramp) if row.lightwarp is not None else None
+        warp = ([(r.fresnel, _ramp_data(r.ramp.color_ramp)) for r in row.phong_warp_rows if r.ramp]
+                if row.use_phong_warp else None)
+        _copied_settings = {'values': values, 'ramp': ramp, 'warp': warp, 'source': row.mat.name}
         self.report({'INFO'}, f'Copied the Source Material Settings of {row.mat.name}')
         return {'FINISHED'}
 
 
 class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
-    """Paste the copied Source Material Settings onto this material, light warp ramp included"""
+    """Paste the copied Source Material Settings onto this material, light and phong warp ramps
+    included"""
     bl_idname = 'sio_character.paste_material_settings'
     bl_label = 'Paste Source Material Settings'
     bl_options = {'REGISTER', 'UNDO'}
@@ -637,16 +691,59 @@ class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
         ramp = _copied_settings['ramp']
         row.use_lightwarp = ramp is not None  # unticking keeps this row's own ramp aside
         if ramp is not None:
-            target = row.lightwarp.color_ramp  # this row's own texture, never the source's
-            target.color_mode, target.interpolation = ramp['color_mode'], ramp['interpolation']
-            target.hue_interpolation = ramp['hue_interpolation']
-            elements = target.elements
-            while len(elements) > 1:
-                elements.remove(elements[-1])
-            (position, colour), *rest = ramp['elements']
-            elements[0].position, elements[0].color = position, colour
-            for position, colour in rest:
-                elements.new(position).color = colour
+            _set_ramp(row.lightwarp.color_ramp, ramp)  # this row's own texture, never the source's
+        warp = _copied_settings['warp']
+        if warp is None:
+            row.use_phong_warp = False  # this row's own rows are kept for ticking again
+        else:
+            old = [r.ramp for r in row.phong_warp_rows]
+            row.phong_warp_rows.clear()
+            _drop_ramps(old)
+            for fresnel, data in warp:
+                _add_warp_row(row, fresnel, data)
+            row.use_phong_warp = True
+        return {'FINISHED'}
+
+
+class SCB_OT_PhongWarpAdd(bpy.types.Operator):
+    """Add a phong warp ramp in the middle of the widest Fresnel gap, a copy of the nearest one"""
+    bl_idname = 'sio_character.phong_warp_add'
+    bl_label = 'Add phong warp ramp'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+
+    def execute(self, context):
+        row = _material_row(context, self.material_name)
+        if row is None:
+            self.report({'ERROR'}, f'{self.material_name}: no such material row')
+            return {'CANCELLED'}
+        rows = [r for r in row.phong_warp_rows if r.ramp is not None]
+        stops = [0.0] + sorted(r.fresnel for r in rows) + [1.0]
+        low, high = max(zip(stops, stops[1:]), key=lambda gap: gap[1] - gap[0])
+        fresnel = (low + high) / 2.0
+        nearest = min(rows, key=lambda r: abs(r.fresnel - fresnel), default=None)
+        _add_warp_row(row, fresnel, _ramp_data(nearest.ramp.color_ramp) if nearest else None)
+        return {'FINISHED'}
+
+
+class SCB_OT_PhongWarpRemove(bpy.types.Operator):
+    """Remove this phong warp ramp"""
+    bl_idname = 'sio_character.phong_warp_remove'
+    bl_label = 'Remove phong warp ramp'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+    index: bpy.props.IntProperty()
+
+    def execute(self, context):
+        row = _material_row(context, self.material_name)
+        if row is None or not 0 <= self.index < len(row.phong_warp_rows):
+            self.report({'ERROR'}, f'{self.material_name}: no such phong warp ramp')
+            return {'CANCELLED'}
+        texture = row.phong_warp_rows[self.index].ramp
+        row.phong_warp_rows.remove(self.index)
+        _drop_ramps([texture])
         return {'FINISHED'}
 
 
@@ -951,4 +1048,5 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_AutoBoneTable, SCB_OT_ImportQci,
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
-           SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings)
+           SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
+           SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove)

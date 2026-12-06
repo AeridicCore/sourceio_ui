@@ -368,6 +368,24 @@ class BuildTest(unittest.TestCase):
         highlight = np.unravel_index(np.argmax(plain[..., 1]), plain.shape[:2])
         self.assertLess(red[highlight][1], plain[highlight][1] - 0.05)  # its green drops
 
+    def test_phong_warp_rows_add_remove_and_paste(self):
+        body, head = self.material_row('body_female'), self.material_row('head')
+        body.use_phong_warp = True
+        body.phong_warp_rows[1].ramp.color_ramp.elements[0].color = (0.0, 0.0, 1.0, 1.0)
+        bpy.ops.sio_character.phong_warp_add(material_name='body_female')
+        self.assertEqual(round(body.phong_warp_rows[-1].fresnel, 4), 0.5)  # the widest gap's middle
+        bpy.ops.sio_character.phong_warp_remove(material_name='body_female', index=0)
+        self.assertEqual([round(r.fresnel, 4) for r in body.phong_warp_rows], [1.0, 0.5])
+        head.use_phong_warp = True
+        textures = len(bpy.data.textures)
+        bpy.ops.sio_character.copy_material_settings(material_name='body_female')
+        bpy.ops.sio_character.paste_material_settings(material_name='head')
+        self.assertTrue(head.use_phong_warp)
+        self.assertEqual([round(r.fresnel, 4) for r in head.phong_warp_rows], [1.0, 0.5])
+        self.assertEqual(tuple(head.phong_warp_rows[0].ramp.color_ramp.elements[0].color), (0.0, 0.0, 1.0, 1.0))
+        self.assertNotEqual(head.phong_warp_rows[0].ramp, body.phong_warp_rows[0].ramp)  # its own
+        self.assertEqual(len(bpy.data.textures), textures)  # head's two ramps replaced, not leaked
+
     def test_material_settings_copy_and_paste_with_their_own_ramp(self):
         body, head = self.material_row('body_female'), self.material_row('head')
         body.phong_exponent, body.phong_boost, body.phong_tint = 12.5, 3.3, (0.3, 0.6, 0.9)

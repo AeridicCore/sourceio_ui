@@ -156,8 +156,8 @@ skipped; the skipped ones are listed when it finishes. Both buttons work like th
 Press **Bake again** after editing the layers; it reuses its images.
 
 **Source Material Settings** (VertexLitGeneric only, settings per material):
-Phong (on by default), Rim light and Light warp, each with its checkbox; rim
-light and light warp grey out without Phong. The panel holds the VMT values
+Phong (on by default), Rim light, Light warp and Phong warp, each with its
+checkbox; rim light and the warps grey out without Phong. The panel holds the VMT values
 themselves. They are set from the material once, when the row is first scanned
 (or built, for rows from before), and stay the user's afterwards; the refresh
 button on *Phong* sets them again. From
@@ -180,7 +180,7 @@ tuned in SFM. Build then:
 - The normal map, green flipped if *Flip green* is on (without one a 32×32
   flat normal), goes through SourceIO's *PBR to Phong*, whose output with the
   phong mask in alpha becomes `<material>_n.vtf` (`$bumpmap`).
-- `$phongexponent` above 0: written as is, no exponent or warp texture. The
+- `$phongexponent` above 0: written as is, no exponent texture (a warp texture only with *Phong warp* ticked). The
   phong mask (normal map alpha) is one rule of the roughness for every
   material, `min(1, ((1 - r) / 0.7) ^ 2.06)`: full at 0.3 and smoother, 0.5 at
   0.5, 0 at 1. Equal roughness gets equal mask wherever two materials meet;
@@ -227,6 +227,18 @@ tuned in SFM. Build then:
   doubles the texel. Ticking *Light warp* the first time makes a ramp with
   Source's own falloff; unticking keeps the ramp aside (`lightwarp_off`) for the
   next tick.
+- *Phong warp*: rows of colour ramps (`phong_warp_rows`: a Fresnel value and a
+  Blend texture each). The shader samples the warp at
+  `(u = pow(R·L, n), v = clamp(Fresnel(ranges), 0, 1))` and multiplies the
+  highlight by it instead of by the Fresnel (SDK
+  `common_vertexlitgeneric_dx9.h`). Texel at (u, v) = base × ramps, where the
+  ramps are each sampled at u and blended linearly by v between the rows
+  around it (clamped past the first and last; white without rows) and base is
+  the soft-highlight warp above at `$phongexponent` 0, or v itself otherwise
+  (Source's skipped Fresnel multiply, so white ramps change nothing up to the
+  cap at 1). At exponent > 0 a ticked warp is written as the same 256×32
+  `<material>_phongwarp.vtf`; `$phongfresnelranges` are always written as set.
+  The sphere and the panel's square use the same `warp_at` as Build.
 - VMT numbers are written with 6 significant digits, so float32 values come
   out as typed (`0.3`, not `0.300000012`).
 - Phong off: the normal map is exported as before and the VMT has no phong.

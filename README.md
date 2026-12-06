@@ -144,21 +144,22 @@ colour, roughness and metalness. It's a guide, not SFM: your scene's lights
 decide how bright the real thing gets.
 
 The two buttons in the **Source Material Settings** header copy all of a
-material's settings, light warp ramp included, and paste them onto another
-material. The pasted material gets its own copy of the ramp, so editing one
-doesn't change the other.
+material's settings, light and phong warp ramps included, and paste them onto
+another material. The pasted material gets its own copies of the ramps, so
+editing one doesn't change the other.
 
 ![Source Material Settings](docs/images/phong.png)
 
 | Setting | What it does |
 |---|---|
-| **Phong** | Shiny highlights in SFM. Rim light and light warp need it. |
+| **Phong** | Shiny highlights in SFM. Rim light and the warps need it. |
 | **$phongexponent** | Highlight size: 1 is a broad sheen, higher is smaller and sharper. **0** takes it from the material's roughness, per texel, with a soft wide highlight like Blender's (metal starts here). |
 | **$phongboost** | Highlight brightness. Roughness scales it through the phong mask in the normal map's alpha, the same way in every material: roughness 0.3 or smoother gives full, 0.5 half, 1 none. |
 | **$phongtint** | Highlight colour. Starts as the base colour on metal and the Specular Tint on non-metal. White on metal at `$phongexponent 0`: tinted by the base texture. |
 | **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |
 | **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |
 | **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. Ticked the first time, it starts as Source's own falloff; unticked, your ramp is kept for next time. |
+| **Phong warp** | Colour ramps that recolour or cut the highlight ($phongwarptexture), for iridescence like Episode Two's Hunter or a coloured core or fringe. Each ramp runs across the highlight (left: its faint edge, right: its centre) and sits at a **Fresnel** value: low facing you, rising towards the edges as `$phongfresnelranges` give it. Between ramps the colours blend, so a few ramps make any gradient. They start white (no change); **Add ramp** adds one in the widest gap, ✕ removes one. The square above them is the texture as it's written (across: edge → centre, down: Fresnel 0 → 1); the sphere shows the result as you edit. The texture can only darken or colour: brighten with `$phongboost`. With a warp Source also reads the Fresnel only up to 1, so ranges above 1 stop brightening the edges. |
 
 Metal areas also keep only 0.3 of their ordinary lighting (`$color2`), so
 they look like bare metal.
