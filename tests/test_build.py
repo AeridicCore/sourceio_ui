@@ -9,13 +9,14 @@ from pathlib import Path
 
 import bmesh
 import bpy
+import numpy as np
 from mathutils import Matrix, Vector
 
 from SourceIO.blender_bindings.ui.export_nodes.build_graph import export_plan, plan_model
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
 from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings,
-                                              build_tree, flex_controller_count, linear_to_srgb)
+                                              build_tree, flex_controller_count, linear_to_srgb, warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
 from sourceio_ui.flex_plan import PlanError, plan_flex
 from sourceio_ui.model_plan import vmt_path
@@ -306,6 +307,53 @@ class BuildTest(unittest.TestCase):
         row.use_lightwarp = True  # the edited ramp comes back, not a fresh one
         self.assertEqual(row.lightwarp, ramp)
         self.assertEqual(tuple(row.lightwarp.color_ramp.elements[-1].color), (1.0, 0.0, 0.0, 1.0))
+
+    def test_warp_at_blends_rows_by_fresnel(self):
+        positions = np.array([0.0, 1.0])
+        ramps = np.stack([np.zeros((4, 3)), np.ones((4, 3))])
+        got = warp_at(positions, ramps, np.array([0.1, 0.9]), np.array([0.25, 2.0]))
+        np.testing.assert_allclose(got, [[0.25] * 3, [1.0] * 3])  # blended; clamped past the end
+        none = warp_at(np.array([]), np.zeros((0, 4, 3)), np.array([0.5]), np.array([0.5]))
+        np.testing.assert_allclose(none, [[1.0] * 3])  # no rows: white
+        same = warp_at(np.array([0.5, 0.5]), ramps, np.array([0.5]), np.array([0.6]))
+        np.testing.assert_allclose(same, [[1.0] * 3])  # equal positions: the later row past them
+
+    def test_phong_warp_on_a_one_exponent_material_carries_fresnel_and_ramps(self):
+        row = self.material_row('body_female')  # exponent 1, ranges [0 0.5 8]
+        row.use_phong_warp = True
+        self.assertEqual([r.fresnel for r in row.phong_warp_rows], [0.0, 1.0])
+        row.phong_warp_rows[1].ramp.color_ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)
+        plan, text = self.export()
+        self.assertIn('"$phongwarptexture" "models/test/body_female_phongwarp"', text)
+        self.assertIn('"$phongfresnelranges" "[0 0.5 8]"', text)
+        pixels, width, height, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
+        self.assertEqual((width, height), (256, 32))
+        texel = lambda r, c: [int(p) for p in pixels[(r * width + c) * 4:(r * width + c) * 4 + 3]]  # noqa: E731
+        # Row v = (r + 0.5) / 32 times the blend of white (v 0) and red at the centre (v 1).
+        for got, want in zip(texel(0, 255), (4, 4, 4)):
+            self.assertAlmostEqual(got, want, delta=1)
+        for got, want in zip(texel(31, 255), (251, 4, 4)):
+            self.assertAlmostEqual(got, want, delta=2)
+
+    def test_phong_warp_ramps_multiply_the_soft_highlight(self):
+        self.make_gold()
+        before = self.warp_edges(self.export()[0])
+        row = self.material_row('body_female')
+        row.use_phong_warp = True
+        self.assertEqual(self.warp_edges(self.export()[0]), before)  # white ramps: unchanged
+        for warp_row in row.phong_warp_rows:
+            warp_row.ramp.color_ramp.elements[-1].color = (0.5, 0.5, 0.5, 1.0)
+        for got, want in zip(self.warp_edges(self.export()[0]), before):
+            self.assertAlmostEqual(got, want * 0.5, delta=1)
+
+    def test_unticking_phong_warp_stops_exporting_it_and_keeps_the_rows(self):
+        row = self.material_row('body_female')
+        row.use_phong_warp = True
+        row.phong_warp_rows[0].fresnel = 0.3
+        row.use_phong_warp = False
+        self.assertNotIn('$phongwarptexture', self.export()[1])
+        row.use_phong_warp = True
+        self.assertEqual([round(r.fresnel, 4) for r in row.phong_warp_rows], [0.3, 1.0])
 
     def test_material_settings_copy_and_paste_with_their_own_ramp(self):
         body, head = self.material_row('body_female'), self.material_row('head')

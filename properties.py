@@ -154,6 +154,27 @@ def _set_lightwarp(row, value):
         row.lightwarp_off, row.lightwarp = row.lightwarp, None
 
 
+def _phong_warp_changed(row, _context):
+    """Ticked the first time: rows at Fresnel 0 and 1 with white ramps (no change yet)."""
+    if row.use_phong_warp and not row.phong_warp_rows:
+        from .build import new_warp_ramp  # build imports this module
+        for fresnel in (0.0, 1.0):
+            warp_row = row.phong_warp_rows.add()
+            warp_row.fresnel, warp_row.ramp = fresnel, new_warp_ramp(f'{row.mat.name}_phongwarp')
+
+
+class SCB_PhongWarpRow(bpy.types.PropertyGroup):
+    """One colour ramp of the phong warp, at the Fresnel value it applies to."""
+    fresnel: FloatProperty(
+        name='Fresnel', min=0.0, max=1.0, subtype='FACTOR',
+        description='The Fresnel value this ramp sits at, as $phongfresnelranges give it: low '
+                    'facing the camera, rising towards the edges. Between ramps the colours blend')
+    ramp: PointerProperty(
+        name='Ramp', type=bpy.types.Texture,
+        description='Colour across the highlight: left its faint edge, right its centre; white '
+                    'leaves it as it is')
+
+
 class SCB_MaterialRow(bpy.types.PropertyGroup):
     """One Blender material and the VMT built for it."""
     mat: PointerProperty(name='Material', type=bpy.types.Material)
@@ -225,6 +246,12 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         name='Light warp', get=lambda row: row.lightwarp is not None, set=_set_lightwarp,
         description='$lightwarptexture: a colour ramp replaces how light falls off across the '
                     'surface. Ticked first, it starts as Source\'s own falloff')
+    use_phong_warp: BoolProperty(
+        name='Phong warp', update=_phong_warp_changed,
+        description='$phongwarptexture: colour ramps recolour or cut the highlight, from its edge '
+                    'to its centre, and change with the Fresnel value (iridescence). Starts white: '
+                    'no change')
+    phong_warp_rows: CollectionProperty(type=SCB_PhongWarpRow)
     roughness_image: PointerProperty(
         name='Baked roughness', type=bpy.types.Image,
         description='Layered roughness baked by Bake textures; used instead of tracing the material')
@@ -422,5 +449,5 @@ class SCB_Settings(bpy.types.PropertyGroup):
                     'is left to you, so a helper can be posed by hand and recorded')
 
 
-classes = (SCB_MeshRow, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup, SCB_HelperTrigger,
+classes = (SCB_MeshRow, SCB_PhongWarpRow, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup, SCB_HelperTrigger,
            SCB_Helper, SCB_Settings)

@@ -356,13 +356,66 @@ def _warp_texels(ranges, tail):
 WARP_SCALE = float(_warp_texels((1.0, 1.334, 2.89), SOFT_TAIL).max())
 
 
-def phong_warp_image(row, ranges, tail):
-    """The soft highlight as a packed PHONG_WARP_SIZE ``$phongwarptexture``:
-    :func:`_warp_texels` over :data:`WARP_SCALE`, Fresnel curve ``ranges`` in its rows."""
+def new_warp_ramp(name):
+    """A Blend texture whose colour ramp is white end to end: a phong warp row with no effect."""
+    texture = bpy.data.textures.new(name, 'BLEND')
+    texture.use_color_ramp = True
+    for element in texture.color_ramp.elements:
+        element.color = (1.0, 1.0, 1.0, 1.0)
+    return texture
+
+
+def warp_rows(row, width):
+    """The row's phong warp ramps as ``(positions, ramps)``: Fresnel values ``(k,)`` ascending,
+    and each ramp sampled at ``width`` points across the highlight, ``(k, width, 3)``."""
+    rows = sorted((r for r in row.phong_warp_rows if r.ramp is not None), key=lambda r: r.fresnel)
+    ramps = np.array([[r.ramp.color_ramp.evaluate((i + 0.5) / width)[:3] for i in range(width)]
+                      for r in rows], np.float32).reshape(len(rows), width, 3)
+    return np.array([r.fresnel for r in rows], np.float32), ramps
+
+
+def warp_at(positions, ramps, u, v):
+    """The ramps at highlight strength ``u`` (0 the faint edge, 1 the centre) and Fresnel ``v``,
+    blended linearly between the rows around ``v`` and clamped past the first and last; white
+    without rows. ``u`` and ``v`` are same-shape arrays; returns ``(*shape, 3)``."""
+    u, v = np.asarray(u), np.asarray(v)
+    count, width = ramps.shape[:2]
+    if count == 0:
+        return np.ones(u.shape + (3,), np.float32)
+    column = np.clip((u * width).astype(int), 0, width - 1)
+    if count == 1:
+        return ramps[0, column]
+    # The row past v: with equal positions searchsorted's 'right' takes the later one.
+    after = np.clip(np.searchsorted(positions, v, side='right'), 1, count - 1)
+    before = after - 1
+    span = positions[after] - positions[before]
+    t = np.clip(np.where(span > 0.0, (v - positions[before]) / np.where(span > 0.0, span, 1.0),
+                         (v >= positions[after]).astype(np.float32)), 0.0, 1.0)
+    return ramps[before, column] + (ramps[after, column] - ramps[before, column]) * t[..., None]
+
+
+def phong_warp_texels(row, ranges, tail):
+    """The ``$phongwarptexture`` as ``(height, width, 3)``, top row Fresnel 0. Base: the soft
+    highlight (:func:`_warp_texels` over :data:`WARP_SCALE`, Fresnel curve ``ranges``) when
+    ``tail`` is given, else the Fresnel value itself (Source skips its own Fresnel multiply
+    with a warp). Times the row's ramps when Phong warp is ticked."""
+    width, height = PHONG_WARP_SIZE
+    if tail is None:
+        base = np.repeat(((np.arange(height) + 0.5) / height)[:, None], width, axis=1)
+    else:
+        base = np.minimum(_warp_texels(ranges, tail) / WARP_SCALE, 1.0)
+    texels = np.repeat(base[..., None], 3, axis=2)
+    if row.use_phong_warp:
+        u, v = np.meshgrid((np.arange(width) + 0.5) / width, (np.arange(height) + 0.5) / height)
+        texels = texels * warp_at(*warp_rows(row, width), u, v)
+    return np.clip(texels, 0.0, 1.0)
+
+
+def phong_warp_image(row, texels):
+    """``texels`` (:func:`phong_warp_texels`) as a packed PHONG_WARP_SIZE ``$phongwarptexture``."""
     width, height = PHONG_WARP_SIZE
     pixels = np.ones((height, width, 4), np.float32)
-    texels = np.minimum(_warp_texels(ranges, tail) / WARP_SCALE, 1.0)
-    pixels[..., :3] = texels[::-1, :, None]  # Blender images run bottom to top
+    pixels[..., :3] = texels[::-1]  # Blender images run bottom to top
     image = bpy.data.images.new(f'{row.mat.name}_phongwarp', width, height)
     image[IMAGE_TAG] = True
     image.colorspace_settings.name = 'Non-Color'
@@ -473,12 +526,15 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
                     vmt.inputs['Phong exponent texture'], y - 440,
                     # Lowered exponents sit in R 0..6/255 on smooth metal: DXT's 5-bit red rounds them away.
                     img_format='RGBA8888')
-        warp = phong_warp_image(row, fresnel_ranges(mean_f0(row, base, metal)), tail)
-        _vtf_output(tree, _image_texture(tree, warp, (0, y - 880)),
-                    vtf_path(material_dir, name, '_phongwarp'), vmt.inputs['Phong warp texture'],
-                    y - 880, img_format='BGR888', generate_mipmaps=False)
+        texels = phong_warp_texels(row, fresnel_ranges(mean_f0(row, base, metal)), tail)
         # The exponent texture's G is the metalness; $phongtint, when set, overrides it.
         vmt.phong_albedo_tint = is_metal and tuple(row.phong_tint) == (1.0, 1.0, 1.0)
+    else:
+        texels = phong_warp_texels(row, None, None) if row.use_phong_warp else None
+    if texels is not None:
+        _vtf_output(tree, _image_texture(tree, phong_warp_image(row, texels), (0, y - 880)),
+                    vtf_path(material_dir, name, '_phongwarp'), vmt.inputs['Phong warp texture'],
+                    y - 880, img_format='BGR888', generate_mipmaps=False)
     if row.lightwarp is not None:
         _vtf_output(tree, _image_texture(tree, lightwarp_image(row), (0, y - 660)),
                     vtf_path(material_dir, name, '_lightwarp'), vmt.inputs['Light warp texture'],
