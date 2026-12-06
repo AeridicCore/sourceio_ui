@@ -129,15 +129,17 @@ def _base_texture(tree, row, location, size=None):
 
 
 def _color_ramp(tree, ramp, size, location, scale=1.0):
-    """SourceIO Color Ramp texture on the Blend texture ``ramp`` itself (edits to it show in the
-    tree without a rebuild), ``size`` (width, height), linear values times ``scale``."""
+    """SourceIO Color Ramp node, ``size`` (width, height), linear values times ``scale``, on the
+    Blend texture ``ramp`` itself (edits to it show in the tree without a rebuild), or on its
+    own ramp when ``ramp`` is ``None``."""
     node = _node(tree, 'SourceIOColorRampNode', location, texture_width=size[0], texture_height=size[1],
                  color_space='LINEAR', scale=scale)
-    own = node.ramp
-    node.ramp = ramp
-    if own is not None and own.users == 0:  # the hidden ramp the node made for itself
-        bpy.data.textures.remove(own)
-    return node.outputs['texture']
+    if ramp is not None:
+        own = node.ramp
+        node.ramp = ramp
+        if own is not None and own.users == 0:  # the hidden ramp the node made for itself
+            bpy.data.textures.remove(own)
+    return node
 
 
 def _remove_previous(settings):
@@ -151,7 +153,9 @@ def _remove_previous(settings):
             bpy.data.node_groups.remove(group_tree)
         settings.tree = None
     for image in [i for i in bpy.data.images if i.get(IMAGE_TAG) and i.users == 0]:
-        bpy.data.images.remove(image)
+        bpy.data.images.remove(image)  # left by earlier versions, which generated images
+    for texture in [t for t in bpy.data.textures if t.name.startswith('.SourceIO color ramp') and t.users == 0]:
+        bpy.data.textures.remove(texture)  # the removed tree's Color Ramp nodes' own ramps
 
 
 def _image_texture(tree, image, location, flip_green=False):
@@ -415,11 +419,13 @@ def _bspline_basis(positions):
         bpy.data.textures.remove(texture)
 
 
+@functools.cache
 def _fit_lobe(tail):
     """4 B-spline stops ``(positions, values)`` for :func:`_lobe` / WARP_SCALE with ``tail``:
     ends at 0 and 1, the inner two the pair of :data:`_INNER_STOPS` whose values, fitted
     minimax relative to the curve (Lawson's reweighted least squares, so the faint wide tail
-    counts as much as the core), miss it least. Used where :data:`REFERENCE_STOPS` don't apply."""
+    counts as much as the core), miss it least. Used where :data:`REFERENCE_STOPS` don't apply.
+    Cached per tail: the previews ask on every redraw."""
     width = PHONG_WARP_SIZE[0]
     centres = (np.arange(width) + 0.5) / width
     target = _lobe(centres, tail) / WARP_SCALE
@@ -436,37 +442,51 @@ def _fit_lobe(tail):
                 best = (positions, values, error.max())
             weights = weights * error + 1e-12
             weights /= weights.sum()
-    return np.array(best[0]), np.maximum(best[1], 0.0)
+    return best[0], tuple(np.maximum(best[1], 0.0).tolist())
+
+
+#: Fresnel values the default warp's ramps sit at: its Fresnel curve bends only there.
+DEFAULT_WARP_ROWS = (0.0, 0.5, 1.0)
+
+
+def default_warp(ranges, tail, full):
+    """The soft-highlight warp of a ``$phongexponent`` 0 material as ramps: ``[(fresnel, positions,
+    values)]``, 4 B-spline stops at each of :data:`DEFAULT_WARP_ROWS` (values above 1 kept: the
+    rows blend exactly, the export clips). :data:`REFERENCE_STOPS` on full metal (``full``),
+    else :func:`_fit_lobe` of ``tail``; times the Fresnel curve ``ranges`` at the row."""
+    positions, lobe = REFERENCE_STOPS if full else _fit_lobe(round(float(tail), 4))
+    return [(fresnel, positions, tuple(float(fresnel_at(ranges, fresnel)) * value for value in lobe))
+            for fresnel in DEFAULT_WARP_ROWS]
+
+
+def _fill_ramp(ramp, positions, values, interpolation):
+    """Make colour ramp ``ramp`` grey ``values`` at ``positions`` with ``interpolation``."""
+    ramp.interpolation = interpolation
+    elements = ramp.elements
+    while len(elements) > 2:
+        elements.remove(elements[-1])
+    grey = [(value, value, value, 1.0) for value in values]
+    elements[0].position, elements[0].color = positions[0], grey[0]
+    elements[1].position, elements[1].color = positions[-1], grey[-1]
+    for position, colour in zip(positions[1:-1], grey[1:-1]):
+        elements.new(position).color = colour
 
 
 def set_default_warp(row):
-    """Replace the row's phong warp ramps with the warp its values call for. ``$phongexponent``
-    0: the soft highlight Build writes unticked (:func:`warp_ranges`, :func:`soft_tail`) as
-    4-stop B-spline ramps at Fresnel 0, 0.5 and 1, where its Fresnel curve bends (above 1
-    kept: the rows blend exactly, the export clips): :data:`REFERENCE_STOPS` on full metal,
-    else :func:`_fit_lobe`. Above 0: Source's own Fresnel multiply, which a warp replaces:
-    black at 0, white at 1, linear."""
+    """Replace the row's phong warp ramps with the warp its values call for: ``$phongexponent``
+    0, the soft highlight Build writes unticked (:func:`default_warp`); above 0, Source's own
+    Fresnel multiply, which a warp replaces: black at 0, white at 1, linear."""
     drop_warp_rows(row)
-    interpolation = 'LINEAR'
     if row.phong_exponent <= 0.0:
         sources = phong_sources(row)
-        ranges = warp_ranges(row, row.base_image, sources)
-        positions, lobe = (map(np.array, REFERENCE_STOPS) if full_metal(sources)
-                           else _fit_lobe(soft_tail(sources)))
-        rows = [(fresnel, positions, float(fresnel_at(ranges, fresnel)) * lobe) for fresnel in (0.0, 0.5, 1.0)]
+        rows = default_warp(warp_ranges(row, row.base_image, sources), soft_tail(sources), full_metal(sources))
         interpolation = 'B_SPLINE'
     else:
-        rows = [(0.0, (0.0, 1.0), (0.0, 0.0)), (1.0, (0.0, 1.0), (1.0, 1.0))]
+        rows, interpolation = [(0.0, (0.0, 1.0), (0.0, 0.0)), (1.0, (0.0, 1.0), (1.0, 1.0))], 'LINEAR'
     for fresnel, positions, values in rows:
         warp_row = row.phong_warp_rows.add()
         warp_row.fresnel, warp_row.ramp = fresnel, new_warp_ramp(f'{row.mat.name}_phongwarp')
-        warp_row.ramp.color_ramp.interpolation = interpolation
-        elements = warp_row.ramp.color_ramp.elements
-        grey = [(value, value, value, 1.0) for value in values]
-        elements[0].position, elements[0].color = positions[0], grey[0]
-        elements[1].position, elements[1].color = positions[-1], grey[-1]
-        for position, colour in zip(positions[1:-1], grey[1:-1]):
-            elements.new(position).color = colour
+        _fill_ramp(warp_row.ramp.color_ramp, positions, values, interpolation)
 
 
 def warp_rows(row, width):
@@ -506,30 +526,31 @@ def warp_at(positions, ramps, u, v):
     return sample(before) + (sample(after) - sample(before)) * t[..., None]
 
 
-def phong_warp_texels(row, ranges, tail):
-    """The ``$phongwarptexture`` as ``(height, width, 3)``, top row Fresnel 0, clipped to 0..1:
-    the row's ramps blended (:func:`warp_at`) when Phong warp is ticked, else the soft highlight
-    (:func:`_warp_texels` over :data:`WARP_SCALE`, Fresnel curve ``ranges``, tail ``tail``)."""
-    width, height = PHONG_WARP_SIZE
+def warp_layers(row, ranges, tail, full, width):
+    """``(positions, ramps (k, width, 3))`` of the ``$phongwarptexture`` Build writes: the row's
+    ramps when Phong warp is ticked (:func:`warp_rows`), else at ``$phongexponent`` 0 the default
+    ones (:func:`default_warp` of ``ranges``, ``tail``, ``full``); ``None`` without a warp."""
     if row.use_phong_warp:
-        u, v = np.meshgrid((np.arange(width) + 0.5) / width, (np.arange(height) + 0.5) / height)
-        texels = warp_at(*warp_rows(row, width), u, v)
-    else:
-        texels = np.repeat((_warp_texels(ranges, tail) / WARP_SCALE)[..., None], 3, axis=2)
-    return np.clip(texels, 0.0, 1.0)
+        return warp_rows(row, width)
+    if row.phong_exponent > 0.0:
+        return None
+    if width != PHONG_WARP_SIZE[0]:
+        raise ValueError(f'default warp ramps are sampled at {PHONG_WARP_SIZE[0]} columns')
+    rows = default_warp(ranges, tail, full)
+    ramps = np.stack([_bspline_basis(positions) @ np.array(values) for _, positions, values in rows])
+    return (np.array([fresnel for fresnel, _, _ in rows], np.float32),
+            np.repeat(ramps[..., None], 3, axis=2).astype(np.float32))
 
 
-def phong_warp_image(row, texels):
-    """``texels`` (:func:`phong_warp_texels`) as a packed PHONG_WARP_SIZE ``$phongwarptexture``."""
+def phong_warp_texels(row, ranges, tail, full):
+    """The ``$phongwarptexture`` Build writes (:func:`warp_layers`) as ``(height, width, 3)``, top
+    row Fresnel 0, clipped to 0..1 as the VTF holds it; ``None`` without a warp."""
     width, height = PHONG_WARP_SIZE
-    pixels = np.ones((height, width, 4), np.float32)
-    pixels[..., :3] = texels[::-1]  # Blender images run bottom to top
-    image = bpy.data.images.new(f'{row.mat.name}_phongwarp', width, height)
-    image[IMAGE_TAG] = True
-    image.colorspace_settings.name = 'Non-Color'
-    image.pixels.foreach_set(pixels.ravel())
-    image.pack()  # generated pixels are lost on reload unless packed
-    return image
+    layers = warp_layers(row, ranges, tail, full, width)
+    if layers is None:
+        return None
+    u, v = np.meshgrid((np.arange(width) + 0.5) / width, (np.arange(height) + 0.5) / height)
+    return np.clip(warp_at(*layers, u, v), 0.0, 1.0)
 
 
 def _channel(tree, image, channel, size, location, offset=0.0):
@@ -567,19 +588,22 @@ def _metal_base(tree, row, metal, vtf_name, target, y):
     _vtf_output(tree, combine.outputs['texture'], vtf_name, target, y)
 
 
-def _phong_warp(tree, row, location):
-    """SourceIO Phong Warp of the row's ramps (its own Blend textures, through Color Ramp
-    nodes) at their Fresnel values; white without ramps."""
-    rows = [warp_row for warp_row in row.phong_warp_rows if warp_row.ramp is not None]
-    if not rows:
+def _phong_warp(tree, ramps, location):
+    """SourceIO Phong Warp of ``ramps``, ``[(fresnel, ramp)]``, through Color Ramp nodes: ``ramp``
+    a Blend texture (a row's own) or ``(positions, values)`` grey B-spline stops; white
+    without ramps."""
+    if not ramps:
         return _solid(tree, (1.0, 1.0, 1.0, 1.0), location)
     x, y = location
-    warp = _node(tree, 'SourceIOPhongWarpNode', location, ramp_count=len(rows),
+    warp = _node(tree, 'SourceIOPhongWarpNode', location, ramp_count=len(ramps),
                  texture_width=PHONG_WARP_SIZE[0], texture_height=PHONG_WARP_SIZE[1])
-    for index, warp_row in enumerate(rows, 1):
-        tree.links.new(_color_ramp(tree, warp_row.ramp, (PHONG_WARP_SIZE[0], 1), (x - 300, y - 260 * (index - 1))),
-                       warp.inputs[f'Ramp {index}'])
-        warp.inputs[f'Fresnel {index}'].default_value = warp_row.fresnel
+    for index, (fresnel, ramp) in enumerate(ramps, 1):
+        texture = ramp if isinstance(ramp, bpy.types.Texture) else None
+        node = _color_ramp(tree, texture, (PHONG_WARP_SIZE[0], 1), (x - 300, y - 260 * (index - 1)))
+        if texture is None:
+            _fill_ramp(node.ramp.color_ramp, *ramp, 'B_SPLINE')
+        tree.links.new(node.outputs['texture'], warp.inputs[f'Ramp {index}'])
+        warp.inputs[f'Fresnel {index}'].default_value = fresnel
     return warp.outputs['texture']
 
 
@@ -606,8 +630,8 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
 
     Generated textures are SourceIO nodes: Solid Color for a base without an image and the flat
     normal (its own colour), Color Ramp for the light warp (``<name>_lightwarp.vtf``) and Phong
-    Warp over Color Ramps for ticked phong warp rows. Only the exact soft-highlight warp of an
-    unticked exponent-0 material is an image (:func:`phong_warp_image`): ramps can't hold it."""
+    Warp over Color Ramps for the phong warp: the ticked rows' ramps, else at exponent 0 the
+    default ones (:func:`default_warp`) the rows would start as."""
     if not row.phong_initialized:  # built before a rescan set its values
         init_phong(row)
     sources = phong_sources(row)
@@ -661,17 +685,19 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
         # The exponent texture's G is the metalness; $phongtint, when set, overrides it.
         vmt.phong_albedo_tint = is_metal and tuple(row.phong_tint) == (1.0, 1.0, 1.0)
     if row.use_phong_warp:
-        warp = _phong_warp(tree, row, (0, y - 880))
+        warp = _phong_warp(tree, [(r.fresnel, r.ramp) for r in row.phong_warp_rows if r.ramp is not None],
+                           (0, y - 880))
     elif textured:
-        warp = _image_texture(tree, phong_warp_image(row, phong_warp_texels(row, warp_ranges(row, base, sources), tail)),
-                              (0, y - 880))
+        rows = default_warp(warp_ranges(row, base, sources), tail, full_metal(sources))
+        warp = _phong_warp(tree, [(fresnel, (positions, values)) for fresnel, positions, values in rows],
+                           (0, y - 880))
     else:
         warp = None
     if warp is not None:
         _vtf_output(tree, warp, vtf_path(material_dir, name, '_phongwarp'), vmt.inputs['Phong warp texture'],
                     y - 880, img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
     if row.lightwarp is not None:
-        _vtf_output(tree, _color_ramp(tree, row.lightwarp, LIGHTWARP_SIZE, (0, y - 660), scale=0.5),
+        _vtf_output(tree, _color_ramp(tree, row.lightwarp, LIGHTWARP_SIZE, (0, y - 660), scale=0.5).outputs['texture'],
                     vtf_path(material_dir, name, '_lightwarp'), vmt.inputs['Light warp texture'],
                     y - 660, img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
 

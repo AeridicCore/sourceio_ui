@@ -10,8 +10,8 @@ import bpy.utils.previews
 import numpy as np
 
 from .build import (FULL_METAL, METAL_DIFFUSE, PHONG_WARP_SIZE, REFERENCE_PEAK, REFERENCE_RANGES,
-                    SOFT_TAIL, SPREAD, WARP_SCALE, _thumbnail, fresnel_at, fresnel_ranges,
-                    lightwarp_ramp, roughness_mask, soft_tail, sourceio_module, warp_at, warp_rows)
+                    SOFT_TAIL, SPREAD, _thumbnail, fresnel_at, fresnel_ranges, lightwarp_ramp,
+                    roughness_mask, soft_tail, sourceio_module, warp_at, warp_layers, warp_rows)
 from .scan import phong_sources, shifted, trace_base, trace_specular
 
 #: Columns the sphere samples each phong warp ramp at: the texture's own, so the steep start of
@@ -131,11 +131,12 @@ def look(row):
     rows = REFERENCE_RANGES if metal >= FULL_METAL else fresnel_ranges(f0)
     # 64 steps: fewer show as rings on the sphere.
     ramp = (tuple(map(tuple, lightwarp_ramp(row, 64))) if row.lightwarp is not None else None)
-    warp = None
-    if row.use_phong_warp:
-        positions, ramps = warp_rows(row, WARP_COLUMNS)
-        warp = (tuple(np.round(positions, 4).tolist()), tuple(np.round(ramps, 4).ravel().tolist()))
-    values = (base, metal, rough, rows, dielectric, warp_tail(sources), row.phong_exponent, row.phong_boost,
+    tail = warp_tail(sources)
+    # The warp Build writes: the ticked ramps, or at exponent 0 the default ones.
+    layers = warp_layers(row, rows, tail, metal >= FULL_METAL, WARP_COLUMNS)
+    warp = None if layers is None else (tuple(np.round(layers[0], 4).tolist()),
+                                        tuple(np.round(layers[1], 4).ravel().tolist()))
+    values = (base, metal, rough, rows, dielectric, tail, row.phong_exponent, row.phong_boost,
               tuple(row.phong_tint), tuple(row.phong_fresnel_ranges), row.rimlight,
               row.rimlight_boost, row.rimlight_exponent)
     rounded = lambda value: round(float(value), 4)  # noqa: E731 (also turns numpy floats into keys)
@@ -175,19 +176,9 @@ def sphere(look_values):
     if exponent > 0.0:  # one exponent; the mask from the roughness, as the export
         strength = fresnel
         lobe_of = lambda r_dot_l: r_dot_l ** exponent  # noqa: E731
-    else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
-        # The warp columns are read at s = pow(R·L, written), and the warp turns s into the lobe.
-        # The warp's row at the ranges' value holds the warp's Fresnel curve.
-        strength = np.minimum(fresnel_at(rows, v) / WARP_SCALE, 1.0)
-
-        def lobe_of(r_dot_l):
-            """s × the warp's lobe term, capped at 1 as build._warp_texels caps it."""
-            s = r_dot_l ** written
-            return np.minimum(1.0 / (1.0 - tail * np.log(s)) ** 2, s)
-
-        if tuple(tint) == (1.0, 1.0, 1.0):  # $phongalbedotint by the metalness
-            tint = 1.0 + (base - 1.0) * metal
-    if warp is not None:  # ticked, the ramps are the texture: s × warp(s, v), no Fresnel besides
+    elif tuple(tint) == (1.0, 1.0, 1.0):  # exponent texture: $phongalbedotint by the metalness
+        tint = 1.0 + (base - 1.0) * metal
+    if warp is not None:  # the texture as written: s × warp(s, v), no Fresnel besides
         positions = np.array(warp[0], np.float32)
         ramps = np.array(warp[1], np.float32).reshape(len(positions), WARP_COLUMNS, 3)
         strength = np.ones_like(v)

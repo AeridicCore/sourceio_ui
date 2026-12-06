@@ -221,7 +221,7 @@ warp row's position (`fresnel`) *View angle*. Build then:
     (below): its texels rougher than about 0.35 clamp at exponent 1, a narrower
     highlight than 3 times the roughness's.
   - A 256×32 `<material>_phongwarp.vtf` (`$phongwarptexture`, BGR888, clamped,
-    no mipmaps) turns the shader's s = pow(R·L, n') back into a GGX-like lobe
+    no mipmaps, written from ramps: see *Phong warp* below) turns the shader's s = pow(R·L, n') back into a GGX-like lobe
     3 times wider than the roughness's (standing in for Blender's large lights
     and environment): texel F × 1 / ((1 - K ln s)² s), the lobe term capped at
     1, with column s and per row F, the material's Schlick Fresnel curve
@@ -234,7 +234,7 @@ warp row's position (`fresnel`) *View angle*. Build then:
     material.
   - Full metal gets the owner's reference gold warp whatever its colour or
     roughness: Fresnel `[1 1.334 2.89]` (the gold's F0 0.346) and K 3.5, the
-    `gold_phongwarp.vtf` tuned in SFM byte for byte. Metallic below 1 keeps its
+    curve of `gold_phongwarp.vtf` tuned in SFM. Metallic below 1 keeps its
     own Fresnel curve and K. The sphere preview follows both, including the
     clamp at exponent 1.
   - The mask is energy-scaled against the reference gold: 1 on metal and
@@ -259,8 +259,9 @@ warp row's position (`fresnel`) *View angle*. Build then:
   at (u, v) = the ramps sampled at the texel centres and blended linearly by v
   between the rows around it (clamped past the first and last), clipped to
   0..1. Unticked, metal at `$phongexponent` 0 still gets the soft-highlight
-  warp above. The defaults (`build.set_default_warp`, on ticking without ramps
-  and on reset) are that same warp: at exponent 0 the soft highlight as ramps
+  warp above, written from the same default ramps the rows start as
+  (`build.default_warp`, on ticking without ramps and on reset), so ticking
+  changes nothing until a ramp is edited: at exponent 0 the soft highlight as ramps
   at Fresnel 0, 0.5 and 1 (its Fresnel curve is linear between them; values
   above 1 kept so the blend is exact), each with 4 stops and B-spline
   interpolation. Full metal uses `build.REFERENCE_STOPS` (stops at 0, 0.016,
@@ -271,12 +272,14 @@ warp row's position (`fresnel`) *View angle*. Build then:
   (`build._fit_lobe`: inner stops from a grid, values minimax relative to the
   curve; about 2 s the first time in a session, 0.4 s after). Above 0 Source's own Fresnel multiply,
   black at 0 and white at 1. Reset ticks it on metal (the warp it exports
-  anyway) and unticks it, ramps deleted, on non-metal. Ticked, the warp is
-  SourceIO's *Phong Warp* node with one *Color Ramp* node per row (on the row's
-  own ramp, at its Fresnel value), written as the 256×32
-  `<material>_phongwarp.vtf`. Unticked at exponent 0 the exact soft-highlight
-  warp is still a generated image: ramps can't hold that curve.
-  `$phongfresnelranges` are always written as set. The sphere and the panel's
+  anyway) and unticks it, ramps deleted, on non-metal. Either way the warp is
+  SourceIO's *Phong Warp* node with one *Color Ramp* node per ramp (ticked: on
+  the row's own ramp; unticked: on the node's own, filled with the default
+  stops), written as the 256×32 `<material>_phongwarp.vtf`; no image is
+  generated. Against the exact curve the 4 stops undershoot the highlight's
+  centre on the gold's texture (texel 72 where `gold_phongwarp.vtf` has 91 on
+  the facing row); on the sphere, with `$phongboost` 15, that is the 13 of 255
+  above. `$phongfresnelranges` are always written as set. The sphere and the panel's
   square use the same `warp_at` as Build, at the texture's 256 columns,
   interpolated between them as Source filters the texture.
 - VMT numbers are written with 6 significant digits, so float32 values come

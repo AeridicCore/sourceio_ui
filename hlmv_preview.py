@@ -14,7 +14,7 @@ import bpy
 import numpy as np
 
 from . import phong_preview
-from .build import METAL_DIFFUSE, lightwarp_ramp, phong_warp_texels
+from .build import FULL_METAL, METAL_DIFFUSE, lightwarp_ramp, phong_warp_texels
 from .sourceio_api import sourceio_module
 
 #: UV sphere segments around and from pole to pole.
@@ -150,8 +150,8 @@ def _params(row, look_values):
         params['$phongalbedotint'] = 1  # the exponent texture's G is the metalness
     else:
         params['$phongtint'] = list(tint)
-    if textured or row.use_phong_warp:
-        warp = phong_warp_texels(row, rows, tail) if textured else phong_warp_texels(row, None, None)
+    warp = phong_warp_texels(row, rows, tail, metal >= FULL_METAL)  # as Build writes it
+    if warp is not None:
         params['$phongwarptexture'] = _texture(
             'phongwarp', np.concatenate((warp, np.ones(warp.shape[:2] + (1,), np.float32)), axis=-1),
             srgb=False, clamp_s=True, clamp_t=True, mipmaps=False)
