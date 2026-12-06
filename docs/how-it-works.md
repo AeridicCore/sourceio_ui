@@ -247,11 +247,14 @@ tuned in SFM. Build then:
   warp above. The defaults (`build.set_default_warp`, on ticking without ramps
   and on reset) are that same warp: at exponent 0 the soft highlight as ramps
   at Fresnel 0, 0.5 and 1 (its Fresnel curve is linear between them; values
-  above 1 kept so the blend is exact) with as few stops as stay within 6%
-  of it at every texel, relative (`build._fit_lobe`: chord positions, then
-  minimax values; 10 stops on the gold's `gold_phongwarp.vtf` at Metallic 1,
-  2–3 on rough metal, whose curve is flatter; 8% took 8 stops and showed
-  faint rings on the sphere); above 0 Source's own Fresnel multiply,
+  above 1 kept so the blend is exact), each with 4 stops and B-spline
+  interpolation. Full metal uses `build.REFERENCE_STOPS` (stops at 0, 0.016,
+  0.70 and 1), searched against the preview sphere of the exact
+  `gold_phongwarp.vtf`: within 13 of 255 there, 1 on average, a faint ring
+  around the highlight; with 4 stops linear and ease reached 31 at best, and
+  10 linear stops were within 5. Other metals fit their own curve
+  (`build._fit_lobe`: inner stops from a grid, values minimax relative to the
+  curve; about 2 s the first time in a session, 0.4 s after). Above 0 Source's own Fresnel multiply,
   black at 0 and white at 1. Reset ticks it on metal (the warp it exports
   anyway) and unticks it, ramps deleted, on non-metal. At exponent > 0 a
   ticked warp is written as the same 256×32 `<material>_phongwarp.vtf`;

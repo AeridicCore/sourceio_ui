@@ -4,6 +4,8 @@ The generated tree belongs to the add-on: every Build replaces it, so the
 panel, not the nodes, is where the user edits the setup.
 """
 
+import functools
+import itertools
 import re
 from contextlib import contextmanager, nullcontext
 from pathlib import PurePosixPath
@@ -389,75 +391,89 @@ def new_warp_ramp(name):
     return texture
 
 
-#: Largest error of the default warp's ramps against the soft highlight, relative to it (so the
-#: faint, wide tail counts as much as the core): 6% takes 10 stops on the gold and keeps the
-#: preview sphere within 5 of 255 of the exact texture; 8% (8 stops) shows faint rings.
-WARP_FIT = 0.06
+#: The full-metal default ramp: 4 B-spline stops ``(positions, values)`` for the reference
+#: gold's soft highlight (values per unit Fresnel, × the row's), found by searching stop
+#: positions and values against the preview sphere of the exact warp: within 13 of 255 there
+#: (1 on average). Linear or ease interpolation with 4 stops reached 31 at best.
+REFERENCE_STOPS = ((0.0, 0.0163, 0.699, 1.0), (0.3093, 0.0001, 0.06, 0.3255))
+#: Candidate positions of the two inner stops in :func:`_fit_lobe`: denser near the edge,
+#: where the soft highlight's curve turns sharply.
+_INNER_STOPS = np.geomspace(0.002, 0.99, 22)
+
+
+@functools.cache
+def _bspline_basis(positions):
+    """Blender's B-spline colour ramp through ``positions`` with each stop 1 in turn, sampled at
+    the warp's texel centres: the ramp is linear in its stop values, so any ramp is
+    ``basis @ values``. Cached: it only depends on the positions, and evaluating is the slow part."""
+    width = PHONG_WARP_SIZE[0]
+    texture = bpy.data.textures.new('_sio_ramp_fit', 'BLEND')
+    try:
+        texture.use_color_ramp = True
+        ramp = texture.color_ramp
+        ramp.interpolation = 'B_SPLINE'
+        while len(ramp.elements) < len(positions):
+            ramp.elements.new(0.5)
+        for element, position in zip(ramp.elements, positions):
+            element.position = position
+        for element, position in zip(ramp.elements, positions):  # positions re-sort as set
+            element.position = position
+        columns = []
+        for stop in range(len(positions)):
+            for index, element in enumerate(ramp.elements):
+                element.color = (1.0,) * 3 + (1.0,) if index == stop else (0.0, 0.0, 0.0, 1.0)
+            columns.append([ramp.evaluate((i + 0.5) / width)[0] for i in range(width)])
+        return np.array(columns).T
+    finally:
+        bpy.data.textures.remove(texture)
 
 
 def _fit_lobe(tail):
-    """The fewest ramp stops ``(positions, values)`` whose line through them stays within
-    :data:`WARP_FIT` of :func:`_lobe` / WARP_SCALE at every texel. Positions come from
-    chords (each as long as it can be within a tolerance); values are then fitted minimax
-    (Lawson's reweighted least squares), which lets longer chords pass: the tolerance is
-    loosened while the fit still holds."""
+    """4 B-spline stops ``(positions, values)`` for :func:`_lobe` / WARP_SCALE with ``tail``:
+    ends at 0 and 1, the inner two the pair of :data:`_INNER_STOPS` whose values, fitted
+    minimax relative to the curve (Lawson's reweighted least squares, so the faint wide tail
+    counts as much as the core), miss it least. Used where :data:`REFERENCE_STOPS` don't apply."""
     width = PHONG_WARP_SIZE[0]
     centres = (np.arange(width) + 0.5) / width
     target = _lobe(centres, tail) / WARP_SCALE
-
-    def chords(tolerance):
-        stops, ends = [0.0], np.append(centres, 1.0)
-        while stops[-1] < 1.0:
-            start, low, high = stops[-1], np.searchsorted(ends, stops[-1], 'right'), len(ends) - 1
-            while low < high:  # the farthest end whose chord stays within the tolerance
-                end = (low + high + 1) // 2
-                inside = (centres >= start) & (centres <= ends[end])
-                chord = np.interp(centres[inside], [start, ends[end]], _lobe(np.array([start, ends[end]]), tail) / WARP_SCALE)
-                if np.all(np.abs(chord / target[inside] - 1.0) <= tolerance):
-                    low = end
-                else:
-                    high = end - 1
-            stops.append(float(ends[low]))
-        return stops
-
-    def fit(stops):
-        relative = np.stack([np.interp(centres, stops, unit) for unit in np.eye(len(stops))], 1) / target[:, None]
-        weights, best = np.full(width, 1.0 / width), (None, np.inf)
-        for _ in range(100):
+    best = (None, None, np.inf)
+    for first, second in itertools.combinations(_INNER_STOPS, 2):
+        positions = (0.0, float(first), float(second), 1.0)
+        relative = _bspline_basis(positions) / target[:, None]
+        weights = np.full(width, 1.0 / width)
+        for _ in range(30):
             root = np.sqrt(weights)
             values = np.linalg.lstsq(relative * root[:, None], root, rcond=None)[0]
             error = np.abs(relative @ values - 1.0)
-            if error.max() < best[1]:
-                best = (values, error.max())
+            if error.max() < best[2]:
+                best = (positions, values, error.max())
             weights = weights * error + 1e-12
             weights /= weights.sum()
-        return best
-
-    for tolerance in np.geomspace(1.0, WARP_FIT, 24):  # loosest first: fewest stops
-        stops = chords(tolerance)
-        values, error = fit(stops)
-        if error <= WARP_FIT:
-            break
-    return np.array(stops), np.maximum(values, 0.0)
+    return np.array(best[0]), np.maximum(best[1], 0.0)
 
 
 def set_default_warp(row):
     """Replace the row's phong warp ramps with the warp its values call for. ``$phongexponent``
-    0: the soft highlight Build writes unticked (:func:`warp_ranges`, :func:`soft_tail`; the
-    reference gold's on full metal), as ramps at Fresnel 0, 0.5 and 1, where its Fresnel
-    curve bends (above 1 kept: the rows blend exactly, the export clips). Above 0: Source's own
-    Fresnel multiply, which a warp replaces: black at 0, white at 1."""
+    0: the soft highlight Build writes unticked (:func:`warp_ranges`, :func:`soft_tail`) as
+    4-stop B-spline ramps at Fresnel 0, 0.5 and 1, where its Fresnel curve bends (above 1
+    kept: the rows blend exactly, the export clips): :data:`REFERENCE_STOPS` on full metal,
+    else :func:`_fit_lobe`. Above 0: Source's own Fresnel multiply, which a warp replaces:
+    black at 0, white at 1, linear."""
     drop_warp_rows(row)
+    interpolation = 'LINEAR'
     if row.phong_exponent <= 0.0:
         sources = phong_sources(row)
-        ranges, tail = warp_ranges(row, row.base_image, sources), soft_tail(sources)
-        positions, lobe = _fit_lobe(tail)
+        ranges = warp_ranges(row, row.base_image, sources)
+        positions, lobe = (map(np.array, REFERENCE_STOPS) if full_metal(sources)
+                           else _fit_lobe(soft_tail(sources)))
         rows = [(fresnel, positions, float(fresnel_at(ranges, fresnel)) * lobe) for fresnel in (0.0, 0.5, 1.0)]
+        interpolation = 'B_SPLINE'
     else:
         rows = [(0.0, (0.0, 1.0), (0.0, 0.0)), (1.0, (0.0, 1.0), (1.0, 1.0))]
     for fresnel, positions, values in rows:
         warp_row = row.phong_warp_rows.add()
         warp_row.fresnel, warp_row.ramp = fresnel, new_warp_ramp(f'{row.mat.name}_phongwarp')
+        warp_row.ramp.color_ramp.interpolation = interpolation
         elements = warp_row.ramp.color_ramp.elements
         grey = [(value, value, value, 1.0) for value in values]
         elements[0].position, elements[0].color = positions[0], grey[0]
