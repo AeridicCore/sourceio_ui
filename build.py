@@ -19,7 +19,7 @@ from .flex_plan import (CorrectiveRule, PlanError, ShapeRule, SidedRule,
 from .model_plan import MeshRow, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
-from .scan import init_phong, mesh_shapes, phong_sources, trace_base, trace_specular
+from .scan import drop_warp_rows, init_phong, mesh_shapes, phong_sources, trace_base, trace_specular
 from .sourceio_api import sourceio_module
 
 TREE_TYPE = 'sourceio.model_definition'
@@ -362,14 +362,17 @@ def _warp_fresnel(ranges):
     return fresnel_at(ranges, (np.arange(height) + 0.5) / height)
 
 
+def _lobe(s, tail):
+    """The warp's lobe term at column s = pow(R·L, n'): 1 / ((1 - K ln s)² s), capped at 1
+    (with a small K it grows without bound towards s = 0, a few percent of the peak)."""
+    s = np.maximum(s, 1e-9)
+    return np.minimum(1.0 / ((1.0 - tail * np.log(s)) ** 2 * s), 1.0)
+
+
 def _warp_texels(ranges, tail):
-    """The phong warp before scaling: F × 1 / ((1 - K ln s)² s) at column s = pow(R·L, n') and
-    row Fresnel F. The lobe term is capped at 1: with a small K it grows without bound towards
-    s = 0, where the highlight is a few percent of its peak."""
+    """The phong warp before scaling: F × :func:`_lobe` at column s and row Fresnel F."""
     width = PHONG_WARP_SIZE[0]
-    s = (np.arange(width) + 0.5) / width
-    lobe = np.minimum(1.0 / ((1.0 - tail * np.log(s)) ** 2 * s), 1.0)
-    return _warp_fresnel(ranges)[:, None] * lobe[None, :]
+    return _warp_fresnel(ranges)[:, None] * _lobe((np.arange(width) + 0.5) / width, tail)[None, :]
 
 
 #: The phong warp's scale: the owner's reference gold (Fresnel [1 1.334 2.89], K 3.5) peaks at
@@ -378,12 +381,56 @@ WARP_SCALE = float(_warp_texels(REFERENCE_RANGES, SOFT_TAIL).max())
 
 
 def new_warp_ramp(name):
-    """A Blend texture whose colour ramp is white end to end: a phong warp row with no effect."""
+    """A Blend texture whose colour ramp is white end to end."""
     texture = bpy.data.textures.new(name, 'BLEND')
     texture.use_color_ramp = True
     for element in texture.color_ramp.elements:
         element.color = (1.0, 1.0, 1.0, 1.0)
     return texture
+
+
+#: Stops a Blender colour ramp holds at most.
+RAMP_STOPS = 32
+
+
+def _lobe_stops(tail):
+    """Up to :data:`RAMP_STOPS` positions across the highlight (texel centres, and the ends)
+    whose linear interpolation follows :func:`_lobe` closely: each goes where the line through
+    the others misses most. Measured on the gold: within 1 of 255 everywhere."""
+    width = PHONG_WARP_SIZE[0]
+    centres = (np.arange(width) + 0.5) / width
+    target = _lobe(centres, tail)
+    stops = [0.0, 1.0]
+    while len(stops) < RAMP_STOPS:
+        miss = np.abs(np.interp(centres, stops, _lobe(np.array(stops), tail)) - target)
+        stops = sorted(stops + [float(centres[np.argmax(miss)])])
+    return np.array(stops)
+
+
+def set_default_warp(row):
+    """Replace the row's phong warp ramps with the warp its values call for. ``$phongexponent``
+    0: the soft highlight Build writes unticked (:func:`warp_ranges`, :func:`soft_tail`; the
+    reference gold's on full metal), as ramps at Fresnel 0, 0.5 and 1, where its Fresnel
+    curve bends (above 1 kept: the rows blend exactly, the export clips). Above 0: Source's own
+    Fresnel multiply, which a warp replaces: black at 0, white at 1."""
+    drop_warp_rows(row)
+    if row.phong_exponent <= 0.0:
+        sources = phong_sources(row)
+        ranges, tail = warp_ranges(row, row.base_image, sources), soft_tail(sources)
+        stops = _lobe_stops(tail)
+        lobe = _lobe(stops, tail) / WARP_SCALE
+        rows = [(fresnel, stops, float(fresnel_at(ranges, fresnel)) * lobe) for fresnel in (0.0, 0.5, 1.0)]
+    else:
+        rows = [(0.0, (0.0, 1.0), (0.0, 0.0)), (1.0, (0.0, 1.0), (1.0, 1.0))]
+    for fresnel, positions, values in rows:
+        warp_row = row.phong_warp_rows.add()
+        warp_row.fresnel, warp_row.ramp = fresnel, new_warp_ramp(f'{row.mat.name}_phongwarp')
+        elements = warp_row.ramp.color_ramp.elements
+        grey = [(value, value, value, 1.0) for value in values]
+        elements[0].position, elements[0].color = positions[0], grey[0]
+        elements[1].position, elements[1].color = positions[-1], grey[-1]
+        for position, colour in zip(positions[1:-1], grey[1:-1]):
+            elements.new(position).color = colour
 
 
 def warp_rows(row, width):
@@ -396,39 +443,43 @@ def warp_rows(row, width):
 
 
 def warp_at(positions, ramps, u, v):
-    """The ramps at highlight strength ``u`` (0 the faint edge, 1 the centre) and Fresnel ``v``,
-    blended linearly between the rows around ``v`` and clamped past the first and last; white
-    without rows. ``u`` and ``v`` are same-shape arrays; returns ``(*shape, 3)``."""
+    """The ramps at highlight strength ``u`` (0 the faint edge, 1 the centre) and Fresnel ``v``:
+    linear between the ramps' samples (texel centres, as Source filters the texture; exact at
+    the centres) and between the rows around ``v``, clamped past the ends; white without rows.
+    ``u`` and ``v`` are same-shape arrays; returns ``(*shape, 3)``."""
     u, v = np.asarray(u), np.asarray(v)
     count, width = ramps.shape[:2]
     if count == 0:
         return np.ones(u.shape + (3,), np.float32)
-    column = np.clip((u * width).astype(int), 0, width - 1)
+    x = np.clip(u * width - 0.5, 0.0, width - 1)
+    left = np.minimum(x.astype(int), max(width - 2, 0))
+    right = np.minimum(left + 1, width - 1)
+    across = (x - left)[..., None]
+
+    def sample(index):
+        return ramps[index, left] + (ramps[index, right] - ramps[index, left]) * across
+
     if count == 1:
-        return ramps[0, column]
+        return sample(np.zeros(u.shape, int))
     # The row past v: with equal positions searchsorted's 'right' takes the later one.
     after = np.clip(np.searchsorted(positions, v, side='right'), 1, count - 1)
     before = after - 1
     span = positions[after] - positions[before]
     t = np.clip(np.where(span > 0.0, (v - positions[before]) / np.where(span > 0.0, span, 1.0),
                          (v >= positions[after]).astype(np.float32)), 0.0, 1.0)
-    return ramps[before, column] + (ramps[after, column] - ramps[before, column]) * t[..., None]
+    return sample(before) + (sample(after) - sample(before)) * t[..., None]
 
 
 def phong_warp_texels(row, ranges, tail):
-    """The ``$phongwarptexture`` as ``(height, width, 3)``, top row Fresnel 0. Base: the soft
-    highlight (:func:`_warp_texels` over :data:`WARP_SCALE`, Fresnel curve ``ranges``) when
-    ``tail`` is given, else the Fresnel value itself (Source skips its own Fresnel multiply
-    with a warp). Times the row's ramps when Phong warp is ticked."""
+    """The ``$phongwarptexture`` as ``(height, width, 3)``, top row Fresnel 0, clipped to 0..1:
+    the row's ramps blended (:func:`warp_at`) when Phong warp is ticked, else the soft highlight
+    (:func:`_warp_texels` over :data:`WARP_SCALE`, Fresnel curve ``ranges``, tail ``tail``)."""
     width, height = PHONG_WARP_SIZE
-    if tail is None:
-        base = np.repeat(((np.arange(height) + 0.5) / height)[:, None], width, axis=1)
-    else:
-        base = np.minimum(_warp_texels(ranges, tail) / WARP_SCALE, 1.0)
-    texels = np.repeat(base[..., None], 3, axis=2)
     if row.use_phong_warp:
         u, v = np.meshgrid((np.arange(width) + 0.5) / width, (np.arange(height) + 0.5) / height)
-        texels = texels * warp_at(*warp_rows(row, width), u, v)
+        texels = warp_at(*warp_rows(row, width), u, v)
+    else:
+        texels = np.repeat((_warp_texels(ranges, tail) / WARP_SCALE)[..., None], 3, axis=2)
     return np.clip(texels, 0.0, 1.0)
 
 

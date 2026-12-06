@@ -9,13 +9,14 @@ import bpy
 import bpy.utils.previews
 import numpy as np
 
-from .build import (FULL_METAL, METAL_DIFFUSE, REFERENCE_PEAK, REFERENCE_RANGES, SOFT_TAIL, SPREAD,
-                    WARP_SCALE, fresnel_at, fresnel_ranges, lightwarp_ramp, roughness_mask, soft_tail,
-                    sourceio_module, warp_at, warp_rows)
+from .build import (FULL_METAL, METAL_DIFFUSE, PHONG_WARP_SIZE, REFERENCE_PEAK, REFERENCE_RANGES,
+                    SOFT_TAIL, SPREAD, WARP_SCALE, fresnel_at, fresnel_ranges, lightwarp_ramp,
+                    roughness_mask, soft_tail, sourceio_module, warp_at, warp_rows)
 from .scan import phong_sources, trace_base, trace_specular
 
-#: Columns the sphere samples each phong warp ramp at.
-WARP_COLUMNS = 64
+#: Columns the sphere samples each phong warp ramp at: the texture's own, so the steep start of
+#: the soft highlight's curve shows as written (64 left a ring around the highlight).
+WARP_COLUMNS = PHONG_WARP_SIZE[0]
 #: Pixels per side of the phong warp icon.
 WARP_ICON = 128
 
@@ -122,8 +123,6 @@ def sphere(look_values):
     v = np.clip(fresnel, 0.0, 1.0)  # the phong warp row: Source reads it clamped
     if exponent > 0.0:  # one exponent; the mask from the roughness, as the export
         mask, strength, written = float(roughness_mask(rough)), fresnel, exponent
-        if warp is not None:  # the warp replaces Source's Fresnel multiply, its rows hold v
-            strength = v
         lobe_of = lambda r_dot_l: r_dot_l ** exponent  # noqa: E731
     else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
         n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
@@ -143,9 +142,11 @@ def sphere(look_values):
 
         if tuple(tint) == (1.0, 1.0, 1.0):  # $phongalbedotint by the metalness
             tint = 1.0 + (base - 1.0) * metal
-    if warp is not None:
+    if warp is not None:  # ticked, the ramps are the texture: s × warp(s, v), no Fresnel besides
         positions = np.array(warp[0], np.float32)
         ramps = np.array(warp[1], np.float32).reshape(len(positions), WARP_COLUMNS, 3)
+        strength = np.ones_like(v)
+        lobe_of = lambda r_dot_l: r_dot_l ** written  # noqa: E731
     light, specular = AMBIENT, 0.0
     for direction, power in LIGHTS:
         n_dot_l = normal @ direction
@@ -159,8 +160,8 @@ def sphere(look_values):
         light = light + power * falloff
         r_dot_l = np.clip(reflected @ direction, 1e-6, 1.0)
         term = (power * lobe_of(r_dot_l) * np.clip(n_dot_l, 0.0, 1.0))[..., None]
-        if warp is not None:  # the ramps at the highlight strength the shader reads
-            term = term * warp_at(positions, ramps, r_dot_l ** written, v)
+        if warp is not None:  # the texture as written (clipped) at the strength the shader reads
+            term = term * np.clip(warp_at(positions, ramps, r_dot_l ** written, v), 0.0, 1.0)
         specular = specular + term
     diffuse = base * light * (1.0 + (METAL_DIFFUSE - 1.0) * metal)
     specular = specular * (strength * mask * boost)[..., None] * tint

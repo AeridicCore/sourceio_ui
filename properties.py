@@ -155,12 +155,10 @@ def _set_lightwarp(row, value):
 
 
 def _phong_warp_changed(row, _context):
-    """Ticked the first time: rows at Fresnel 0 and 1 with white ramps (no change yet)."""
+    """Ticked without ramps: the warp the row's values call for (``build.set_default_warp``)."""
     if row.use_phong_warp and not row.phong_warp_rows:
-        from .build import new_warp_ramp  # build imports this module
-        for fresnel in (0.0, 1.0):
-            warp_row = row.phong_warp_rows.add()
-            warp_row.fresnel, warp_row.ramp = fresnel, new_warp_ramp(f'{row.mat.name}_phongwarp')
+        from .build import set_default_warp  # build imports this module
+        set_default_warp(row)
 
 
 class SCB_PhongWarpRow(bpy.types.PropertyGroup):
@@ -171,8 +169,8 @@ class SCB_PhongWarpRow(bpy.types.PropertyGroup):
                     'facing the camera, rising towards the edges. Between ramps the colours blend')
     ramp: PointerProperty(
         name='Ramp', type=bpy.types.Texture,
-        description='Colour across the highlight: left its faint edge, right its centre; white '
-                    'leaves it as it is')
+        description='The warp texture across the highlight: left its faint edge, right its '
+                    'centre; the colour multiplies the highlight (above 1 is cut to 1 when written)')
 
 
 class SCB_MaterialRow(bpy.types.PropertyGroup):
@@ -248,9 +246,10 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                     'surface. Ticked first, it starts as Source\'s own falloff')
     use_phong_warp: BoolProperty(
         name='Phong warp', update=_phong_warp_changed,
-        description='$phongwarptexture: colour ramps recolour or cut the highlight, from its edge '
-                    'to its centre, and change with the Fresnel value (iridescence). Starts white: '
-                    'no change')
+        description='$phongwarptexture: colour ramps that shape and colour the highlight from its '
+                    'edge to its centre, changing with the Fresnel value (iridescence). Ticked, the '
+                    'ramps are the texture; they start as the warp the material gets anyway '
+                    '(metal: the soft highlight, the reference gold\'s at Metallic 1)')
     phong_warp_rows: CollectionProperty(type=SCB_PhongWarpRow)
     roughness_image: PointerProperty(
         name='Baked roughness', type=bpy.types.Image,

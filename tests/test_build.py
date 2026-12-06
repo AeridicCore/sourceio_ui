@@ -140,12 +140,6 @@ class BuildTest(unittest.TestCase):
         row.base_image, row.base_color = None, (1.0, 0.6724, 0.1946, 1.0)
         bpy.ops.sio_character.phong_from_material(material_name='body_female')
 
-    def warp_edges(self, plan):
-        """The phong warp's last column (s = 1) facing the camera and edge-on: the Fresnel curve."""
-        pixels, width, height, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
-        self.assertEqual((width, height), (256, 32))
-        return tuple(int(pixels[(row * width + width - 1) * 4]) for row in (0, height - 1))
-
     def test_non_metal_starts_as_a_broad_sheen(self):
         # The owner's cloth, tuned in SFM: one exponent, no exponent or warp texture.
         tree = build_tree(self.scene)
@@ -216,21 +210,47 @@ class BuildTest(unittest.TestCase):
         vtf = VTFFile()
         vtf.load_bytes(warp)
         self.assertTrue(vtf.get_flag(TextureFlags.CLAMPS) and vtf.get_flag(TextureFlags.CLAMPT))
-        self.assertEqual(self.warp_edges(plan), (91, 255))  # Fresnel [1 1.334 2.89] in the rows
+        self.assert_gold_warp(plan)
+
+    #: Texels of the owner's gold_phongwarp.vtf (sekhmet, tuned in SFM): row → values at
+    #: GOLD_COLUMNS, facing the camera (0), the Fresnel curve's knee (16) and edge-on (31).
+    GOLD_COLUMNS = (0, 8, 16, 32, 64, 96, 128, 160, 192, 224, 240, 248, 255)
+    GOLD_WARP = {0: (90, 17, 13, 11, 11, 12, 16, 21, 31, 49, 66, 78, 91),
+                 16: (123, 23, 17, 15, 15, 17, 21, 29, 42, 67, 90, 106, 124),
+                 31: (253, 47, 36, 30, 30, 35, 44, 59, 86, 138, 185, 218, 255)}
+
+    def warp_texel(self, plan, row, column):
+        pixels, width, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
+        return int(pixels[(row * width + column) * 4])
+
+    def assert_gold_warp(self, plan):
+        for row, values in self.GOLD_WARP.items():
+            for column, want in zip(self.GOLD_COLUMNS, values):
+                self.assertAlmostEqual(self.warp_texel(plan, row, column), want, delta=1,
+                                       msg=f'row {row}, column {column}')
+
+    def test_metal_starts_with_the_gold_warp_in_its_ramps(self):
+        self.make_gold()
+        row = self.material_row('body_female')
+        self.assertTrue(row.use_phong_warp)  # metal: the warp it exports, shown as ramps
+        self.assertEqual([round(r.fresnel, 4) for r in row.phong_warp_rows], [0.0, 0.5, 1.0])
+        self.assert_gold_warp(self.export()[0])
+        for warp_row in row.phong_warp_rows:  # the ramps are the texture: halving them halves it
+            for element in warp_row.ramp.color_ramp.elements:
+                element.color = tuple(c * 0.5 for c in element.color[:3]) + (1.0,)
+        self.assertAlmostEqual(self.warp_texel(self.export()[0], 0, 255), 45, delta=1)
 
     def test_every_full_metal_gets_the_reference_gold_warp(self):
-        # The owner's gold_phongwarp.vtf is the warp for Metallic 1, whatever the colour or
-        # roughness: a dark, rough metal gets the gold's texture byte for byte.
+        # Metallic 1 gets the owner's gold warp whatever the colour or roughness.
         self.make_gold()
-        gold, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
         principled = fixtures.principled(self.s['materials']['body_female'])
         principled.inputs['Base Color'].default_value = (0.05, 0.05, 0.05, 1.0)
         principled.inputs['Roughness'].default_value = 0.5
         row = self.material_row('body_female')
         row.base_color = (0.05, 0.05, 0.05, 1.0)
+        bpy.ops.sio_character.phong_from_material(material_name='body_female')
         plan, _ = self.export()
-        dark, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
-        self.assertEqual(bytes(dark), bytes(gold))
+        self.assert_gold_warp(plan)
         # Its exponent texture uses the gold's K too: roughness 0.5 (7.5 / 31.5 < 1) clamps to 0.
         exponent, _, _, _ = load_vtf_texture(self.asset(plan, 'body_female_phong.vtf'))
         self.assertEqual(int(exponent[0]), 0)
@@ -239,24 +259,26 @@ class BuildTest(unittest.TestCase):
 
     def test_partial_metal_still_fits_its_own_warp(self):
         self.make_gold()
-        gold, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
-        principled = fixtures.principled(self.s['materials']['body_female'])
-        principled.inputs['Metallic'].default_value = 0.9
-        warp, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
-        self.assertNotEqual(bytes(warp), bytes(gold))  # its Fresnel rows follow its own F0
+        fixtures.principled(self.s['materials']['body_female']).inputs['Metallic'].default_value = 0.9
+        bpy.ops.sio_character.phong_from_material(material_name='body_female')
+        # Lower F0 than the gold: its edge-on row rises further (gold: 44 here).
+        self.assertGreater(self.warp_texel(self.export()[0], 31, 128), 46)
 
     def test_reset_from_material_puts_the_default_warp_back(self):
         self.make_gold()
-        gold, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
         row = self.material_row('body_female')
         textures = len(bpy.data.textures)
-        row.use_phong_warp = True
         row.phong_warp_rows[0].ramp.color_ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)
         bpy.ops.sio_character.phong_from_material(material_name='body_female')
+        self.assertEqual((row.use_phong_warp, len(row.phong_warp_rows)), (True, 3))
+        self.assertEqual(len(bpy.data.textures), textures)  # old ramps deleted, not left over
+        self.assert_gold_warp(self.export()[0])
+
+    def test_non_metal_reset_unticks_the_warp(self):
+        row = self.material_row('body_female')
+        row.use_phong_warp = True
+        bpy.ops.sio_character.phong_from_material(material_name='body_female')
         self.assertEqual((row.use_phong_warp, len(row.phong_warp_rows)), (False, 0))
-        self.assertEqual(len(bpy.data.textures), textures)  # its ramps are deleted, not left over
-        warp, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
-        self.assertEqual(bytes(warp), bytes(gold))  # Metallic 1: the reference gold warp again
 
     def test_starting_values_follow_the_metallic_value(self):
         fixtures.principled(self.s['materials']['body_female']).inputs['Metallic'].default_value = 0.5
@@ -362,7 +384,10 @@ class BuildTest(unittest.TestCase):
     def test_phong_warp_on_a_one_exponent_material_carries_fresnel_and_ramps(self):
         row = self.material_row('body_female')  # exponent 1, ranges [0 0.5 8]
         row.use_phong_warp = True
+        # Starts as Source's own Fresnel multiply, which a warp replaces: black at 0, white at 1.
         self.assertEqual([r.fresnel for r in row.phong_warp_rows], [0.0, 1.0])
+        plan, _ = self.export()
+        self.assertAlmostEqual(self.warp_texel(plan, 16, 100), 132, delta=1)  # v = 16.5 / 32
         row.phong_warp_rows[1].ramp.color_ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)
         plan, text = self.export()
         self.assertIn('"$phongwarptexture" "models/test/body_female_phongwarp"', text)
@@ -370,22 +395,11 @@ class BuildTest(unittest.TestCase):
         pixels, width, height, _ = load_vtf_texture(self.asset(plan, 'body_female_phongwarp.vtf'))
         self.assertEqual((width, height), (256, 32))
         texel = lambda r, c: [int(p) for p in pixels[(r * width + c) * 4:(r * width + c) * 4 + 3]]  # noqa: E731
-        # Row v = (r + 0.5) / 32 times the blend of white (v 0) and red at the centre (v 1).
-        for got, want in zip(texel(0, 255), (4, 4, 4)):
+        # Row v = (r + 0.5) / 32: the blend of black (v 0) and red at the centre (v 1).
+        for got, want in zip(texel(0, 255), (4, 0, 0)):
             self.assertAlmostEqual(got, want, delta=1)
-        for got, want in zip(texel(31, 255), (251, 4, 4)):
+        for got, want in zip(texel(31, 255), (251, 0, 0)):
             self.assertAlmostEqual(got, want, delta=2)
-
-    def test_phong_warp_ramps_multiply_the_soft_highlight(self):
-        self.make_gold()
-        before = self.warp_edges(self.export()[0])
-        row = self.material_row('body_female')
-        row.use_phong_warp = True
-        self.assertEqual(self.warp_edges(self.export()[0]), before)  # white ramps: unchanged
-        for warp_row in row.phong_warp_rows:
-            warp_row.ramp.color_ramp.elements[-1].color = (0.5, 0.5, 0.5, 1.0)
-        for got, want in zip(self.warp_edges(self.export()[0]), before):
-            self.assertAlmostEqual(got, want * 0.5, delta=1)
 
     def test_unticking_phong_warp_stops_exporting_it_and_keeps_the_rows(self):
         row = self.material_row('body_female')
@@ -398,7 +412,7 @@ class BuildTest(unittest.TestCase):
 
     def test_phong_warp_shows_on_the_sphere(self):
         row = self.material_row('body_female')
-        row.phong_fresnel_ranges = (0.2, 0.5, 1.0)  # at most 1: a white warp changes nothing
+        row.phong_fresnel_ranges = (0.2, 0.5, 1.0)  # at most 1: the default warp changes nothing
         plain = phong_preview.sphere(phong_preview.look(row))
         row.use_phong_warp = True
         np.testing.assert_allclose(phong_preview.sphere(phong_preview.look(row)), plain, atol=2e-3)
@@ -479,9 +493,8 @@ class BuildTest(unittest.TestCase):
         self.assertIn('"$color2" "[0.3 0.3 0.3]"', text)
         # F0 = 0.04 + (0.216 - 0.04) * 0.6 = 0.146 (stored grey 128/255 is 0.216 linear):
         # Fresnel [1 2.04 6.87]; facing 1.03 × 0.988 over the gold's 2.81 → 93; the edge clips.
-        facing, edge = self.warp_edges(plan)
-        self.assertAlmostEqual(facing, 93, delta=1)
-        self.assertEqual(edge, 255)
+        self.assertAlmostEqual(self.warp_texel(plan, 0, 255), 93, delta=1)
+        self.assertEqual(self.warp_texel(plan, 31, 255), 255)
 
     def test_metal_image_is_resized_into_the_base_alpha(self):
         material = self.s['materials']['body_female']

@@ -160,8 +160,8 @@ Phong (on by default), Rim light, Light warp and Phong warp, each with its
 checkbox; rim light and the warps grey out without Phong. The panel holds the VMT values
 themselves. They are set from the material once, when the row is first scanned
 (or built, for rows from before), and stay the user's afterwards; the refresh
-button on *Phong* sets them again and clears the phong warp (unticked, its
-ramps deleted), so the warp is the default for the metalness again. From
+button on *Phong* sets them again, phong warp included (*Phong warp* below:
+ticked with its default ramps on metal, unticked and empty on non-metal). From
 the mean metalness m (the Metallic value, or its image's mean):
 
 | Value | Starts at |
@@ -240,15 +240,22 @@ tuned in SFM. Build then:
   Blend texture each). The shader samples the warp at
   `(u = pow(R·L, n), v = clamp(Fresnel(ranges), 0, 1))` and multiplies the
   highlight by it instead of by the Fresnel (SDK
-  `common_vertexlitgeneric_dx9.h`). Texel at (u, v) = base × ramps, where the
-  ramps are each sampled at u and blended linearly by v between the rows
-  around it (clamped past the first and last; white without rows) and base is
-  the soft-highlight warp above at `$phongexponent` 0, or v itself otherwise
-  (Source's skipped Fresnel multiply, so white ramps change nothing up to the
-  cap at 1). At exponent > 0 a ticked warp is written as the same 256×32
-  `<material>_phongwarp.vtf`; `$phongfresnelranges` are always written as set.
-  The sphere uses the same `warp_at` as Build; the panel's square shows the
-  ramps blended (the user layer, without the base).
+  `common_vertexlitgeneric_dx9.h`). Ticked, the ramps are the texture: texel
+  at (u, v) = the ramps sampled at the texel centres and blended linearly by v
+  between the rows around it (clamped past the first and last), clipped to
+  0..1. Unticked, metal at `$phongexponent` 0 still gets the soft-highlight
+  warp above. The defaults (`build.set_default_warp`, on ticking without ramps
+  and on reset) are that same warp: at exponent 0 the soft highlight as ramps
+  at Fresnel 0, 0.5 and 1 (its Fresnel curve is linear between them; values
+  above 1 kept so the blend is exact) with 32 stops placed where the curve
+  bends (within 1 of 255 of the generated texture, the gold's
+  `gold_phongwarp.vtf` at Metallic 1); above 0 Source's own Fresnel multiply,
+  black at 0 and white at 1. Reset ticks it on metal (the warp it exports
+  anyway) and unticks it, ramps deleted, on non-metal. At exponent > 0 a
+  ticked warp is written as the same 256×32 `<material>_phongwarp.vtf`;
+  `$phongfresnelranges` are always written as set. The sphere and the panel's
+  square use the same `warp_at` as Build, at the texture's 256 columns,
+  interpolated between them as Source filters the texture.
 - VMT numbers are written with 6 significant digits, so float32 values come
   out as typed (`0.3`, not `0.300000012`).
 - Phong off: the normal map is exported as before and the VMT has no phong.

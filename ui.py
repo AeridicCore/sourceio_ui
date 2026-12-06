@@ -578,8 +578,8 @@ def _material_row(context, name):
 
 class SCB_OT_PhongFromMaterial(bpy.types.Operator):
     """Set $phongexponent, $phongboost, $phongtint and $rimlightboost from the material again
-    (its Metallic, base colour and Specular Tint), as when it was first scanned, and put the
-    phong warp back to its default (unticked, ramps deleted)"""
+    (its Metallic, base colour and Specular Tint), as when it was first scanned, and the phong
+    warp: ticked with the warp for its Metallic value on metal, unticked on non-metal"""
     bl_idname = 'sio_character.phong_from_material'
     bl_label = 'Phong from material'
     bl_options = {'REGISTER', 'UNDO'}

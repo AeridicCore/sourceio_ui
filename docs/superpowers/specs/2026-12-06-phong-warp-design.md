@@ -7,6 +7,13 @@ Hunter `models/ministrider/mini_iridescence`, coloured highlight cores and
 fringes, cut or shaped highlights), designed in Blender and seen live on the
 material sphere while editing. Procedural only: no painted or imported images.
 
+**Revised (owner, same day):** ticked, the ramps are the whole texture, not a
+multiplier over a hidden base, and they start as the warp the material gets
+anyway (metal: the soft highlight, the reference gold's at Metallic 1; exponent
+above 0: black→white, Source's own Fresnel). Reset ticks it on metal. Sections
+below describing ramps as multipliers over a base are superseded; see
+`docs/how-it-works.md`, *Phong warp*.
+
 ## How Source reads it (SDK `common_vertexlitgeneric_dx9.h`, wiki `$phong`)
 
 `specular = pow(R·L, n) × warp(u = pow(R·L, n), v = Fresnel(ranges))`, then N·L,

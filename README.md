@@ -137,8 +137,9 @@ themselves, grouped by what they change. When a material is first scanned
 they're set from it: metal (by its Metallic value) gets a highlight from its
 roughness, `$phongboost` 40 and `$rimlightboost` 10; non-metal gets a broad
 sheen, `$phongexponent 1`, `$phongboost 1`. Change them freely afterwards; the
-refresh button next to **Phong** sets them from the material again, and puts
-the phong warp back to its default (unticked, its ramps deleted). The sphere
+refresh button next to **Phong** sets them from the material again, and the
+phong warp too: on metal it's ticked with the warp for its Metallic value (the
+reference gold's at 1), on non-metal unticked. The sphere
 in the box shows what they all do: a key light from the upper left and a back
 light from the upper right, Source's own shading maths, the material's average
 colour, roughness and metalness. It's a guide, not SFM: your scene's lights
@@ -160,7 +161,7 @@ editing one doesn't change the other.
 | **$phongfresnelranges** | Highlight strength facing you, at the side and edge-on. `[0 0.5 8]`: none facing you, rising toward the edges. |
 | **Rim light** / **$rimlightboost** / **$rimlightexponent** | A light edge around the silhouette, lit by the ambient light: its brightness and thickness (higher is thinner). SFM doesn't colour it. |
 | **Light warp** | A colour ramp for how light falls off across the surface ($lightwarptexture): left is the side facing away from the light, the middle is the shadow edge, right faces the light. White is full light. Ticked the first time, it starts as Source's own falloff; unticked, your ramp is kept for next time. |
-| **Phong warp** | Colour ramps that recolour or cut the highlight ($phongwarptexture), for iridescence like Episode Two's Hunter or a coloured core or fringe. Each ramp runs across the highlight (left: its faint edge, right: its centre) and sits at a **Fresnel** value: low facing you, rising towards the edges as `$phongfresnelranges` give it. Between ramps the colours blend, so a few ramps make any gradient. They start white (no change); **Add ramp** adds one in the widest gap, ✕ removes one. The square above them shows the ramps blended (across: edge → centre, down: Fresnel 0 → 1); the sphere shows the result on the highlight as you edit. The warp can only darken or colour: brighten with `$phongboost`. With a warp Source also reads the Fresnel only up to 1, so ranges above 1 stop brightening the edges. |
+| **Phong warp** | Colour ramps that are the highlight's warp texture ($phongwarptexture): its shape and colour, for iridescence like Episode Two's Hunter or a coloured core or fringe. Each ramp runs across the highlight (left: its faint edge, right: its centre) and sits at a **Fresnel** value: low facing you, rising towards the edges as `$phongfresnelranges` give it. Between ramps the colours blend, so a few ramps make any gradient. They start as the warp the material gets anyway: on metal the soft highlight (the tuned gold's at Metallic 1), at `$phongexponent` above 0 Source's own edge brightening (black to white). **Add ramp** adds one in the widest gap, ✕ removes one. The square above them is the texture as written (across: edge → centre, down: Fresnel 0 → 1); the sphere shows the result on the highlight as you edit. The texture can only darken or colour: brighten with `$phongboost`. With a warp Source also reads the Fresnel only up to 1, so ranges above 1 stop brightening the edges. |
 
 Metal areas also keep only 0.3 of their ordinary lighting (`$color2`), so
 they look like bare metal.
