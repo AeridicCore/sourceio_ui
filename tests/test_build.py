@@ -15,7 +15,7 @@ from mathutils import Matrix, Vector
 from SourceIO.blender_bindings.ui.export_nodes.build_graph import export_plan, plan_model
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
-from sourceio_ui import phong_preview
+from sourceio_ui import hlmv_preview, phong_preview
 from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree,
                                               flex_controller_count, linear_to_srgb, soft_tail, warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
@@ -480,6 +480,26 @@ class BuildTest(unittest.TestCase):
         self.assertNotIn('$phongwarptexture', self.export()[1])
         row.use_phong_warp = True
         self.assertEqual([round(r.fresnel, 4) for r in row.phong_warp_rows], [0.3, 1.0])
+
+    #: The owner's SFM game root: the HLMV sphere needs its shaders.
+    SFM_USERMOD = Path(r'C:/Steam/steamapps/common/SourceFilmmaker/game/usermod')
+
+    def test_hlmv_sphere_follows_the_material(self):
+        if not (self.SFM_USERMOD.parent / 'platform' / 'shaders' / 'fxc'
+                / 'vertexlit_and_unlit_generic_vs30.vcs').is_file():
+            self.skipTest('needs the SFM shaders')
+        self.make_gold()
+        row = self.material_row('body_female')
+        self.assertIsNone(hlmv_preview.render(row))  # the test game root has no shaders
+        self.settings.game_root = str(self.SFM_USERMOD)
+        row.phong_boost = 5.0
+        dull = hlmv_preview.render(row)
+        self.assertEqual(dull.shape, (phong_preview.SIZE, phong_preview.SIZE, 4))
+        self.assertEqual((dull[0, 0, 3], dull[128, 128, 3]), (0.0, 1.0))  # the sphere, cut out
+        row.phong_boost = 40.0
+        bright = hlmv_preview.render(row)
+        self.assertGreater(bright[..., :3].max(axis=-1).mean(), dull[..., :3].max(axis=-1).mean() + 0.01)
+        self.assertIsInstance(hlmv_preview.icon(row), int)
 
     def test_phong_warp_shows_on_the_sphere(self):
         row = self.material_row('body_female')

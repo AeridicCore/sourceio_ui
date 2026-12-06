@@ -1,0 +1,198 @@
+"""The material sphere rendered by SFM's own VertexLitGeneric shader, through SourceIO's HLMV
+offscreen viewer, beside the numpy sphere of :mod:`phong_preview` (the reference).
+
+Same inputs as the numpy sphere: a flat swatch of the material's averages (:func:`phong_preview.look`),
+as in-memory textures and VMT values the way Build writes them; same head-on view and lights.
+Nothing is written to disk. Without a game root whose SFM shaders exist, or with a SourceIO whose
+viewer has no in-memory materials, there is no HLMV sphere."""
+
+import shutil
+import tempfile
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+from . import phong_preview
+from .build import METAL_DIFFUSE, lightwarp_ramp, phong_warp_texels
+from .sourceio_api import sourceio_module
+
+#: UV sphere segments around and from pole to pole.
+_SEGMENTS = (96, 48)
+#: Columns of the light warp texture (as Build's LIGHTWARP_SIZE).
+_LIGHTWARP_WIDTH = 256
+
+_state = {}  # shaders path, viewer, material, textures, temporary game dir; or a failed shaders path
+
+
+def _studiomdl():
+    """SourceIO's pylib studiomdl when its viewer takes in-memory materials, else ``None``."""
+    compiled = sourceio_module('ui.export_nodes.compiled_preview')
+    studiomdl = compiled.builtin_studiomdl() if compiled is not None else None
+    if studiomdl is None or not all(hasattr(studiomdl, name) for name in ('OffscreenViewer', 'Material', 'Texture')):
+        return None
+    return studiomdl
+
+
+def _shaders(settings):
+    """SFM's shader folder next to the game root's mod folder, if its VertexLitGeneric is there."""
+    if not settings.game_root:
+        return None
+    shaders = Path(bpy.path.abspath(settings.game_root)).parent / 'platform' / 'shaders' / 'fxc'
+    return shaders if (shaders / 'vertexlit_and_unlit_generic_vs30.vcs').is_file() else None
+
+
+def _sphere_mesh():
+    """``(positions, normals, triangles, uvs)`` of a unit UV sphere."""
+    around, down = _SEGMENTS
+    theta, phi = np.meshgrid(np.linspace(0.0, np.pi, down + 1), np.linspace(0.0, 2.0 * np.pi, around + 1),
+                             indexing='ij')
+    normals = np.stack((np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)),
+                       axis=-1).reshape(-1, 3).astype(np.float32)
+    uvs = np.stack((phi / (2.0 * np.pi), theta / np.pi), axis=-1).reshape(-1, 2).astype(np.float32)
+    corner = (np.arange(down)[:, None] * (around + 1) + np.arange(around)[None, :]).ravel()
+    below = corner + around + 1
+    # Clockwise seen from outside: Source's front faces (counter-clockwise ones are culled).
+    triangles = np.concatenate((np.stack((corner, corner + 1, below), axis=1),
+                                np.stack((corner + 1, below + 1, below), axis=1))).astype(np.int32)
+    return normals, normals, triangles, uvs
+
+
+def _viewer(shaders):
+    """The viewer for ``shaders`` (made once), or ``None`` when it can't be made."""
+    if _state.get('shaders') == shaders:
+        return _state.get('viewer')
+    release()
+    _state['shaders'] = shaders
+    studiomdl = _studiomdl()
+    if studiomdl is None:
+        return None
+    try:
+        size = phong_preview.SIZE
+        viewer = studiomdl.OffscreenViewer(size, size, shader_dir=str(shaders))
+        # Named materials need a game folder; the swatch's comes from memory, so it stays empty.
+        game = Path(tempfile.mkdtemp(prefix='sio_swatch_'))
+        viewer.load_mesh(*_sphere_mesh(), materials=['swatch'], game_dir=str(game))
+    except Exception as exc:  # no OpenGL context, a broken install: no HLMV sphere, the numpy one stays
+        print(f'SourceIO UI: no HLMV material sphere: {exc}')
+        return None
+    # Head-on and orthographic like the numpy sphere: model axes are view axes, the camera on +Z.
+    view = np.eye(4, dtype=np.float32)
+    view[2, 3] = -3.0
+    near, far = 1.0, 5.0
+    projection = np.diag((1.0, 1.0, -2.0 / (far - near), 1.0)).astype(np.float32)
+    projection[2, 3] = -(far + near) / (far - near)
+    viewer.set_view_projection(view, projection)
+    viewer.set_lights([('directional', tuple(-direction), (power,) * 3, 0.0)  # direction of travel
+                       for direction, power in phong_preview.LIGHTS], (phong_preview.AMBIENT,) * 3)
+    viewer.set_background((0.0, 0.0, 0.0))
+    _state.update(viewer=viewer, game=game, studiomdl=studiomdl, material=None, textures={})
+    return viewer
+
+
+def _texture(role, pixels, **flags):
+    """The swatch's ``role`` texture, made once with ``flags`` and updated with ``pixels``
+    ((H, W, 4) floats 0..1, top row first)."""
+    pixels = np.ascontiguousarray(np.clip(pixels, 0.0, 1.0), dtype=np.float32)
+    textures = _state['textures']
+    if role in textures:
+        textures[role].update(pixels)
+    else:
+        textures[role] = _state['studiomdl'].Texture.from_pixels(pixels, name=f'swatch_{role}', **flags)
+    return textures[role]
+
+
+def _solid(rgba):
+    return np.tile(np.array(rgba, np.float32), (4, 4, 1))
+
+
+def _params(row, look_values):
+    """The swatch's VMT values, as Build writes them for ``row``, from the same averages as the
+    numpy sphere."""
+    base, metal, _, rows, _, tail, exponent, boost, tint, ranges, rimlight, rim_boost, rim_exponent = look_values[:13]
+    mask, written, _ = phong_preview.phong_terms(look_values)
+    srgb = np.where(np.array(base) <= 0.0031308, np.array(base) * 12.92,
+                    1.055 * np.array(base) ** (1 / 2.4) - 0.055)
+    is_metal = metal > 0.0
+    params = dict.fromkeys(('$phongexponent', '$phongexponenttexture', '$phongtint', '$phongalbedotint',
+                            '$phongwarptexture', '$lightwarptexture', '$rimlight', '$rimlightboost',
+                            '$rimlightexponent', '$blendtintbybasealpha', '$color2'))
+    params.update({
+        '$basetexture': _texture('base', _solid((*srgb, metal))),
+        '$bumpmap': _texture('normal', _solid((*row.normal_color, mask)), srgb=False, normal=True),
+        '$phong': 1, '$phongboost': boost, '$phongfresnelranges': list(ranges),
+    })
+    textured = exponent <= 0.0
+    if textured:
+        params['$phongexponenttexture'] = _texture('exponent', _solid(((written - 1.0) / 149.0, metal, 0.0, 1.0)),
+                                                   srgb=False)
+    else:
+        params['$phongexponent'] = exponent
+    if textured and is_metal and tuple(tint) == (1.0, 1.0, 1.0):
+        params['$phongalbedotint'] = 1  # the exponent texture's G is the metalness
+    else:
+        params['$phongtint'] = list(tint)
+    if textured or row.use_phong_warp:
+        warp = phong_warp_texels(row, rows, tail) if textured else phong_warp_texels(row, None, None)
+        params['$phongwarptexture'] = _texture(
+            'phongwarp', np.concatenate((warp, np.ones(warp.shape[:2] + (1,), np.float32)), axis=-1),
+            srgb=False, clamp_s=True, clamp_t=True, mipmaps=False)
+    if row.lightwarp is not None:
+        line = np.ones((_LIGHTWARP_WIDTH, 4), np.float32)
+        line[:, :3] = lightwarp_ramp(row, _LIGHTWARP_WIDTH) * 0.5  # the shader doubles the texel
+        params['$lightwarptexture'] = _texture('lightwarp', np.tile(line, (16, 1, 1)), srgb=False,
+                                               clamp_s=True, clamp_t=True, mipmaps=False)
+    if rimlight:
+        params.update({'$rimlight': 1, '$rimlightboost': rim_boost, '$rimlightexponent': rim_exponent})
+    if is_metal:
+        params.update({'$blendtintbybasealpha': 1, '$color2': [METAL_DIFFUSE] * 3})
+    return params
+
+
+def render(row):
+    """``(SIZE, SIZE, 4)`` display RGBA floats, bottom row first, of ``row``'s material on the HLMV
+    sphere (transparent around it), or ``None`` when HLMV can't render it."""
+    shaders = _shaders(bpy.context.scene.sio_character)
+    viewer = _viewer(shaders) if shaders is not None else None
+    if viewer is None:
+        return None
+    params = _params(row, phong_preview.look(row))
+    material = _state['material']
+    if material is None:
+        material = _state['material'] = _state['studiomdl'].Material(
+            'VertexLitGeneric', {key: value for key, value in params.items() if value is not None}, name='swatch')
+        viewer.set_material(0, material)
+    else:
+        material.update(params)
+    rgba, depth = viewer.request_frame(True).result()
+    pixels = rgba.astype(np.float32) / 255.0
+    pixels[..., 3] = (depth < 1.0) if depth is not None else 1.0
+    return pixels
+
+
+def icon(row):
+    """``icon_id`` of :func:`render`'s sphere, drawn again only when what it shows changes, or
+    ``None`` when HLMV can't render it."""
+    settings = bpy.context.scene.sio_character
+    shaders = _shaders(settings)
+    if shaders is None or (_state.get('shaders') == shaders and _state.get('viewer') is None):
+        return None
+    key = 'hlmv' + str(hash((phong_preview.look(row), tuple(row.normal_color), str(shaders))))
+    previews = phong_preview._previews
+    if previews is not None and key in previews:
+        return previews[key].icon_id
+    pixels = render(row)
+    return None if pixels is None else phong_preview._cached(key, phong_preview.SIZE, lambda: pixels)
+
+
+def release():
+    """Drop the viewer and its temporary game folder."""
+    game = _state.get('game')
+    _state.clear()
+    if game is not None:
+        shutil.rmtree(game, ignore_errors=True)
+
+
+def unregister():
+    """Release the viewer."""
+    release()

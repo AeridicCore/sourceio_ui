@@ -143,6 +143,20 @@ def look(row):
                  v if isinstance(v, bool) else rounded(v) for v in values) + (ramp, warp)
 
 
+def phong_terms(look_values):
+    """``(mask, written, n)`` the export writes for the look: the phong mask (normal map alpha),
+    the exponent Source reads (``$phongexponent``, or the lowered one in the exponent texture,
+    which Source floors at 1) and the roughness's own exponent n (0 with ``$phongexponent``)."""
+    _, metal, rough, _, dielectric, tail, exponent = look_values[:7]
+    if exponent > 0.0:  # one exponent; the mask from the roughness
+        return float(roughness_mask(rough)), exponent, 0.0
+    n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
+        np.float32(rough)))
+    level = (dielectric / SPREAD ** 2) + (1.0 - dielectric / SPREAD ** 2) * metal
+    return (min(level * (n + 2.0) / REFERENCE_PEAK, 1.0),
+            max(n / (max(tail, 1e-6) * SPREAD ** 2), 1.0), n)
+
+
 def sphere(look_values):
     """``(SIZE, SIZE, 4)`` display (sRGB) RGBA pixels, bottom row first, of a sphere seen
     head-on with the look's phong values (see :func:`look`)."""
@@ -157,17 +171,12 @@ def sphere(look_values):
     reflected = 2.0 * facing[..., None] * normal - (0.0, 0.0, 1.0)  # the view mirrored about N
     fresnel = np.maximum(fresnel_at(ranges, (1.0 - facing) ** 2), 0.0)
     v = np.clip(fresnel, 0.0, 1.0)  # the phong warp row: Source reads it clamped
+    mask, written, n = phong_terms(look_values)
     if exponent > 0.0:  # one exponent; the mask from the roughness, as the export
-        mask, strength, written = float(roughness_mask(rough)), fresnel, exponent
+        strength = fresnel
         lobe_of = lambda r_dot_l: r_dot_l ** exponent  # noqa: E731
     else:  # exponent texture + warp: a SPREAD-wide GGX-like lobe, Fresnel rows looked up
-        n = float(sourceio_module('ui.export_nodes.nodes.textures.texture_ops').phong_exponent(
-            np.float32(rough)))
-        # The lowered exponent Build writes (Source's exponent texture floors it at 1): the warp
-        # columns are read at s = pow(R·L, it), and the warp turns s into the lobe.
-        written = max(n / (max(tail, 1e-6) * SPREAD ** 2), 1.0)
-        level = (dielectric / SPREAD ** 2) + (1.0 - dielectric / SPREAD ** 2) * metal
-        mask = min(level * (n + 2.0) / REFERENCE_PEAK, 1.0)
+        # The warp columns are read at s = pow(R·L, written), and the warp turns s into the lobe.
         # The warp's row at the ranges' value holds the warp's Fresnel curve.
         strength = np.minimum(fresnel_at(rows, v) / WARP_SCALE, 1.0)
 

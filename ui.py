@@ -11,7 +11,7 @@ from .bake import is_baked, layered_rows
 from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
                     new_warp_ramp, sourceio_available, sourceio_current)
-from . import phong_preview
+from . import hlmv_preview, phong_preview
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
@@ -538,7 +538,11 @@ def _draw_phong(layout, row):
             col.prop(row, name)
         preview = panel.box().row()
         preview.alignment = 'CENTER'
-        preview.template_icon(icon_value=phong_preview.icon(row), scale=8.0)
+        # Left the numpy sphere (the reference), right SFM's own shader through HLMV when it can run.
+        hlmv = hlmv_preview.icon(row) if row.shader == 'VERTEXLIT' and row.phong else None
+        preview.template_icon(icon_value=phong_preview.icon(row), scale=8.0 if hlmv is None else 6.0)
+        if hlmv is not None:
+            preview.template_icon(icon_value=hlmv, scale=6.0)
     header, panel = body.panel(f'sio_rim_{row.mat.name}', default_closed=False)
     header.active = row.phong
     header.prop(row, 'rimlight', text='Rim light')
@@ -743,7 +747,8 @@ class SCB_OT_PhongWarpRemove(bpy.types.Operator):
 
 
 def unregister():
-    """Free the sphere previews."""
+    """Free the sphere previews and the HLMV viewer."""
+    hlmv_preview.unregister()
     phong_preview.unregister()
 
 

@@ -147,8 +147,10 @@ phong warp too: on metal it's ticked with the warp for its Metallic value (the
 reference gold's at 1), on non-metal unticked. The sphere
 in the box shows what they all do: a key light from the upper left and a back
 light from the upper right, Source's own shading maths, the material's average
-colour, roughness and metalness. It's a guide, not SFM: your scene's lights
-decide how bright the real thing gets.
+colour, roughness and metalness. When your **Game root** has SFM's shaders, a
+second sphere beside it is the same material drawn by SFM's own shader (through
+SourceIO's HLMV viewer), for comparison. Both are guides, not SFM scenes: your
+scene's lights decide how bright the real thing gets.
 
 The two buttons in the **Source Material Settings** header copy all of a
 material's settings, light and phong warp ramps included, and paste them onto

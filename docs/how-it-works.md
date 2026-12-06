@@ -289,6 +289,19 @@ warp row's position (`fresnel`) *View angle*. Build then:
   Roughness, metalness and colour are the texture averages (images read once
   and cached). Soft-clipped with 1 - e^(-x), then sRGB. Redrawn only when an
   input changes.
+- Beside it, when the game root's `../platform/shaders/fxc` has SFM's
+  VertexLitGeneric and SourceIO's viewer takes in-memory materials (master
+  ≥ 7ddf7396), `hlmv_preview.py` renders the same look through SourceIO's HLMV
+  `OffscreenViewer`: one viewer per session with a unit UV sphere (clockwise
+  triangles, Source's front faces) and an empty temporary game folder, an
+  orthographic head-on camera, the same two lights (direction of travel) and
+  ambient. One in-memory `Material` updated in place, with 4×4 `Texture`s: base
+  (average colour in sRGB, metalness in alpha), normal (*Flat normal*, the mask
+  in alpha), exponent (R = (n′ − 1) / 149, G = metalness), plus the real phong
+  warp (`build.phong_warp_texels`) and light warp; VMT values as Build writes
+  them (`phong_preview.phong_terms` shares the mask and exponent with the numpy
+  sphere). Alpha from the depth. Rendered synchronously on a cache miss (about
+  15 ms) into the same icon cache. Without HLMV only the numpy sphere shows.
 
 ### Eyes
 
