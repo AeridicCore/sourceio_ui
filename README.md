@@ -128,9 +128,13 @@ runs, the status bar at the bottom shows which material it's on, and **Esc**
 stops it after that material. Blender doesn't respond while a material bakes;
 **Window › Toggle System Console** shows each texture as it's baked.
 
-Under the bake button, lines say where the material's Roughness and Metallic
-come from (*layered* means press **Bake textures**) and whether it has a normal
-map.
+Under the bake button, **Roughness** and **Metallic** show what SFM gets: the
+material's value, or its texture's average with a line naming the texture
+(*layered* means press **Bake textures**). Drag them to make the SFM version
+rougher, smoother or more or less metal without touching your Blender
+material: a texture is shifted as a whole, every pixel by the same amount
+(stopping at 0 and 1). The refresh button next to **Phong** keeps your
+change. A line also says when there's no normal map.
 
 **Source Material Settings** (VertexLitGeneric materials) are the VMT values
 themselves, grouped by what they change. When a material is first scanned
