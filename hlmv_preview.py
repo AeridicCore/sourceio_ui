@@ -19,6 +19,16 @@ from .sourceio_api import sourceio_module
 
 #: UV sphere segments around and from pole to pole.
 _SEGMENTS = (96, 48)
+#: Sphere radius in model units: about a head, the scale the point light's falloff is set for.
+RADIUS = 10.0
+#: REDxEYE's preview lights, model space with Source's axes (Z up, the camera in front on −Y):
+#: ``(kind, vector, linear RGB, quadratic falloff)``. A warm directional key travelling away from
+#: the camera and down (so lit from the front, above), and a cool point light front right above.
+LIGHTS = (('directional', (0.0, 1.0, -1.0), (1.0, 0.9, 0.8), 0.0),
+          ('point', (20.0, -30.0, 40.0), (0.2, 0.4, 1.0), 0.001))
+AMBIENT = (0.1, 0.1, 0.1)
+#: Distance from the camera to the sphere's centre.
+_CAMERA = 4.0 * RADIUS
 #: Columns of the light warp texture (as Build's LIGHTWARP_SIZE).
 _LIGHTWARP_WIDTH = 256
 
@@ -43,7 +53,7 @@ def _shaders(settings):
 
 
 def _sphere_mesh():
-    """``(positions, normals, triangles, uvs)`` of a unit UV sphere."""
+    """``(positions, normals, triangles, uvs)`` of a UV sphere of :data:`RADIUS`."""
     around, down = _SEGMENTS
     theta, phi = np.meshgrid(np.linspace(0.0, np.pi, down + 1), np.linspace(0.0, 2.0 * np.pi, around + 1),
                              indexing='ij')
@@ -55,7 +65,7 @@ def _sphere_mesh():
     # Clockwise seen from outside: Source's front faces (counter-clockwise ones are culled).
     triangles = np.concatenate((np.stack((corner, corner + 1, below), axis=1),
                                 np.stack((corner + 1, below + 1, below), axis=1))).astype(np.int32)
-    return normals, normals, triangles, uvs
+    return normals * RADIUS, normals, triangles, uvs
 
 
 def _viewer(shaders):
@@ -76,15 +86,15 @@ def _viewer(shaders):
     except Exception as exc:  # no OpenGL context, a broken install: no HLMV sphere, the numpy one stays
         print(f'SourceIO UI: no HLMV material sphere: {exc}')
         return None
-    # Head-on and orthographic like the numpy sphere: model axes are view axes, the camera on +Z.
-    view = np.eye(4, dtype=np.float32)
-    view[2, 3] = -3.0
-    near, far = 1.0, 5.0
-    projection = np.diag((1.0, 1.0, -2.0 / (far - near), 1.0)).astype(np.float32)
+    # Orthographic like the numpy sphere, in Source's axes: the camera on −Y looking along +Y,
+    # Z up, X right (eye x = x, eye y = z, eye z = −y − distance).
+    view = np.array(((1.0, 0.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, -1.0, 0.0, -_CAMERA),
+                     (0.0, 0.0, 0.0, 1.0)), np.float32)
+    near, far = _CAMERA - 2.0 * RADIUS, _CAMERA + 2.0 * RADIUS
+    projection = np.diag((1.0 / RADIUS, 1.0 / RADIUS, -2.0 / (far - near), 1.0)).astype(np.float32)
     projection[2, 3] = -(far + near) / (far - near)
     viewer.set_view_projection(view, projection)
-    viewer.set_lights([('directional', tuple(-direction), (power,) * 3, 0.0)  # direction of travel
-                       for direction, power in phong_preview.LIGHTS], (phong_preview.AMBIENT,) * 3)
+    viewer.set_lights(LIGHTS, ambient=AMBIENT)
     viewer.set_background((0.0, 0.0, 0.0))
     _state.update(viewer=viewer, game=game, studiomdl=studiomdl, material=None, textures={})
     return viewer
