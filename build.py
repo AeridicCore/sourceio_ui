@@ -389,22 +389,56 @@ def new_warp_ramp(name):
     return texture
 
 
-#: Stops a Blender colour ramp holds at most.
-RAMP_STOPS = 32
+#: Largest error of the default warp's ramps against the soft highlight, relative to it (so the
+#: faint, wide tail counts as much as the core): 6% takes 10 stops on the gold and keeps the
+#: preview sphere within 5 of 255 of the exact texture; 8% (8 stops) shows faint rings.
+WARP_FIT = 0.06
 
 
-def _lobe_stops(tail):
-    """Up to :data:`RAMP_STOPS` positions across the highlight (texel centres, and the ends)
-    whose linear interpolation follows :func:`_lobe` closely: each goes where the line through
-    the others misses most. Measured on the gold: within 1 of 255 everywhere."""
+def _fit_lobe(tail):
+    """The fewest ramp stops ``(positions, values)`` whose line through them stays within
+    :data:`WARP_FIT` of :func:`_lobe` / WARP_SCALE at every texel. Positions come from
+    chords (each as long as it can be within a tolerance); values are then fitted minimax
+    (Lawson's reweighted least squares), which lets longer chords pass: the tolerance is
+    loosened while the fit still holds."""
     width = PHONG_WARP_SIZE[0]
     centres = (np.arange(width) + 0.5) / width
-    target = _lobe(centres, tail)
-    stops = [0.0, 1.0]
-    while len(stops) < RAMP_STOPS:
-        miss = np.abs(np.interp(centres, stops, _lobe(np.array(stops), tail)) - target)
-        stops = sorted(stops + [float(centres[np.argmax(miss)])])
-    return np.array(stops)
+    target = _lobe(centres, tail) / WARP_SCALE
+
+    def chords(tolerance):
+        stops, ends = [0.0], np.append(centres, 1.0)
+        while stops[-1] < 1.0:
+            start, low, high = stops[-1], np.searchsorted(ends, stops[-1], 'right'), len(ends) - 1
+            while low < high:  # the farthest end whose chord stays within the tolerance
+                end = (low + high + 1) // 2
+                inside = (centres >= start) & (centres <= ends[end])
+                chord = np.interp(centres[inside], [start, ends[end]], _lobe(np.array([start, ends[end]]), tail) / WARP_SCALE)
+                if np.all(np.abs(chord / target[inside] - 1.0) <= tolerance):
+                    low = end
+                else:
+                    high = end - 1
+            stops.append(float(ends[low]))
+        return stops
+
+    def fit(stops):
+        relative = np.stack([np.interp(centres, stops, unit) for unit in np.eye(len(stops))], 1) / target[:, None]
+        weights, best = np.full(width, 1.0 / width), (None, np.inf)
+        for _ in range(100):
+            root = np.sqrt(weights)
+            values = np.linalg.lstsq(relative * root[:, None], root, rcond=None)[0]
+            error = np.abs(relative @ values - 1.0)
+            if error.max() < best[1]:
+                best = (values, error.max())
+            weights = weights * error + 1e-12
+            weights /= weights.sum()
+        return best
+
+    for tolerance in np.geomspace(1.0, WARP_FIT, 24):  # loosest first: fewest stops
+        stops = chords(tolerance)
+        values, error = fit(stops)
+        if error <= WARP_FIT:
+            break
+    return np.array(stops), np.maximum(values, 0.0)
 
 
 def set_default_warp(row):
@@ -417,9 +451,8 @@ def set_default_warp(row):
     if row.phong_exponent <= 0.0:
         sources = phong_sources(row)
         ranges, tail = warp_ranges(row, row.base_image, sources), soft_tail(sources)
-        stops = _lobe_stops(tail)
-        lobe = _lobe(stops, tail) / WARP_SCALE
-        rows = [(fresnel, stops, float(fresnel_at(ranges, fresnel)) * lobe) for fresnel in (0.0, 0.5, 1.0)]
+        positions, lobe = _fit_lobe(tail)
+        rows = [(fresnel, positions, float(fresnel_at(ranges, fresnel)) * lobe) for fresnel in (0.0, 0.5, 1.0)]
     else:
         rows = [(0.0, (0.0, 1.0), (0.0, 0.0)), (1.0, (0.0, 1.0), (1.0, 1.0))]
     for fresnel, positions, values in rows:

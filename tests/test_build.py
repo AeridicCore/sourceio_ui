@@ -16,7 +16,7 @@ from SourceIO.blender_bindings.ui.export_nodes.build_graph import export_plan, p
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
 from sourceio_ui import phong_preview
-from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree,
+from sourceio_ui.build import (OUTPUT_NODE_NAME, WARP_FIT, apply_output_settings, build_tree,
                                               flex_controller_count, linear_to_srgb, soft_tail, warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
 from sourceio_ui.flex_plan import PlanError, plan_flex
@@ -224,21 +224,26 @@ class BuildTest(unittest.TestCase):
         return int(pixels[(row * width + column) * 4])
 
     def assert_gold_warp(self, plan):
+        # The default ramps fit the soft highlight within WARP_FIT (relative), plus 8-bit rounding.
         for row, values in self.GOLD_WARP.items():
             for column, want in zip(self.GOLD_COLUMNS, values):
-                self.assertAlmostEqual(self.warp_texel(plan, row, column), want, delta=1,
-                                       msg=f'row {row}, column {column}')
+                self.assertAlmostEqual(self.warp_texel(plan, row, column), want,
+                                       delta=WARP_FIT * want + 1.5, msg=f'row {row}, column {column}')
 
     def test_metal_starts_with_the_gold_warp_in_its_ramps(self):
         self.make_gold()
         row = self.material_row('body_female')
         self.assertTrue(row.use_phong_warp)  # metal: the warp it exports, shown as ramps
         self.assertEqual([round(r.fresnel, 4) for r in row.phong_warp_rows], [0.0, 0.5, 1.0])
-        self.assert_gold_warp(self.export()[0])
+        for warp_row in row.phong_warp_rows:  # few stops: the curve, not a stop per bend
+            self.assertLessEqual(len(warp_row.ramp.color_ramp.elements), 10)
+        plan, _ = self.export()
+        self.assert_gold_warp(plan)
+        centre = self.warp_texel(plan, 0, 255)
         for warp_row in row.phong_warp_rows:  # the ramps are the texture: halving them halves it
             for element in warp_row.ramp.color_ramp.elements:
                 element.color = tuple(c * 0.5 for c in element.color[:3]) + (1.0,)
-        self.assertAlmostEqual(self.warp_texel(self.export()[0], 0, 255), 45, delta=1)
+        self.assertAlmostEqual(self.warp_texel(self.export()[0], 0, 255), centre / 2, delta=1)
 
     def test_every_full_metal_gets_the_reference_gold_warp(self):
         # Metallic 1 gets the owner's gold warp whatever the colour or roughness.
@@ -492,8 +497,9 @@ class BuildTest(unittest.TestCase):
         self.assertIn('"$blendtintbybasealpha" "1"', text)
         self.assertIn('"$color2" "[0.3 0.3 0.3]"', text)
         # F0 = 0.04 + (0.216 - 0.04) * 0.6 = 0.146 (stored grey 128/255 is 0.216 linear):
-        # Fresnel [1 2.04 6.87]; facing 1.03 × 0.988 over the gold's 2.81 → 93; the edge clips.
-        self.assertAlmostEqual(self.warp_texel(plan, 0, 255), 93, delta=1)
+        # Fresnel [1 2.04 6.87]; facing 1.03 × 0.988 over the gold's 2.81 → 93 (the default ramps
+        # within WARP_FIT of it); the edge clips.
+        self.assertAlmostEqual(self.warp_texel(plan, 0, 255), 93, delta=WARP_FIT * 93 + 1.5)
         self.assertEqual(self.warp_texel(plan, 31, 255), 255)
 
     def test_metal_image_is_resized_into_the_base_alpha(self):
