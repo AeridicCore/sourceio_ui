@@ -5,6 +5,8 @@ fixed key light, so a change to any phong value shows at once.
 Not a render: one light, no shadows or environment, and the material's roughness, metalness and
 base colour as their texture averages."""
 
+from concurrent.futures import ThreadPoolExecutor
+
 import bpy
 import bpy.utils.previews
 import numpy as np
@@ -216,6 +218,11 @@ def sphere(look_values):
 
 
 _previews = None
+#: ``(kind, material name)`` → ``icon_id`` shown last, kept on screen while the next one renders.
+_shown = {}
+#: Preview key → the numpy sphere being rendered on :data:`_pool`.
+_jobs = {}
+_pool = None
 
 
 def _cached(key, size, make):
@@ -224,6 +231,7 @@ def _cached(key, size, make):
     if _previews is None or len(_previews) > 64:
         if _previews is not None:
             bpy.utils.previews.remove(_previews)
+            _shown.clear()  # their icons went with them
         _previews = bpy.utils.previews.new()
     preview = _previews.get(key)
     if preview is None:
@@ -233,10 +241,60 @@ def _cached(key, size, make):
     return preview.icon_id
 
 
+def ready(key):
+    """``icon_id`` of the preview ``key`` when it has been made, else ``None``."""
+    preview = _previews.get(key) if _previews is not None else None
+    return preview.icon_id if preview is not None else None
+
+
+def redraw():
+    """Redraw the 3D views (the sidebar shows the spheres)."""
+    for window in getattr(bpy.context.window_manager, 'windows', ()):
+        for area in window.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
+
+
 def icon(row):
-    """``icon_id`` of the row's sphere, drawn again only when a value it shows changes."""
+    """``icon_id`` of the row's sphere. A new look renders on a worker thread, so the draw never
+    waits: until it's done the row's last sphere stays (``None`` before the first)."""
+    global _pool
     values = look(row)
-    return _cached(str(hash(values)), SIZE, lambda: sphere(values))
+    key, shown = str(hash(values)), ('numpy', row.mat.name)
+    done = ready(key)
+    if done is not None:
+        _shown[shown] = done
+        return done
+    if key not in _jobs:
+        if _pool is None:
+            _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='sio_sphere')
+        _jobs[key] = (_pool.submit(sphere, values), shown)
+        if not bpy.app.timers.is_registered(_collect):
+            bpy.app.timers.register(_collect, first_interval=0.02)
+    return _shown.get(shown)
+
+
+def _collect():
+    """Timer: hand finished spheres to the icon cache (only the main thread may) and redraw."""
+    finished = [(key, job) for key, job in _jobs.items() if job[0].done()]
+    for key, (future, shown) in finished:
+        del _jobs[key]
+        try:
+            pixels = future.result()
+        except Exception as exc:  # a bad value must not stop the next ones
+            print(f'SourceIO UI: material sphere: {exc}')
+            continue
+        _shown[shown] = _cached(key, SIZE, lambda: pixels)
+    if finished:
+        redraw()
+    return 0.02 if _jobs else None
+
+
+def flush():
+    """Wait for the spheres being rendered and cache them."""
+    for future, _ in list(_jobs.values()):
+        future.exception()  # waits
+    _collect()
 
 
 def warp_icon(row):
@@ -258,8 +316,15 @@ def warp_icon(row):
 
 
 def unregister():
-    """Free the sphere previews."""
-    global _previews
+    """Free the sphere previews and stop the worker."""
+    global _previews, _pool
+    if bpy.app.timers.is_registered(_collect):
+        bpy.app.timers.unregister(_collect)
+    _jobs.clear()
+    _shown.clear()
+    if _pool is not None:
+        _pool.shutdown(wait=True, cancel_futures=True)
+        _pool = None
     if _previews is not None:
         bpy.utils.previews.remove(_previews)
         _previews = None

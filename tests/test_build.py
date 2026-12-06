@@ -12,10 +12,10 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-from SourceIO.blender_bindings.ui.export_nodes.build_graph import export_plan, plan_model
+from SourceIO.blender_bindings.ui.export_nodes.build_graph import compile_plan, export_plan, plan_model
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
-from sourceio_ui import hlmv_preview, phong_preview
+from sourceio_ui import hlmv_preview, live_preview, phong_preview
 from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree, flex_controller_count,
                                               linear_to_srgb, phong_warp_texels, soft_tail, warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
@@ -523,7 +523,66 @@ class BuildTest(unittest.TestCase):
         row.phong_boost = 40.0
         bright = hlmv_preview.render(row)
         self.assertGreater(bright[..., :3].max(axis=-1).mean(), dull[..., :3].max(axis=-1).mean() + 0.01)
+        hlmv_preview.release()
+        self.assertIsNone(hlmv_preview.icon(row))  # renders in the background: nothing yet
+        hlmv_preview.flush()
         self.assertIsInstance(hlmv_preview.icon(row), int)
+
+    def test_sphere_renders_in_the_background_and_keeps_the_last_one_meanwhile(self):
+        phong_preview.unregister()  # no sphere shown yet
+        row = self.material_row('body_female')
+        row.phong_boost = 3.21
+        self.assertIsNone(phong_preview.icon(row))  # the draw doesn't wait for it
+        phong_preview.flush()
+        self.assertIsNotNone(phong_preview.icon(row))
+        row.phong_boost = 4.32
+        new = str(hash(phong_preview.look(row)))
+        self.assertIsNotNone(phong_preview.icon(row))  # the last one while the new one renders
+        self.assertIsNone(phong_preview.ready(new))
+        phong_preview.flush()
+        self.assertIsNotNone(phong_preview.ready(new))
+
+    def test_preview_source_materials_updates_the_compiled_model_live(self):
+        platform = self.SFM_USERMOD.parent / 'platform'
+        if not (platform / 'shaders' / 'fxc' / 'vertexlit_and_unlit_generic_vs30.vcs').is_file():
+            self.skipTest('needs the SFM shaders')
+        import _winapi
+        import os
+        import shutil
+        game = Path(tempfile.mkdtemp(prefix='sio_live_'))
+        (game / 'usermod').mkdir()
+        (game / 'usermod' / 'gameinfo.txt').write_text(
+            '"GameInfo"\n{\n game "test"\n FileSystem\n {\n  SteamAppId 1840\n'
+            '  SearchPaths\n  {\n   Game |gameinfo_path|.\n  }\n }\n}\n')
+        _winapi.CreateJunction(str(platform), str(game / 'platform'))  # the shaders, not a copy
+        try:
+            self.settings.game_root = str(game / 'usermod')
+            self.assertFalse(bpy.ops.sio_character.preview_materials.poll())  # nothing built
+            output = build_tree(self.scene).nodes[OUTPUT_NODE_NAME]
+            self.assertFalse(bpy.ops.sio_character.preview_materials.poll())  # not compiled yet
+            self.assertIn('Compile', live_preview.unavailable(self.settings))
+            compile_plan(plan_model(output))
+            self.assertTrue(bpy.ops.sio_character.preview_materials.poll())
+            bpy.ops.sio_character.preview_materials()
+            self.assertEqual((output.show_compiled_preview, output.compiled_preview_error), (True, ''))
+            live_preview.tick()  # the compiled materials as they are
+            row = self.material_row('body_female')
+            row.phong_boost = 33.0
+            row.use_lightwarp = True
+            live_preview.tick()
+            live_preview.tick()  # applied once the edit has settled
+            vmt = self.vmt(self.settings.tree, 'body_female')
+            self.assertEqual(vmt.phong_boost, 33.0)  # the UI reaches the nodes
+            viewer = live_preview.preview(self.settings).viewer
+            state = next(s for s in viewer.materials()
+                         if s['name'].replace('\\', '/').rsplit('/', 1)[-1].casefold() == 'body_female')
+            self.assertEqual(float(state['material']['$phongboost']), 33.0)  # and the viewport
+            self.assertIn(state['material']['$lightwarptexture'].kind, ('pixels', 'vtf'))  # in memory, not on disk
+            bpy.ops.sio_character.preview_materials()
+            self.assertFalse(output.show_compiled_preview)
+        finally:
+            os.rmdir(game / 'platform')  # the junction only, never what it points at
+            shutil.rmtree(game)
 
     def test_phong_warp_shows_on_the_sphere(self):
         row = self.material_row('body_female')

@@ -8,24 +8,26 @@ nodes by hand. Requires SourceIO (REDxEYE) to be installed and enabled.
 
 import bpy
 
-from . import bake, build, eyes, procedural, properties, scan, ui
+from . import bake, build, eyes, live_preview, procedural, properties, scan, ui
 
 classes = (*properties.classes, *scan.classes, *eyes.classes, *bake.classes, *procedural.classes,
-           *build.classes, *ui.classes)
+           *build.classes, *live_preview.classes, *ui.classes)
 
 
 def register():
     """Register all add-on classes, the ``Scene.sio_character`` settings and the
-    live preview handlers."""
+    live preview handlers and timers."""
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.sio_character = bpy.props.PointerProperty(
         type=properties.SCB_Settings)
     procedural.register()
+    live_preview.register()
 
 
 def unregister():
     """Unregister everything ``register`` added, in reverse order."""
+    live_preview.unregister()
     procedural.unregister()
     ui.unregister()
     del bpy.types.Scene.sio_character

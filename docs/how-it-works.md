@@ -296,8 +296,8 @@ warp row's position (`fresnel`) *View angle*. Build then:
   1 / (1 - n/9 · ln R·L)² with its Fresnel rows and energy mask; the untinted
   rim (ambient × boost × (1 - N·V)^exponent, up-facing) over it by `max()`.
   Roughness, metalness and colour are the texture averages (images read once
-  and cached). Soft-clipped with 1 - e^(-x), then sRGB. Redrawn only when an
-  input changes.
+  and cached). Soft-clipped with 1 - e^(-x), then sRGB. A new look renders on a
+  worker thread; the panel keeps the last sphere until it's done.
 - Beside it, when the game root's `../platform/shaders/fxc` has SFM's
   VertexLitGeneric and SourceIO's viewer takes in-memory materials (master
   ≥ 7ddf7396), `hlmv_preview.py` renders the same look through SourceIO's HLMV
@@ -312,8 +312,29 @@ warp row's position (`fresnel`) *View angle*. Build then:
   in alpha), exponent (R = (n′ − 1) / 149, G = metalness), plus the real phong
   warp (`build.phong_warp_texels`) and light warp; VMT values as Build writes
   them (`phong_preview.phong_terms` shares the mask and exponent with the numpy
-  sphere). Alpha from the depth. Rendered synchronously on a cache miss (about
-  15 ms) into the same icon cache. Without HLMV only the numpy sphere shows.
+  sphere). Alpha from the depth. A new look is set on the swatch from a timer and
+  the viewer renders it while the UI goes on (`request_frame`, polled), into the
+  same icon cache; the last sphere stays meanwhile. Without HLMV only the numpy
+  sphere shows.
+
+**Preview Source Materials** (under the material list): turns on SourceIO's
+*Show compiled model* for the generated tree (the last compiled `.mdl` drawn in
+the 3D view by SFM's shaders), greyed with the reason until the tree exists and
+`<game root>/<model path>` is compiled. While it's on, `live_preview.py` looks
+at every material's settings each 0.3 s (all row properties, the ramps, and
+where its roughness and metalness come from). Once an edit has settled (the
+same for one look) it rebuilds that material's nodes in the tree
+(`build.rebuild_material`: the VMT node and everything upstream of it, same file
+name and place) and binds the compiled model's slot to the tree's VMT text with
+its textures in memory, uncompressed, made from the tree's VTF chains; only the
+chains whose nodes changed are made again. Measured on the sekhmet body (4K):
+VMT values and warps 0.2 s, a Roughness or Metallic change 5.7 s (PBR to Phong
+at 4K), during which Blender waits. VMT values edited in the tree reach the
+viewport through SourceIO's own sync (0.3 s); the live textures are put back on
+top. Eye materials, meshes, bones, flexes and new materials need a compile.
+shortcut: reads SourceIO's preview internals (`compiled_preview._previews`, a
+preview's `viewer` and `graph_vmts`); a public hook from SourceIO would replace
+that.
 
 ### Eyes
 

@@ -8,6 +8,7 @@ viewer has no in-memory materials, there is no HLMV sphere."""
 
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import bpy
@@ -167,9 +168,9 @@ def _params(row, look_values):
     return params
 
 
-def render(row):
-    """``(SIZE, SIZE, 4)`` display RGBA floats, bottom row first, of ``row``'s material on the HLMV
-    sphere (transparent around it), or ``None`` when HLMV can't render it."""
+def _request(row):
+    """Set the swatch to ``row``'s look and ask the viewer for a frame (with depth); ``None`` when
+    HLMV can't render it."""
     shaders = _shaders(bpy.context.scene.sio_character)
     viewer = _viewer(shaders) if shaders is not None else None
     if viewer is None:
@@ -182,35 +183,100 @@ def render(row):
         viewer.set_material(0, material)
     else:
         material.update(params)
-    rgba, depth = viewer.request_frame(True).result()
+    return viewer.request_frame(True)
+
+
+def _pixels(frame):
+    """A finished frame as display RGBA floats, bottom row first, transparent around the sphere."""
+    rgba, depth = frame.result()
     pixels = rgba.astype(np.float32) / 255.0
     pixels[..., 3] = (depth < 1.0) if depth is not None else 1.0
     return pixels
 
 
-def icon(row):
-    """``icon_id`` of :func:`render`'s sphere, drawn again only when what it shows changes, or
-    ``None`` when HLMV can't render it."""
-    settings = bpy.context.scene.sio_character
+def render(row):
+    """``(SIZE, SIZE, 4)`` display RGBA floats, bottom row first, of ``row``'s material on the HLMV
+    sphere (transparent around it), or ``None`` when HLMV can't render it. Waits for the frame."""
+    frame = _request(row)
+    return None if frame is None else _pixels(frame)
+
+
+def available(settings):
+    """HLMV can render the sphere: SFM's shaders by the game root, and no failed viewer for them."""
     shaders = _shaders(settings)
-    if shaders is None or (_state.get('shaders') == shaders and _state.get('viewer') is None):
+    return shaders is not None and not (_state.get('shaders') == shaders and _state.get('viewer') is None)
+
+
+def _key(row, settings):
+    return 'hlmv' + str(hash((phong_preview.look(row), tuple(row.normal_color), str(_shaders(settings)))))
+
+
+#: Material name → wanted (the newest look to render) and the frame being rendered, if any.
+_wanted = {}
+_frame = []
+
+
+def icon(row):
+    """``icon_id`` of the row's HLMV sphere, ``None`` when HLMV can't render it or before its first
+    frame. A new look is rendered by the viewer while the draw goes on (:func:`_step`); until it's
+    done the row's last sphere stays."""
+    settings = bpy.context.scene.sio_character
+    if not available(settings):
         return None
-    key = 'hlmv' + str(hash((phong_preview.look(row), tuple(row.normal_color), str(shaders))))
-    previews = phong_preview._previews
-    if previews is not None and key in previews:
-        return previews[key].icon_id
-    pixels = render(row)
-    return None if pixels is None else phong_preview._cached(key, phong_preview.SIZE, lambda: pixels)
+    shown = ('hlmv', row.mat.name)
+    done = phong_preview.ready(_key(row, settings))
+    if done is not None:
+        phong_preview._shown[shown] = done
+        return done
+    _wanted[row.mat.name] = True
+    if not bpy.app.timers.is_registered(_step):
+        bpy.app.timers.register(_step, first_interval=0.02)
+    return phong_preview._shown.get(shown)
+
+
+def _step():
+    """Timer: start a frame for one wanted material (one at a time: one swatch), and cache the
+    frame once the viewer has it."""
+    settings = bpy.context.scene.sio_character
+    if not _frame and _wanted:
+        name, _ = _wanted.popitem()
+        row = next((r for r in settings.materials if r.mat and r.mat.name == name), None)
+        try:
+            frame = _request(row) if row is not None else None
+        except Exception as exc:  # a broken install or value: the numpy sphere stays
+            print(f'SourceIO UI: HLMV material sphere: {exc}')
+            frame = None
+        if frame is not None:
+            _frame.append((_key(row, settings), name, frame))
+    if _frame and _frame[0][2].ready():
+        key, name, frame = _frame.pop()
+        pixels = _pixels(frame)
+        phong_preview._shown[('hlmv', name)] = phong_preview._cached(key, phong_preview.SIZE, lambda: pixels)
+        phong_preview.redraw()
+    return 0.02 if _frame or _wanted else None
+
+
+def flush():
+    """Render every wanted sphere now and cache it."""
+    while _wanted or _frame:
+        _step()
+        if _frame:
+            while not _frame[0][2].ready():
+                time.sleep(0.001)
 
 
 def release():
-    """Drop the viewer and its temporary game folder."""
+    """Drop the viewer, its temporary game folder and the spheres waiting for it."""
     game = _state.get('game')
     _state.clear()
+    _wanted.clear()
+    _frame.clear()
     if game is not None:
         shutil.rmtree(game, ignore_errors=True)
 
 
 def unregister():
     """Release the viewer."""
+    if bpy.app.timers.is_registered(_step):
+        bpy.app.timers.unregister(_step)
     release()

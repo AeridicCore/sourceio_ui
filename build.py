@@ -154,8 +154,13 @@ def _remove_previous(settings):
         settings.tree = None
     for image in [i for i in bpy.data.images if i.get(IMAGE_TAG) and i.users == 0]:
         bpy.data.images.remove(image)  # left by earlier versions, which generated images
+    _drop_unused_ramps()
+
+
+def _drop_unused_ramps():
+    """Delete the own ramps of removed SourceIO Color Ramp nodes."""
     for texture in [t for t in bpy.data.textures if t.name.startswith('.SourceIO color ramp') and t.users == 0]:
-        bpy.data.textures.remove(texture)  # the removed tree's Color Ramp nodes' own ramps
+        bpy.data.textures.remove(texture)
 
 
 def _image_texture(tree, image, location, flip_green=False):
@@ -725,6 +730,45 @@ def _build_material(tree, row, name, material_dir, y):
     if row.normal_image is not None and normal_input is not None:
         _texture_chain(tree, row.normal_image, vtf_path(material_dir, name, '_n'),
                        normal_input, y - 220, flip_green=row.flip_green, is_normal=True)
+    return vmt
+
+
+def material_vmt(tree, material):
+    """The generated tree's VMT node of Blender material ``material``, or ``None``."""
+    return next((node for node in tree.nodes if getattr(node, 'mat', None) == material
+                 and node.bl_idname in SHADER_NODE.values()), None)
+
+
+def _upstream(node):
+    """Every node feeding ``node``, directly or not (a material's own: they feed nothing else)."""
+    found, stack = [], [node]
+    while stack:
+        for socket in stack.pop().inputs:
+            for link in socket.links:
+                if link.from_node not in found:
+                    found.append(link.from_node)
+                    stack.append(link.from_node)
+    return found
+
+
+def rebuild_material(settings, row):
+    """Replace the generated tree's nodes of ``row``'s material with ones made from its values now,
+    keeping its file name and place; returns the new VMT node, or ``None`` when the tree doesn't
+    have the material, or for eye materials (the model's eye settings also set those nodes)."""
+    tree = settings.tree
+    output = tree.nodes.get(OUTPUT_NODE_NAME) if tree is not None else None
+    if output is None or row.mat is None or row.shader in EYE_SHADERS:
+        return None
+    vmt = material_vmt(tree, row.mat)
+    if vmt is None:
+        return None
+    name, y = PurePosixPath(vmt.vmt_path).stem, vmt.location.y
+    with _updates_paused(tree):
+        for node in [vmt, *_upstream(vmt)]:
+            tree.nodes.remove(node)
+        vmt = _build_material(tree, row, name, settings.material_dir, y)
+        tree.links.new(vmt.outputs['Material'], output.inputs['Materials'])
+    _drop_unused_ramps()
     return vmt
 
 

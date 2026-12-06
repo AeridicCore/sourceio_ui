@@ -11,7 +11,7 @@ from .bake import is_baked, layered_rows
 from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
                     new_warp_ramp, sourceio_available, sourceio_current)
-from . import hlmv_preview, phong_preview
+from . import hlmv_preview, live_preview, phong_preview
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
@@ -443,6 +443,7 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
                             text=f'Bake all layered ({len(layered)})')
         layout.template_list('SCB_UL_materials', '', settings, 'materials',
                              settings, 'material_index', rows=6)
+        _draw_preview_button(layout, settings)
         if not 0 <= settings.material_index < len(settings.materials):
             return
         row = settings.materials[settings.material_index]
@@ -495,6 +496,19 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
             _draw_phong(layout, row)
 
 
+def _draw_preview_button(layout, settings):
+    """Preview Source Materials, greyed with the reason when there's no compiled model to show."""
+    output = settings.tree.nodes.get(OUTPUT_NODE_NAME) if settings.tree is not None else None
+    on = output is not None and output.show_compiled_preview
+    reason = '' if on else live_preview.unavailable(settings)
+    row = layout.row()
+    row.enabled = not reason
+    row.operator('sio_character.preview_materials', icon='HIDE_OFF', depress=on)
+    if reason:
+        layout.label(text=reason, icon='ERROR')
+    elif output is not None and output.compiled_preview_error:
+        layout.label(text=output.compiled_preview_error, icon='ERROR')
+
 def _phong_source(row, name, baked):
     """``(text, icon)`` saying where PBR to Phong reads ``name`` (Roughness, Metallic) from when
     it isn't a plain value (the slider shows that), else ``(None, None)``."""
@@ -539,10 +553,16 @@ def _draw_phong(layout, row):
         preview = panel.box().row()
         preview.alignment = 'CENTER'
         # Left the numpy sphere (the reference), right SFM's own shader through HLMV when it can run.
-        hlmv = hlmv_preview.icon(row) if row.shader == 'VERTEXLIT' and row.phong else None
-        preview.template_icon(icon_value=phong_preview.icon(row), scale=8.0 if hlmv is None else 6.0)
-        if hlmv is not None:
-            preview.template_icon(icon_value=hlmv, scale=6.0)
+        # Both render in the background: the last ones stay until the new ones are done.
+        hlmv = (row.shader == 'VERTEXLIT' and row.phong
+                and hlmv_preview.available(bpy.context.scene.sio_character))
+        for icon in (phong_preview.icon(row), hlmv_preview.icon(row) if hlmv else ...):
+            if icon is ...:
+                continue
+            if icon is None:
+                preview.label(text='Rendering…', icon='TIME')
+            else:
+                preview.template_icon(icon_value=icon, scale=6.0 if hlmv else 8.0)
     header, panel = body.panel(f'sio_rim_{row.mat.name}', default_closed=False)
     header.active = row.phong
     header.prop(row, 'rimlight', text='Rim light')

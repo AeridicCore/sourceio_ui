@@ -115,6 +115,7 @@ How each material looks in SFM.
 | Field / button | What it does |
 |---|---|
 | Shader (in the list) | **VertexLitGeneric** for almost everything. **UnlitGeneric** for things that should glow evenly. Eye shaders are set in the Eyes panel. |
+| **Preview Source Materials** | Shows the compiled model in the 3D view with SFM's own shaders (SourceIO's *Show compiled model*), and keeps its materials up to date as you change the settings below: values and warps right away, Roughness and Metallic after a few seconds on 4K textures. Greyed until you've compiled the model (Build › Compile). Press again to turn it off. |
 | **Base texture** | The colour texture SFM uses. Found for you by **Scan scene**. |
 | **Normal map** | The bumps texture. Found for you. |
 | **Flip green** | Turn on if the bumps look inside-out in SFM. |
