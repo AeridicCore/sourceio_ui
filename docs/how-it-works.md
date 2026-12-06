@@ -160,7 +160,8 @@ Phong (on by default), Rim light, Light warp and Phong warp, each with its
 checkbox; rim light and the warps grey out without Phong. The panel holds the VMT values
 themselves. They are set from the material once, when the row is first scanned
 (or built, for rows from before), and stay the user's afterwards; the refresh
-button on *Phong* sets them again. From
+button on *Phong* sets them again and clears the phong warp (unticked, its
+ramps deleted), so the warp is the default for the metalness again. From
 the mean metalness m (the Metallic value, or its image's mean):
 
 | Value | Starts at |

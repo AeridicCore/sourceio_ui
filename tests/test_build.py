@@ -245,6 +245,19 @@ class BuildTest(unittest.TestCase):
         warp, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
         self.assertNotEqual(bytes(warp), bytes(gold))  # its Fresnel rows follow its own F0
 
+    def test_reset_from_material_puts_the_default_warp_back(self):
+        self.make_gold()
+        gold, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
+        row = self.material_row('body_female')
+        textures = len(bpy.data.textures)
+        row.use_phong_warp = True
+        row.phong_warp_rows[0].ramp.color_ramp.elements[-1].color = (1.0, 0.0, 0.0, 1.0)
+        bpy.ops.sio_character.phong_from_material(material_name='body_female')
+        self.assertEqual((row.use_phong_warp, len(row.phong_warp_rows)), (False, 0))
+        self.assertEqual(len(bpy.data.textures), textures)  # its ramps are deleted, not left over
+        warp, _, _, _ = load_vtf_texture(self.asset(self.export()[0], 'body_female_phongwarp.vtf'))
+        self.assertEqual(bytes(warp), bytes(gold))  # Metallic 1: the reference gold warp again
+
     def test_starting_values_follow_the_metallic_value(self):
         fixtures.principled(self.s['materials']['body_female']).inputs['Metallic'].default_value = 0.5
         bpy.ops.sio_character.phong_from_material(material_name='body_female')

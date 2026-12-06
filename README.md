@@ -137,7 +137,8 @@ themselves, grouped by what they change. When a material is first scanned
 they're set from it: metal (by its Metallic value) gets a highlight from its
 roughness, `$phongboost` 40 and `$rimlightboost` 10; non-metal gets a broad
 sheen, `$phongexponent 1`, `$phongboost 1`. Change them freely afterwards; the
-refresh button next to **Phong** sets them from the material again. The sphere
+refresh button next to **Phong** sets them from the material again, and puts
+the phong warp back to its default (unticked, its ramps deleted). The sphere
 in the box shows what they all do: a key light from the upper left and a back
 light from the upper right, Source's own shading maths, the material's average
 colour, roughness and metalness. It's a guide, not SFM: your scene's lights

@@ -213,13 +213,30 @@ def phong_sources(row):
 METAL_TINT_POWER = 1.2
 
 
+def drop_textures(textures):
+    """Delete the ramp ``textures`` (phong warp rows' Blend textures) nothing uses any more."""
+    for texture in textures:
+        if texture is not None and texture.users == 0:
+            bpy.data.textures.remove(texture)
+
+
+def clear_phong_warp(row):
+    """Untick the row's phong warp and delete its ramps: back to the default warp for its
+    metalness (the soft highlight, the reference gold's on full metal)."""
+    ramps = [warp_row.ramp for warp_row in row.phong_warp_rows]
+    row.use_phong_warp = False
+    row.phong_warp_rows.clear()
+    drop_textures(ramps)
+
+
 def init_phong(row):
     """The row's starting VMT values from its material, once (``phong_initialized``); the user
     edits them afterwards. From the mean metalness m: ``$phongexponent`` 0 on metal (from the
     roughness, through the exponent texture) and 1 on non-metal (one broad sheen),
     ``$phongboost`` 1 → 40 and ``$rimlightboost`` 1 → 10 with m (from the owner's gold and
     cloth tuned in SFM). ``$phongtint``: uniform metal on a solid colour gets that colour^1.2,
-    non-metal its Specular Tint, the rest white (metal then takes ``$phongalbedotint``)."""
+    non-metal its Specular Tint, the rest white (metal then takes ``$phongalbedotint``). The
+    phong warp goes back to the default (:func:`clear_phong_warp`)."""
     image, channel, value = phong_sources(row)['Metalness']
     if image is None:
         metal = value
@@ -238,6 +255,7 @@ def init_phong(row):
         row.phong_tint = tuple(1.0 + (tint - 1.0) * metal)
     else:
         row.phong_tint = (1.0, 1.0, 1.0)
+    clear_phong_warp(row)
     row.phong_initialized = True
 
 

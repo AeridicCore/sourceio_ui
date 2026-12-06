@@ -15,8 +15,8 @@ from . import phong_preview
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
-from .scan import (assign_to_bodygroup, init_phong, mesh_shapes, remove_bodygroup, trace_scalar,
-                   split_into_own_bodygroup, unique_bodygroup_name)
+from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
+                   remove_bodygroup, trace_scalar, split_into_own_bodygroup, unique_bodygroup_name)
 
 _LIST_PREVIEW = 5
 
@@ -578,7 +578,8 @@ def _material_row(context, name):
 
 class SCB_OT_PhongFromMaterial(bpy.types.Operator):
     """Set $phongexponent, $phongboost, $phongtint and $rimlightboost from the material again
-    (its Metallic, base colour and Specular Tint), as when it was first scanned"""
+    (its Metallic, base colour and Specular Tint), as when it was first scanned, and put the
+    phong warp back to its default (unticked, ramps deleted)"""
     bl_idname = 'sio_character.phong_from_material'
     bl_label = 'Phong from material'
     bl_options = {'REGISTER', 'UNDO'}
@@ -620,13 +621,6 @@ def _set_ramp(ramp, data):
     elements[0].position, elements[0].color = position, colour
     for position, colour in rest:
         elements.new(position).color = colour
-
-
-def _drop_ramps(textures):
-    """Delete the phong warp ramp ``textures`` nothing uses any more."""
-    for texture in textures:
-        if texture is not None and texture.users == 0:
-            bpy.data.textures.remove(texture)
 
 
 def _add_warp_row(row, fresnel, data):
@@ -696,9 +690,7 @@ class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
         if warp is None:
             row.use_phong_warp = False  # this row's own rows are kept for ticking again
         else:
-            old = [r.ramp for r in row.phong_warp_rows]
-            row.phong_warp_rows.clear()
-            _drop_ramps(old)
+            clear_phong_warp(row)
             for fresnel, data in warp:
                 _add_warp_row(row, fresnel, data)
             row.use_phong_warp = True
@@ -743,7 +735,7 @@ class SCB_OT_PhongWarpRemove(bpy.types.Operator):
             return {'CANCELLED'}
         texture = row.phong_warp_rows[self.index].ramp
         row.phong_warp_rows.remove(self.index)
-        _drop_ramps([texture])
+        drop_textures([texture])
         return {'FINISHED'}
 
 
