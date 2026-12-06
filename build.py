@@ -167,14 +167,22 @@ def _texture_chain(tree, image, vtf_name, target, y, flip_green=False, is_normal
                 is_normal)
 
 
-def _flat_normal():
-    """32×32 packed flat tangent-space normal, for phong on a material without a normal map."""
-    image = bpy.data.images.get('sio_flat_normal')
+#: Normal map colour of a flat surface (tangent space, as Source reads it).
+FLAT_NORMAL = (0.5, 0.5, 1.0)
+
+
+def _flat_normal(colour=FLAT_NORMAL):
+    """32×32 packed normal map of one ``colour``, for phong on a material without a normal map:
+    ``sio_flat_normal`` when flat, else one image per colour (8-bit, as written)."""
+    levels = tuple(round(c * 255) for c in colour)
+    name = ('sio_flat_normal' if levels == tuple(round(c * 255) for c in FLAT_NORMAL)
+            else 'sio_flat_normal_{:02x}{:02x}{:02x}'.format(*levels))
+    image = bpy.data.images.get(name)
     if image is None or not image.get(IMAGE_TAG):
-        image = bpy.data.images.new('sio_flat_normal', SOLID_SIZE, SOLID_SIZE)
+        image = bpy.data.images.new(name, SOLID_SIZE, SOLID_SIZE)
         image[IMAGE_TAG] = True
         image.colorspace_settings.name = 'Non-Color'
-        image.pixels.foreach_set([0.5, 0.5, 1.0, 1.0] * (SOLID_SIZE * SOLID_SIZE))
+        image.pixels.foreach_set([*(c / 255 for c in levels), 1.0] * (SOLID_SIZE * SOLID_SIZE))
         image.pack()  # generated pixels are lost on reload unless packed
     return image
 
@@ -623,7 +631,7 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     if row.normal_image is not None:
         normal = _image_texture(tree, row.normal_image, (-600, y - 220), row.flip_green)
     else:
-        normal = _image_texture(tree, _flat_normal(), (-600, y - 220))
+        normal = _image_texture(tree, _flat_normal(tuple(row.normal_color)), (-600, y - 220))
         if size != (SOLID_SIZE, SOLID_SIZE):
             normal = _resized(tree, normal, 'texture', size, (-300, y - 220))
     if textured:

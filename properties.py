@@ -205,6 +205,12 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                                     size=4, min=0.0, max=1.0,
                                     default=(0.8, 0.8, 0.8, 1.0))
     normal_image: PointerProperty(name='Normal map', type=bpy.types.Image)
+    normal_color: FloatVectorProperty(
+        name='Flat normal', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0,
+        default=(0.5, 0.5, 1.0),
+        description='Without a normal map, the export writes one of this colour (as Source '
+                    'reads it, DirectX green). (0.5, 0.5, 1) is flat; other colours tilt the '
+                    'whole surface the same way')
     flip_green: BoolProperty(
         name='Flip green',
         description='Convert an OpenGL (Blender) normal map to DirectX (Source)')
@@ -263,13 +269,16 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
     use_lightwarp: BoolProperty(
         name='Light warp', get=lambda row: row.lightwarp is not None, set=_set_lightwarp,
         description='$lightwarptexture: a colour ramp replaces how light falls off across the '
-                    'surface. Ticked first, it starts as Source\'s own falloff')
+                    'surface. Left: light behind, middle: the shadow edge, right: facing the '
+                    'light; white is full light. Ticked first, it starts as Source\'s own falloff')
     use_phong_warp: BoolProperty(
         name='Phong warp', update=_phong_warp_changed,
-        description='$phongwarptexture: colour ramps that shape and colour the highlight from its '
-                    'edge to its centre, changing with the view angle (iridescence). Ticked, the '
-                    'ramps are the texture; they start as the warp the material gets anyway '
-                    '(metal: the soft highlight, the reference gold\'s at Metallic 1)')
+        description='$phongwarptexture: colour ramps that shape and colour the highlight, '
+                    'changing with the view angle (iridescence). Each ramp runs across the '
+                    'highlight, left its faint edge, right its centre; the square shows the '
+                    'texture, edge → centre across, facing → edge-on down. Ticked, the ramps are '
+                    'the texture; they start as the warp the material gets anyway (metal: the '
+                    'soft highlight, the reference gold\'s at Metallic 1)')
     phong_warp_rows: CollectionProperty(type=SCB_PhongWarpRow)
     roughness_image: PointerProperty(
         name='Baked roughness', type=bpy.types.Image,

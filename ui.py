@@ -72,13 +72,13 @@ class SCB_UL_materials(bpy.types.UIList):
 
 
 class SCB_UL_bodygroups(bpy.types.UIList):
-    """Bodygroups: name (double-click to rename) and choice count."""
+    """Bodygroups: name (double-click to rename) and how many objects it holds."""
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_property):
         row = layout.row()
         row.prop(item, 'name', text='', emboss=False, icon='GROUP')
         number = len(item.choices)
-        row.label(text=f'{number} choice' if number == 1 else f'{number} choices')
+        row.label(text=f'{number} object' if number == 1 else f'{number} objects')
 
 
 class SCB_UL_choices(bpy.types.UIList):
@@ -417,7 +417,7 @@ class SCB_PT_bodygroups(_Panel, bpy.types.Panel):
         sub = line.row(align=True)
         sub.operator(edit, text='Select').action = 'SELECT'
         sub.operator(edit, text='Deselect').action = 'DESELECT'
-        layout.label(text=f'Choices of "{group.name}"')
+        layout.label(text=f'Contents of "{group.name}"')
         line = layout.row()
         line.template_list('SCB_UL_choices', '', group, 'choices', group, 'choice_index', rows=2)
         if len(group.choices) > 1:
@@ -471,6 +471,8 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
         col.prop(row, 'normal_image')
         if row.normal_image is not None:
             col.prop(row, 'flip_green')
+        elif row.shader == 'VERTEXLIT' and row.phong:  # only phong writes a normal map
+            col.prop(row, 'normal_color')
         if row.needs_check:
             baked = is_baked(row)
             if baked:
@@ -490,8 +492,6 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
                 text, icon = _phong_source(row, name, baked)
                 if text:
                     info.label(text=text, icon=icon)
-            if row.normal_image is None:
-                info.label(text='No normal map: a flat one is used', icon='INFO')
             _draw_phong(layout, row)
 
 
@@ -552,7 +552,6 @@ def _draw_phong(layout, row):
     header.prop(row, 'use_lightwarp')
     if panel is not None and row.lightwarp is not None:
         panel.active = row.phong
-        panel.label(text='Left: light behind · middle: shadow edge · right: lit')
         panel.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
     header, panel = body.panel(f'sio_phongwarp_{row.mat.name}', default_closed=not row.use_phong_warp)
     header.active = row.phong
@@ -562,7 +561,6 @@ def _draw_phong(layout, row):
         strip = panel.box().row()
         strip.alignment = 'CENTER'
         strip.template_icon(icon_value=phong_preview.warp_icon(row), scale=6.0)
-        panel.label(text='Across: highlight edge → centre · down: view angle, facing → edge-on')
         # Shown by view angle, top to bottom like the texture; remove takes the stored index.
         for index, warp_row in sorted(enumerate(row.phong_warp_rows), key=lambda item: item[1].fresnel):
             box = panel.box()

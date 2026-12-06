@@ -82,7 +82,7 @@ Inside Models. Works like Blender's bone collections:
 | **Assign** | Move the selected `$bodygroup` meshes into it, last, in Models-list order. Other selected meshes are skipped. |
 | **Remove** | Take the selected meshes out; each gets a bodygroup of its own. |
 | **Select** / **Deselect** | Select the bodygroup's meshes in the viewport. |
-| Choices list and arrows | Order of the choices. The first is the one SFM shows by default. |
+| Contents list and arrows | Order of the choices. The first is the one SFM shows by default. |
 | **Blank** | A switched-off choice after the meshes (on by default). |
 
 Selection comes from the viewport or any Outliner (with Sync Selection on),
@@ -191,7 +191,7 @@ warp row's position (`fresnel`) *View angle*. Build then:
   metalness in its alpha and the VMT `$blendtintbybasealpha 1` with
   `$color2 [0.3 0.3 0.3]`, so only metal diffuse darkens. No `$envmap`.
 - The normal map, green flipped if *Flip green* is on (without one a 32×32
-  flat normal), goes through SourceIO's *PBR to Phong*, whose output with the
+  image of *Flat normal*, (0.5, 0.5, 1) by default, one per colour), goes through SourceIO's *PBR to Phong*, whose output with the
   phong mask in alpha becomes `<material>_n.vtf` (`$bumpmap`).
 - `$phongexponent` above 0: written as is, no exponent texture (a warp texture only with *Phong warp* ticked). The
   phong mask (normal map alpha) is one rule of the roughness for every

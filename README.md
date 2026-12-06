@@ -103,7 +103,7 @@ list. Each one has one or more choices, such as *short hair* / *long hair*.
 | **Assign** | Put the meshes selected in the viewport into this bodygroup. |
 | **Remove** | Take the selected meshes out of it. |
 | **Select** / **Deselect** | Select this bodygroup's meshes in the viewport. |
-| **Choices** list | The meshes in this bodygroup. The top one is what SFM shows first. |
+| **Contents** list | The meshes in this bodygroup. The top one is what SFM shows first. |
 | **Blank** | Adds an "off" choice, so the bodygroup can be switched off entirely. |
 
 ### Materials
@@ -118,6 +118,7 @@ How each material looks in SFM.
 | **Base texture** | The colour texture SFM uses. Found for you by **Scan scene**. |
 | **Normal map** | The bumps texture. Found for you. |
 | **Flip green** | Turn on if the bumps look inside-out in SFM. |
+| **Flat normal** | Without a normal map: the colour of the one written for you. Leave it at (0.5, 0.5, 1) for a flat surface; other colours tilt the whole surface the same way. |
 | ⚠ warning triangle | This material is made of several layered textures (colour, normal, roughness or metallic), which SFM can't read. Bake it. |
 | **Bake textures** / **Bake again** | Bakes the selected material's layers into one texture. |
 | **Bake all layered** | Bakes every material with a warning triangle in one go. |
@@ -134,7 +135,7 @@ material's value, or its texture's average with a line naming the texture
 rougher, smoother or more or less metal without touching your Blender
 material: a texture is shifted as a whole, every pixel by the same amount
 (stopping at 0 and 1). The refresh button next to **Phong** keeps your
-change. A line also says when there's no normal map.
+change.
 
 **Source Material Settings** (VertexLitGeneric materials) are the VMT values
 themselves, grouped by what they change. When a material is first scanned

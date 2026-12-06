@@ -614,6 +614,17 @@ class BuildTest(unittest.TestCase):
             self.assertAlmostEqual(got, want, delta=1 / 255)  # an 8-bit image: 128/255
         plan_model(tree.nodes[OUTPUT_NODE_NAME])
 
+    def test_flat_normal_colour_is_the_users(self):
+        self.material_row('shirt_loona').normal_color = (0.6, 0.5, 0.9)
+        tree = build_tree(self.scene)
+        vmt = self.vmt(tree, 'shirt_loona')
+        phong = vmt.inputs['Normal texture'].links[0].from_node.inputs['Texture'].links[0].from_node
+        image = phong.inputs['Normal'].links[0].from_node.image
+        for got, want in zip(image.pixels[:4], (0.6, 0.5, 0.9, 1.0)):
+            self.assertAlmostEqual(got, want, delta=1 / 255)
+        self.assertNotEqual(image.name, 'sio_flat_normal')  # the default flat one stays flat
+        plan_model(tree.nodes[OUTPUT_NODE_NAME])
+
     def test_flex_graph(self):
         tree = build_tree(self.scene)
         inner = self.inner(tree)
