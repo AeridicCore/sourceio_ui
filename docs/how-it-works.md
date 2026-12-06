@@ -102,7 +102,8 @@ bodygroup left empty is deleted.
 | Eyes / EyeRefract | Eye materials only; set up in the Eyes panel. |
 
 The base texture and normal map are read from the material's Principled
-BSDF. A material with no texture gets a 32×32 texture of its base colour.
+BSDF. A material with no texture gets SourceIO's *Solid Color* node of its base
+colour (8×8, or the size of the textures it's combined with).
 *Flip green* converts an OpenGL (Blender) normal map to DirectX (Source). Scan
 turns it on unless the map is already DirectX: its image name contains
 `directx`, or its node chain separates and recombines the colour channels.
@@ -190,8 +191,9 @@ warp row's position (`fresnel`) *View angle*. Build then:
 - Any metalness (an image, or a value above 0): the base texture gets the
   metalness in its alpha and the VMT `$blendtintbybasealpha 1` with
   `$color2 [0.3 0.3 0.3]`, so only metal diffuse darkens. No `$envmap`.
-- The normal map, green flipped if *Flip green* is on (without one a 32×32
-  image of *Flat normal*, (0.5, 0.5, 1) by default, one per colour), goes through SourceIO's *PBR to Phong*, whose output with the
+- The normal map, green flipped if *Flip green* is on (without one a *Solid
+  Color* node of *Flat normal*, (0.5, 0.5, 1) by default, rendered at the
+  roughness/metalness images' size or 8×8), goes through SourceIO's *PBR to Phong*, whose output with the
   phong mask in alpha becomes `<material>_n.vtf` (`$bumpmap`).
 - `$phongexponent` above 0: written as is, no exponent texture (a warp texture only with *Phong warp* ticked). The
   phong mask (normal map alpha) is one rule of the roughness for every
@@ -242,9 +244,10 @@ warp row's position (`fresnel`) *View angle*. Build then:
     texture, masked by the metalness in the exponent texture's G).
 - SFM's VertexLitGeneric doesn't tint the rim by `$phongalbedotint` or
   `$phongtint` (seen in SFM).
-- *Light warp*: the ramp (a Blend texture's colour ramp) is sampled into a
-  256×16 `<material>_lightwarp.vtf` (`$lightwarptexture`, BGR888, no mipmaps,
-  clamped) at half value, because the shader looks it up at (N·L + 1) / 2 and
+- *Light warp*: SourceIO's *Color Ramp* node on the row's own ramp (a Blend
+  texture, so edits show in the tree without a rebuild) becomes a 256×16
+  `<material>_lightwarp.vtf` (`$lightwarptexture`, BGR888, no mipmaps,
+  clamped) at half value (*Scale* 0.5), because the shader looks it up at (N·L + 1) / 2 and
   doubles the texel. Ticking *Light warp* the first time makes a ramp with
   Source's own falloff; unticking keeps the ramp aside (`lightwarp_off`) for the
   next tick.
@@ -268,8 +271,11 @@ warp row's position (`fresnel`) *View angle*. Build then:
   (`build._fit_lobe`: inner stops from a grid, values minimax relative to the
   curve; about 2 s the first time in a session, 0.4 s after). Above 0 Source's own Fresnel multiply,
   black at 0 and white at 1. Reset ticks it on metal (the warp it exports
-  anyway) and unticks it, ramps deleted, on non-metal. At exponent > 0 a
-  ticked warp is written as the same 256×32 `<material>_phongwarp.vtf`;
+  anyway) and unticks it, ramps deleted, on non-metal. Ticked, the warp is
+  SourceIO's *Phong Warp* node with one *Color Ramp* node per row (on the row's
+  own ramp, at its Fresnel value), written as the 256×32
+  `<material>_phongwarp.vtf`. Unticked at exponent 0 the exact soft-highlight
+  warp is still a generated image: ramps can't hold that curve.
   `$phongfresnelranges` are always written as set. The sphere and the panel's
   square use the same `warp_at` as Build, at the texture's 256 columns,
   interpolated between them as Source filters the texture.

@@ -955,7 +955,7 @@ class SCB_PT_build(_Panel, bpy.types.Panel):
             layout.label(text='Enable the SourceIO add-on first', icon='ERROR')
             return
         if not sourceio_current():
-            layout.label(text='Update SourceIO (needs master 271303c or newer)', icon='ERROR')
+            layout.label(text='Update SourceIO (needs master cc9f7afc or newer)', icon='ERROR')
             return
         layout.operator('sio_character.build', icon='NODETREE')
         layout.label(text='Rebuilding replaces the generated node tree', icon='INFO')
