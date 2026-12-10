@@ -800,6 +800,17 @@ def _chain_iris(tree, row, vmt, name, material_dir, y, sources):
                        vmt.inputs['Iris texture'], y - 220, _tagger(row), 'iris')
 
 
+def write_phong(vmt, row, phong):
+    """``vmt``'s phong switch and, when ``phong``, the row's phong and rim values."""
+    vmt.phong = vmt.phong_fresnel_enabled = phong
+    if phong:
+        vmt.phong_boost, vmt.phong_exponent = row.phong_boost, row.phong_exponent
+        vmt.phong_fresnel_ranges = row.phong_fresnel_ranges
+        vmt.phong_tint = row.phong_tint
+        vmt.rimlight, vmt.rimlight_boost = row.rimlight, row.rimlight_boost
+        vmt.rimlight_exponent = row.rimlight_exponent
+
+
 def _build_material(tree, row, name, material_dir, y):
     """The VMT node for ``row`` and its chains, exported as ``<material_dir>/<name>``. Phong
     takes the row's values (set from the material by :func:`scan.init_phong`)."""
@@ -812,13 +823,7 @@ def _build_material(tree, row, name, material_dir, y):
         else:
             vmt.ambient_occlusion = 0.0
     sources = material_sources(row)
-    if sources is not None:
-        vmt.phong = vmt.phong_fresnel_enabled = True
-        vmt.phong_boost, vmt.phong_exponent = row.phong_boost, row.phong_exponent
-        vmt.phong_fresnel_ranges = row.phong_fresnel_ranges
-        vmt.phong_tint = row.phong_tint
-        vmt.rimlight, vmt.rimlight_boost = row.rimlight, row.rimlight_boost
-        vmt.rimlight_exponent = row.rimlight_exponent
+    write_phong(vmt, row, sources is not None)
     for chain in (_chain_iris, _chain_base, _chain_normal, _chain_exponent, _chain_phongwarp, _chain_lightwarp):
         chain(tree, row, vmt, name, material_dir, y, sources)
     return vmt

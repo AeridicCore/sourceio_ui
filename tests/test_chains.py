@@ -96,6 +96,19 @@ class ChainsTest(unittest.TestCase):
         self.assertNotIn('lightwarp_vtf', material_nodes(tree, row.mat))
         self.assertEqual(material_nodes(tree, row.mat)['pbr_to_phong'][0].as_pointer(), pointer)
 
+    def test_rebuild_chain_without_a_linked_material_changes_nothing(self):
+        row = self.material_row('body_female')
+        self.assertIsNone(rebuild_chain(self.settings, row, 'base'))  # no tree
+        tree = build_tree(self.scene)
+        names = sorted(tree.nodes.keys())
+        del tree[TREE_TAG]  # built before the tags
+        self.assertIsNone(rebuild_chain(self.settings, row, 'base'))
+        tree[TREE_TAG] = 1
+        skipped = self.material_row('eyeball_l')  # its mesh is skipped: not in the tree
+        self.assertIsNone(rebuild_chain(self.settings, skipped, 'iris'))
+        self.assertEqual(sorted(tree.nodes.keys()), names)
+        self.assertEqual(rebuild_chain(self.settings, row, 'base'), self.vmt(tree, 'body_female'))
+
     def test_rebuild_every_chain_exports_the_same(self):
         tree = build_tree(self.scene)
         before = self.asset(plan_model(tree.nodes[OUTPUT_NODE_NAME]), 'body_female.vmt')

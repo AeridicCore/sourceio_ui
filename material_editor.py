@@ -13,8 +13,8 @@ from pathlib import PurePosixPath
 import bpy
 
 from .build import (LIGHTWARP_SIZE, OUTPUT_NODE_NAME, PHONG_WARP_SIZE, TREE_TYPE, _color_ramp,
-                    _drop_unused_ramps, _node, _phong_warp, new_lightwarp, new_warp_ramp)
-from . import hlmv_preview, phong_preview
+                    _drop_unused_ramps, _node, _phong_warp, _untagged, new_lightwarp, new_warp_ramp)
+from . import chains, hlmv_preview, phong_preview
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .ui import _ramp_data, _set_ramp, _split
 
@@ -131,11 +131,20 @@ def remove_chain(vmt, label):
     _drop_unused_ramps()
 
 
-def _vtf_node(vmt, texture, suffix, offset_y):
+def _tagger(vmt):
+    """``tag(node, role)`` for nodes made for ``vmt``: :func:`chains.tag` in a tree Build tagged
+    (they become the material's linked chains), else nothing."""
+    if vmt.id_data.get(chains.TREE_TAG) and vmt.mat is not None:
+        name = vmt.mat.name
+        return lambda node, role: chains.tag(node, name, role)
+    return _untagged
+
+
+def _vtf_node(vmt, texture, suffix, offset_y, tag, role):
     """VTF Output of ``texture`` (a texture output) into the matching warp input of ``vmt``."""
     tree = vmt.id_data
-    vtf = _node(tree, VTF_OUTPUT, (vmt.location.x - 300, vmt.location.y + offset_y),
-                vtf_name=vtf_name(vmt, suffix), **WARP_VTF)
+    vtf = tag(_node(tree, VTF_OUTPUT, (vmt.location.x - 300, vmt.location.y + offset_y),
+                    vtf_name=vtf_name(vmt, suffix), **WARP_VTF), role)
     tree.links.new(texture, vtf.inputs['Texture'])
     return vtf
 
@@ -144,12 +153,12 @@ def add_light_warp(vmt, data=None):
     """Light warp chain: a Color Ramp at half value (Source doubles the texel), Source's own falloff
     unless ``data`` (:func:`ui._ramp_data`) gives the ramp, into ``$lightwarptexture``."""
     remove_chain(vmt, LIGHT_WARP_INPUT)
-    name = vmt.mat.name if vmt.mat else vmt.name
-    ramp = _color_ramp(vmt.id_data, new_lightwarp(f'{name}_lightwarp'), LIGHTWARP_SIZE,
-                       (vmt.location.x - 600, vmt.location.y - 700), scale=0.5)
+    name, tag = vmt.mat.name if vmt.mat else vmt.name, _tagger(vmt)
+    ramp = tag(_color_ramp(vmt.id_data, new_lightwarp(f'{name}_lightwarp'), LIGHTWARP_SIZE,
+                           (vmt.location.x - 600, vmt.location.y - 700), scale=0.5), 'lightwarp_ramp')
     if data is not None:
         _set_ramp(ramp.ramp.color_ramp, data)
-    vtf = _vtf_node(vmt, ramp.outputs['texture'], '_lightwarp', -700)
+    vtf = _vtf_node(vmt, ramp.outputs['texture'], '_lightwarp', -700, tag, 'lightwarp_vtf')
     vmt.id_data.links.new(vtf.outputs['VTF'], vmt.inputs[LIGHT_WARP_INPUT])
 
 
@@ -157,15 +166,15 @@ def add_phong_warp(vmt, rows=None):
     """Phong warp chain from ``rows`` (``[(fresnel, ramp data)]``; white at 0 and 1 by default):
     a Color Ramp per row into a Phong Warp, into ``$phongwarptexture``."""
     remove_chain(vmt, PHONG_WARP_INPUT)
-    name = vmt.mat.name if vmt.mat else vmt.name
+    name, tag = vmt.mat.name if vmt.mat else vmt.name, _tagger(vmt)
     ramps = []
     for fresnel, data in rows or ((0.0, None), (1.0, None)):
         texture = new_warp_ramp(f'{name}_phongwarp')
         if data is not None:
             _set_ramp(texture.color_ramp, data)
         ramps.append((fresnel, texture))
-    warp = _phong_warp(vmt.id_data, ramps, (vmt.location.x - 600, vmt.location.y - 1000))
-    vtf = _vtf_node(vmt, warp, '_phongwarp', -1000)
+    warp = _phong_warp(vmt.id_data, ramps, (vmt.location.x - 600, vmt.location.y - 1000), tag)
+    vtf = _vtf_node(vmt, warp, '_phongwarp', -1000, tag, 'phongwarp_vtf')
     vmt.id_data.links.new(vtf.outputs['VTF'], vmt.inputs[PHONG_WARP_INPUT])
 
 
@@ -291,6 +300,8 @@ class SCB_OT_MaterialWarpAdd(_EditOperator, bpy.types.Operator):
         tree = warp.id_data
         ramp = _color_ramp(tree, None, (PHONG_WARP_SIZE[0], 1),
                            (warp.location.x - 300, warp.location.y - 260 * warp.ramp_count))
+        if chains.MATERIAL_TAG in warp:  # a linked chain's: the ramp is part of it
+            chains.tag(ramp, warp[chains.MATERIAL_TAG], 'phongwarp_ramp')
         if nearest is not None:
             _set_ramp(ramp.ramp.color_ramp, _ramp_data(nearest[2].ramp.color_ramp))
         else:

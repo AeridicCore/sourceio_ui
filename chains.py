@@ -55,12 +55,18 @@ def material_nodes(tree, material) -> dict:
     return nodes
 
 
-def rebuild_chain(settings, row, chain: str) -> None:
+def rebuild_chain(settings, row, chain: str):
     """Replace ``chain``'s tagged nodes of ``row``'s material (and its dependents') with ones
-    built from the row now, linked to the same VMT input under the same file name."""
+    built from the row now, linked to the same VMT input under the same file name; returns the
+    VMT node, or ``None`` (nothing changed) when there's no tree, its nodes aren't tagged or it
+    doesn't have the material."""
     from . import build  # build imports this module
     tree = settings.tree
+    if tree is None or not tree.get(TREE_TAG) or row.mat is None:
+        return None
     nodes = material_nodes(tree, row.mat)
+    if 'vmt' not in nodes:
+        return None
     vmt = nodes['vmt'][0]
     rebuilt = (chain, *DEPENDENTS.get(chain, ()))
     name, y = PurePosixPath(vmt.vmt_path).stem, vmt.location.y
@@ -73,3 +79,4 @@ def rebuild_chain(settings, row, chain: str) -> None:
         for each in rebuilt:
             getattr(build, f'_chain_{each}')(tree, row, vmt, name, settings.material_dir, y, sources)
     build._drop_unused_ramps()
+    return vmt
