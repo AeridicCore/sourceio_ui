@@ -16,6 +16,11 @@ CASES = (
     ('shirt_loona', 'base_color', (0.2, 0.4, 0.6, 1.0)),
     ('body_female', 'normal_color', (0.4, 0.5, 1.0)),
     ('body_female', 'roughness_offset', 0.1),
+    ('body_female', 'phong_exponent', 12.0),
+    ('body_female', 'phong_fresnel_ranges', (0.1, 0.6, 3.0)),
+    ('body_female', 'rimlight', False),
+    ('body_female', 'rimlight_boost', 2.5),
+    ('body_female', 'metallic_offset', -0.3),
 )
 
 
@@ -41,8 +46,8 @@ class LinksTest(unittest.TestCase):
 
     def prepare(self, material, field):
         """Build with the nodes ``field`` needs; the row."""
-        if field == 'roughness_offset':
-            self.make_gold()  # roughness a value: PBR to Phong's input holds it
+        if field in ('roughness_offset', 'metallic_offset'):
+            self.make_gold()  # roughness and metalness values: the nodes' inputs hold them
         row = self.material_row(material)
         if field == 'base_color':
             row.base_image = None
@@ -112,6 +117,54 @@ class LinksTest(unittest.TestCase):
     def test_links_for_roles(self):
         self.assertIn(self.link('normal_color'), links.links_for_roles({'flat_normal'}))
         self.assertEqual({l.fields for l in links.links_for_roles({'metal_combine'})}, {('metallic_offset',)})
+
+    def test_metallic_offset_through_the_exponent_input(self):
+        self.make_gold()  # metal 1, $phongexponent 0: PBR to Phong takes the metalness
+        row = self.material_row('body_female')
+        build_tree(self.scene)
+        link, nodes = self.link('metallic_offset'), self.nodes(row)
+        self.assertIn('exponent_vtf', nodes)
+        row.metallic_offset = -0.3
+        link.forward(row, nodes)
+        self.assertAlmostEqual(nodes['pbr_to_phong'][0].inputs['Metalness'].default_value, 0.7, places=5)
+        del nodes['metal_combine']
+        row.metallic_offset = 0.0
+        links.apply_inverse(row, link.inverse(row, nodes))
+        self.assertAlmostEqual(row.metallic_offset, -0.3, places=5)
+
+    def test_inverses_without_their_nodes_return_nothing(self):
+        row = self.material_row('body_female')  # has a base image: no base_solid
+        build_tree(self.scene)
+        nodes = self.nodes(row)
+        self.assertNotIn('base_solid', nodes)
+        self.assertEqual(self.link('base_color').inverse(row, nodes), {})
+        row.normal_image = None
+        build_tree(self.scene)
+        nodes = self.nodes(row)
+        self.settings.tree.nodes.remove(nodes['flat_normal'][0])
+        self.assertEqual(self.link('normal_color').inverse(row, self.nodes(row)), {})
+
+    def test_non_phong_row_keeps_its_phong_values(self):
+        row = self.material_row('body_female')
+        row.phong, row.phong_boost = False, 2.5
+        build_tree(self.scene)
+        links.apply_inverse(row, self.link('phong_boost').inverse(row, self.nodes(row)))
+        self.assertAlmostEqual(row.phong_boost, 2.5, places=5)
+
+    def test_unlit_reads_back_no_ao(self):
+        row = self.material_row('body_female')
+        row.shader = 'UNLIT'
+        build_tree(self.scene)
+        self.assertEqual(self.link('ambient_occlusion').inverse(row, self.nodes(row)), {})
+
+    def test_unticked_warp_reads_back_no_fresnel(self):
+        self.make_gold()  # $phongexponent 0: Build's default warp
+        row = self.material_row('body_female')
+        row.use_phong_warp = False
+        build_tree(self.scene)
+        nodes = self.nodes(row)
+        self.assertIn('phongwarp', nodes)
+        self.assertEqual(self.link('phong_warp_rows').inverse(row, nodes), {})
 
 
 if __name__ == '__main__':

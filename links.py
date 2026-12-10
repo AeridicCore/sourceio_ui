@@ -31,16 +31,28 @@ def _first(nodes, role):
     return found[0] if found else None
 
 
+def _phong(row):
+    """Build writes the phong and rim values only on a phong VERTEXLIT material."""
+    return row.shader == 'VERTEXLIT' and row.phong
+
+
+def _vertexlit(row):
+    """Build writes the ambient occlusion only on VERTEXLIT."""
+    return row.shader == 'VERTEXLIT'
+
+
 def _vmt_copy(field):
     """A VMT node value of the same name as the row's ``field``."""
     def forward(row, nodes):
         vmt = _first(nodes, 'vmt')
-        if vmt is not None:
+        if vmt is not None and _phong(row):
             with _paused(row):
                 setattr(vmt, field, getattr(row, field))
 
     def inverse(row, nodes):
         vmt = _first(nodes, 'vmt')
+        if vmt is None or not _phong(row):
+            return {}
         value = getattr(vmt, field)
         return {field: tuple(value) if hasattr(value, '__len__') else value}
     return Link((field,), ('vmt',), 'value', forward, inverse)
@@ -48,7 +60,7 @@ def _vmt_copy(field):
 
 def _ao_forward(row, nodes):
     vmt = _first(nodes, 'vmt')
-    if vmt is None:
+    if vmt is None or not _vertexlit(row):
         return
     with _paused(row):
         if row.use_ambient_occlusion:
@@ -59,6 +71,8 @@ def _ao_forward(row, nodes):
 
 def _ao_inverse(row, nodes):
     vmt = _first(nodes, 'vmt')
+    if vmt is None or not _vertexlit(row):
+        return {}
     if vmt.ambient_occlusion <= 0.0:
         return {'use_ambient_occlusion': False}
     return {'use_ambient_occlusion': True, 'ambient_occlusion': vmt.ambient_occlusion,
@@ -74,7 +88,10 @@ def _base_color_forward(row, nodes):
 
 
 def _base_color_inverse(row, nodes):
-    r, g, b, a = _first(nodes, 'base_solid').color
+    solid = _first(nodes, 'base_solid')
+    if solid is None:
+        return {}
+    r, g, b, a = solid.color
     return {'base_color': (build.srgb_to_linear(r), build.srgb_to_linear(g), build.srgb_to_linear(b), a)}
 
 
@@ -86,7 +103,8 @@ def _normal_color_forward(row, nodes):
 
 
 def _normal_color_inverse(row, nodes):
-    return {'normal_color': tuple(_first(nodes, 'flat_normal').color[:3])}
+    solid = _first(nodes, 'flat_normal')
+    return {} if solid is None else {'normal_color': tuple(solid.color[:3])}
 
 
 def _warp_rows(row):
@@ -98,14 +116,17 @@ def _fresnel_forward(row, nodes):
     warp = _first(nodes, 'phongwarp')
     if warp is not None and row.use_phong_warp:
         with _paused(row):
-            for index, warp_row in enumerate(_warp_rows(row), 1):
+            for index, warp_row in enumerate(_warp_rows(row)[:warp.ramp_count], 1):
                 warp.inputs[f'Fresnel {index}'].default_value = warp_row.fresnel
 
 
 def _fresnel_inverse(row, nodes):
+    """Only the ticked rows: unticked, the node holds Build's default warp."""
     warp = _first(nodes, 'phongwarp')
+    if warp is None or not row.use_phong_warp:
+        return {}
     return {'phong_warp_rows': tuple(warp.inputs[f'Fresnel {index}'].default_value
-                                     for index in range(1, len(_warp_rows(row)) + 1))}
+                                     for index in range(1, warp.ramp_count + 1))}
 
 
 def _offset_link(field, label, offset_roles, value_inputs):
@@ -117,6 +138,8 @@ def _offset_link(field, label, offset_roles, value_inputs):
                 if role in nodes and present in nodes]
 
     def forward(row, nodes):
+        if not _phong(row):
+            return
         offset = getattr(row, field)
         source = phong_sources(row)[label]
         with _paused(row):
@@ -128,19 +151,23 @@ def _offset_link(field, label, offset_roles, value_inputs):
                     node.inputs[socket].default_value = float(shifted(source.value, offset))
 
     def inverse(row, nodes):
+        if not _phong(row):
+            return {}
         for role in offset_roles:
             node = _first(nodes, role)
             if node is not None:
                 return {field: node.inputs['B'].default_value}
+        found = holders(nodes)
+        if not found:
+            return {}
         source = phong_sources(row)[label]
         if source.image is not None:
             return {field: 0.0}  # no Math node: no offset
-        for node, socket in holders(nodes):
-            held, current = node.inputs[socket].default_value, getattr(row, field)
-            if abs(float(shifted(source.value, current)) - held) < 1e-6:
-                return {field: current}  # the row's offset gives it (clamped ends)
-            return {field: held - float(source.value)}
-        return {field: getattr(row, field)}
+        node, socket = found[0]
+        held, current = node.inputs[socket].default_value, getattr(row, field)
+        if abs(float(shifted(source.value, current)) - held) < 1e-6:
+            return {field: current}  # the row's offset gives it (clamped ends)
+        return {field: held - float(source.value)}
     roles = (*offset_roles, *(role for role, _, _ in value_inputs))
     return Link((field,), roles, 'value', forward, inverse)
 
