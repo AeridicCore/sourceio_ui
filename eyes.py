@@ -17,7 +17,7 @@ from statistics import median
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Matrix, Vector
+from mathutils import Color, Matrix, Vector
 
 from .sourceio_api import sourceio_module
 
@@ -177,10 +177,10 @@ def front_uv(point, centre, size) -> tuple[float, float]:
     return (0.5 + offset.dot(_LEFT_AXIS) / size, 0.5 + offset.dot(_UP) / size)
 
 
-def _emit_base_colour(material):
+def _emit_base_color(material):
     """Rewire ``material`` (a temporary copy) to emit its Principled Base Color.
 
-    Exact base colour, unlike the Diffuse Color pass, which leaves out what the
+    Exact base color, unlike the Diffuse Color pass, which leaves out what the
     specular layer reflects. Returns ``False`` when there is no Principled BSDF.
     """
     tree = material.node_tree
@@ -249,31 +249,30 @@ def _setup_front_render(scene, camera, eye, centre, size, resolution):
     render.resolution_x = render.resolution_y = resolution
     render.resolution_percentage = 100
     render.film_transparent = True  # marks what is outside the eye for fill_outside
-    render.dither_intensity = 0.0  # exact colours: the fill copies the edge colour
-    scene.cycles.use_denoising = False  # the denoiser shifted flat colours, brightest at the rim
+    render.dither_intensity = 0.0  # exact colors: the fill copies the edge color
+    scene.cycles.use_denoising = False  # the denoiser shifted flat colors, brightest at the rim
     render.image_settings.file_format, render.image_settings.color_mode = 'PNG', 'RGBA'
     scene.view_settings.view_transform, scene.view_settings.look = 'Standard', 'None'
     scene.view_settings.exposure, scene.view_settings.gamma = 0.0, 1.0
 
 
-def _iris_image(material_row, resolution):
+def _iris_image(material_row, width, height):
     """The row's iris image when this add-on made it, else a new one; never the user's."""
     image = material_row.iris_image
     if image is None or not image.get(IRIS_TAG):
-        image = bpy.data.images.new(f'{material_row.mat.name}_iris', resolution, resolution,
-                                    alpha=True)
+        image = bpy.data.images.new(f'{material_row.mat.name}_iris', width, height, alpha=True)
         image[IRIS_TAG] = True
-    elif tuple(image.size) != (resolution, resolution):
-        image.scale(resolution, resolution)
+    elif tuple(image.size) != (width, height):
+        image.scale(width, height)
     return image
 
 
-#: The nearest-colour fill runs on a grid at most this wide (blocks of a bigger image averaged).
+#: The nearest-color fill runs on a grid at most this wide (blocks of a bigger image averaged).
 _FILL_GRID = 1024
 
 
 def _nearest(rgb, known):
-    """``rgb`` (H×W×3) where every pixel outside ``known`` takes the colour of the nearest known
+    """``rgb`` (H×W×3) where every pixel outside ``known`` takes the color of the nearest known
     pixel. Jump flooding: each pixel keeps the nearest known pixel found so far and checks its 8
     neighbours at steps of half the size, a quarter, …, 1 (and 1 once more), so about
     log2(size) passes whatever the gaps."""
@@ -304,12 +303,12 @@ def _nearest(rgb, known):
 
 
 def fill_outside(pixels, size):
-    """RGBA ``pixels`` with every see-through pixel given the colour of the
+    """RGBA ``pixels`` with every see-through pixel given the color of the
     nearest fully opaque one (:func:`_nearest`); all pixels end opaque. The
     antialiased rim is refilled too: its partly covered pixels come out too
     bright from the render. Images wider than :data:`_FILL_GRID` are filled on a
     grid of block averages of their opaque pixels, so empty space takes the
-    nearest island's colour in blocks of at most size / 1024 pixels."""
+    nearest island's color in blocks of at most size / 1024 pixels."""
     rgba = np.asarray(pixels, dtype=np.float32).reshape(size, size, 4).copy()
     known = rgba[..., 3] >= 1.0
     if not known.any():
@@ -327,12 +326,90 @@ def fill_outside(pixels, size):
         sums = weighted.reshape(grid, block, grid, block, 3).sum(axis=(1, 3))
         counts = weights.reshape(grid, block, grid, block).sum(axis=(1, 3))
         grid_known = counts > 0
-        colours = np.zeros_like(sums)
-        colours[grid_known] = sums[grid_known] / counts[grid_known, None]
-        filled = _nearest(colours, grid_known).repeat(block, axis=0).repeat(block, axis=1)[:size, :size]
+        colors = np.zeros_like(sums)
+        colors[grid_known] = sums[grid_known] / counts[grid_known, None]
+        filled = _nearest(colors, grid_known).repeat(block, axis=0).repeat(block, axis=1)[:size, :size]
     rgba[..., :3] = np.where(known[..., None], rgb, filled)
     rgba[..., 3] = 1.0
     return rgba.ravel()
+
+
+def _grown(mask, radius):
+    """``mask`` grown by ``radius`` pixels (a disc)."""
+    h, w = mask.shape
+    out = mask.copy()
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            if dy * dy + dx * dx <= radius * radius:
+                out[max(0, dy):h + min(0, dy), max(0, dx):w + min(0, dx)] |= \
+                    mask[max(0, -dy):h - max(0, dy), max(0, -dx):w - max(0, dx)]
+    return out
+
+
+def _reachable(seed, allowed):
+    """The ``allowed`` pixels connected to ``seed`` (4-neighbour): every run of allowed pixels
+    along a row, then along a column, that holds a reached pixel is reached, until nothing grows."""
+    reached = seed & allowed
+    while True:
+        before = int(reached.sum())
+        for axis in (1, 0):
+            runs = np.cumsum(~allowed, axis=axis)  # one id per run within a line
+            line = np.arange(allowed.shape[1 - axis])
+            runs = runs + (line[:, None] if axis == 1 else line[None, :]) * (allowed.shape[axis] + 1)
+            hit = np.zeros(runs.max() + 1, bool)
+            hit[runs[reached]] = True
+            reached = hit[runs] & allowed
+        if reached.sum() == before:
+            return reached
+
+
+#: Pixels across an iris rim that may be a mix of iris and eyeball.
+_RIM = 2
+
+
+def separate_eyeball(pixels):
+    """Split an opaque eye picture (H×W×4, iris on a plain eyeball, as baked eye textures come)
+    into ``(iris, eyeball color)``: the iris with the eyeball transparent around it, for
+    ``$iris``, and the eyeball's RGB in the picture's own encoding.
+
+    The eyeball color is the median of the picture's border. The eyeball is every pixel within
+    a tolerance of it that connects to the border, so eyeball-colored spots inside the iris
+    (catchlights) stay iris. Rim pixels are unmixed: alpha is how far a pixel sits from the
+    eyeball color towards the nearest solid iris pixel's, and the eyeball part is taken out of
+    its color, so the iris over the found eyeball color is the original and over another color
+    shows no fringe of the old one. Raises ``ValueError`` when the picture already has
+    transparency or no iris stands out."""
+    rgba = np.asarray(pixels, np.float32)
+    if (rgba[..., 3] < 0.99).any():
+        raise ValueError('it already has transparency: its eyeball looks separated already')
+    rgb = rgba[..., :3]
+    h, w = rgb.shape[:2]
+    band = max(2, min(h, w) // 64)
+    border = np.zeros((h, w), bool)
+    border[:band], border[-band:], border[:, :band], border[:, -band:] = True, True, True, True
+    eyeball = np.median(rgb[border], axis=0)
+    distance = np.linalg.norm(rgb - eyeball, axis=-1)
+    tolerance = max(0.06, 3.0 * float(np.percentile(distance[border], 95)))  # a little noise is eyeball
+    iris = ~_reachable(border, distance < tolerance)
+    solid = ~_grown(~iris, _RIM)
+    colored = solid & (distance >= tolerance)  # catchlights are iris but not its color
+    if not colored.any():
+        raise ValueError('no iris stands out from the eyeball color around it')
+    # The iris color next to each pixel, around the iris only (a whole 4K image took 18 s);
+    # farther out, the iris's mean color.
+    ys, xs = np.nonzero(iris)
+    box = (slice(max(0, ys.min() - 4 * _RIM), ys.max() + 4 * _RIM + 1),
+           slice(max(0, xs.min() - 4 * _RIM), xs.max() + 4 * _RIM + 1))
+    nearest = np.broadcast_to(rgb[colored].mean(axis=0), rgb.shape).copy()
+    nearest[box] = _nearest(rgb[box], colored[box])
+    rim = _grown(iris, _RIM) & ~solid
+    towards = nearest - eyeball
+    share = ((rgb - eyeball) * towards).sum(-1) / np.maximum((towards * towards).sum(-1), 1e-6)
+    alpha = np.where(solid, 1.0, np.where(rim, np.clip(share, 0.0, 1.0), 0.0)).astype(np.float32)
+    unmixed = eyeball + (rgb - eyeball) / np.maximum(alpha, 1e-3)[..., None]
+    # See-through pixels take the nearest iris color, so filtering at the rim brings in no eyeball.
+    color = np.where(solid[..., None], rgb, np.where((alpha > 0.02)[..., None], unmixed, nearest))
+    return np.concatenate((np.clip(color, 0.0, 1.0), alpha[..., None]), axis=2), eyeball
 
 
 def bake_iris(scene, row, resolution=512):
@@ -359,8 +436,8 @@ def bake_iris(scene, row, resolution=512):
     render_scene = camera = loaded = None
     folder = tempfile.mkdtemp(prefix='sio_iris_')
     try:
-        if not _emit_base_colour(temp_material):
-            raise RuntimeError(f'{material.name} has no Principled BSDF to take the colour from')
+        if not _emit_base_color(temp_material):
+            raise RuntimeError(f'{material.name} has no Principled BSDF to take the color from')
         mesh.materials.clear()
         mesh.materials.append(temp_material)
         for polygon in mesh.polygons:
@@ -372,7 +449,7 @@ def bake_iris(scene, row, resolution=512):
         render_scene.render.filepath = os.path.join(folder, 'iris.png')
         bpy.ops.render.render(write_still=True, scene=render_scene.name)
         loaded = bpy.data.images.load(render_scene.render.filepath)
-        image = _iris_image(material_row, resolution)
+        image = _iris_image(material_row, resolution, resolution)
         image.pixels.foreach_set(fill_outside(loaded.pixels[:], resolution))
         image.pack()
     finally:
@@ -393,9 +470,9 @@ def bake_iris(scene, row, resolution=512):
 
 
 class SCB_OT_BakeIris(bpy.types.Operator):
-    """Bake the eye material's colour into an iris texture (saves the file first)"""
+    """Bake the eye material's color into an iris texture (saves the file first)"""
     bl_idname = 'sio_character.bake_iris'
-    bl_label = 'Bake from material'
+    bl_label = 'Bake from Material'
     bl_options = {'REGISTER', 'UNDO'}
 
     object_name: bpy.props.StringProperty()
@@ -418,12 +495,52 @@ class SCB_OT_BakeIris(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class SCB_OT_SeparateEyeball(bpy.types.Operator):
+    """Cut the eyeball out of an iris texture that has both (iris on a plain eyeball): the iris
+    becomes a new texture, transparent around it, and the eyeball color becomes the material's
+    Eyeball Color. The original image is kept as it is"""
+    bl_idname = 'sio_character.separate_eyeball'
+    bl_label = 'Separate Eyeball Color'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+
+    def execute(self, context):
+        row = next((r for r in context.scene.sio_character.materials
+                    if r.mat is not None and r.mat.name == self.material_name), None)
+        source = row.iris_image if row is not None else None
+        if source is None:
+            self.report({'ERROR'}, f'{self.material_name}: no iris texture to separate')
+            return {'CANCELLED'}
+        width, height = source.size
+        pixels = np.empty(width * height * 4, np.float32)
+        source.pixels.foreach_get(pixels)
+        try:
+            iris, eyeball = separate_eyeball(pixels.reshape(height, width, 4))
+        except ValueError as exc:
+            self.report({'ERROR'}, f'{source.name}: {exc}')
+            return {'CANCELLED'}
+        # shortcut: values are copied in the source's encoding, so a float (linear) source comes
+        # out too dark in the 8-bit sRGB result; convert when float iris sources turn up.
+        image = _iris_image(row, width, height)
+        image.pixels.foreach_set(iris.ravel())
+        image.pack()
+        row.iris_image = image
+        # An 8-bit sRGB image holds sRGB values; Eyeball color is linear.
+        color = Color(eyeball.tolist())
+        if not source.is_float and source.colorspace_settings.name == 'sRGB':
+            color = color.from_srgb_to_scene_linear()
+        row.base_color = (*color, 1.0)
+        self.report({'INFO'}, f'{image.name}: iris without the eyeball; Eyeball Color set')
+        return {'FINISHED'}
+
+
 class SCB_OT_PlaceEyePosition(bpy.types.Operator):
     """Place the eye position with an empty (usually on the bridge of the nose), then press again
     to store it: the eyes attachment the viewTarget follows sits there, facing it from between the
     eyes, and $eyeposition copies it"""
     bl_idname = 'sio_character.place_eye_position'
-    bl_label = 'Place eye position'
+    bl_label = 'Place Eye Position'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -464,8 +581,8 @@ class SCB_OT_PlaceEyePosition(bpy.types.Operator):
         for obj in context.view_layer.objects:
             obj.select_set(obj == empty)
         context.view_layer.objects.active = empty
-        self.report({'INFO'}, 'Move the empty to the eye position, then press Store eye position')
+        self.report({'INFO'}, 'Move the empty to the eye position, then press Store Eye Position')
         return {'FINISHED'}
 
 
-classes = (SCB_OT_BakeIris, SCB_OT_PlaceEyePosition)
+classes = (SCB_OT_BakeIris, SCB_OT_SeparateEyeball, SCB_OT_PlaceEyePosition)

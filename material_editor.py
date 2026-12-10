@@ -4,7 +4,7 @@ Not tied to Scan or Build: the tree is the data, so it works on any SourceIO mod
 included. It edits what a VMT node holds (phong, rim light, surface values), the light warp and
 phong warp chains (Color Ramp → VTF Output, Color Ramps → Phong Warp → VTF Output; it adds and
 removes them), and the texture sources simple enough to show on their own (an image, a solid
-colour, PBR to Phong). Anything else feeding a texture (math nodes and the like) is left to the
+color, PBR to Phong). Anything else feeding a texture (math nodes and the like) is left to the
 graph. Build's Materials panel rebuilds a material's nodes from its own settings when those
 change, replacing edits made here."""
 
@@ -29,7 +29,8 @@ SIMPLE_SOURCES = ('SourceIOImageSourceNode', 'SourceIOExternalTextureNode', 'Sou
 #: VMT node values Copy and Paste carry.
 MATERIAL_PROPS = ('phong', 'phong_exponent', 'phong_boost', 'phong_tint', 'phong_fresnel_enabled',
                   'phong_fresnel_ranges', 'phong_albedo_tint', 'rimlight', 'rimlight_boost',
-                  'rimlight_exponent', 'rim_mask', 'halflambert', 'color', 'blend_tint_by_base_alpha')
+                  'rimlight_exponent', 'rim_mask', 'ambient_occlusion', 'ambient_occlusion_tint',
+                  'halflambert', 'color', 'blend_tint_by_base_alpha')
 #: Surface values the Surface section shows, where the node has them.
 SURFACE_PROPS = ('color', 'blend_tint_by_base_alpha', 'halflambert', 'translucent', 'alphatest',
                  'alphatest_reference', 'nocull', 'selfillum')
@@ -205,10 +206,10 @@ class _EditOperator:
 
 
 class SCB_OT_MaterialLightWarp(_EditOperator, bpy.types.Operator):
-    """Add a light warp (a colour ramp that replaces the diffuse falloff, starting as Source's
+    """Add a light warp (a color ramp that replaces the diffuse falloff, starting as Source's
     own), or remove it and the nodes making it"""
     bl_idname = 'sio_material.light_warp'
-    bl_label = 'Light warp'
+    bl_label = 'Light Warp'
 
     enable: bpy.props.BoolProperty()
 
@@ -224,10 +225,10 @@ class SCB_OT_MaterialLightWarp(_EditOperator, bpy.types.Operator):
 
 
 class SCB_OT_MaterialPhongWarp(_EditOperator, bpy.types.Operator):
-    """Add a phong warp (colour ramps that shape and colour the highlight by view angle, starting
+    """Add a phong warp (color ramps that shape and color the highlight by view angle, starting
     white: no change), or remove it and the nodes making it"""
     bl_idname = 'sio_material.phong_warp'
-    bl_label = 'Phong warp'
+    bl_label = 'Phong Warp'
 
     enable: bpy.props.BoolProperty()
 
@@ -243,7 +244,7 @@ class SCB_OT_MaterialPhongWarp(_EditOperator, bpy.types.Operator):
 
 
 class SCB_OT_MaterialPhongWarpPreset(_EditOperator, bpy.types.Operator):
-    """Replace the active material's Phong warp ramps and Fresnel ranges"""
+    """Replace the active material's Phong Warp ramps and Fresnel ranges"""
     bl_idname = 'sio_material.phong_warp_preset'
     bl_label = 'Phong Warp Preset'
 
@@ -272,7 +273,7 @@ def _active_warp(context):
 class SCB_OT_MaterialWarpAdd(_EditOperator, bpy.types.Operator):
     """Add a phong warp ramp in the middle of the widest view angle gap, a copy of the nearest one"""
     bl_idname = 'sio_material.phong_warp_add'
-    bl_label = 'Add phong warp ramp'
+    bl_label = 'Add Phong Warp Ramp'
 
     @classmethod
     def poll(cls, context):
@@ -304,7 +305,7 @@ class SCB_OT_MaterialWarpAdd(_EditOperator, bpy.types.Operator):
 class SCB_OT_MaterialWarpRemove(_EditOperator, bpy.types.Operator):
     """Remove this phong warp ramp"""
     bl_idname = 'sio_material.phong_warp_remove'
-    bl_label = 'Remove phong warp ramp'
+    bl_label = 'Remove Phong Warp Ramp'
 
     index: bpy.props.IntProperty()
 
@@ -341,7 +342,7 @@ _copied = None
 class SCB_OT_MaterialCopy(_EditOperator, bpy.types.Operator):
     """Copy this material's phong, rim light, surface values and warp ramps"""
     bl_idname = 'sio_material.copy'
-    bl_label = 'Copy material settings'
+    bl_label = 'Copy Material Settings'
     bl_options = set()
 
     def execute(self, context):
@@ -358,7 +359,7 @@ class SCB_OT_MaterialCopy(_EditOperator, bpy.types.Operator):
 class SCB_OT_MaterialPaste(_EditOperator, bpy.types.Operator):
     """Paste the copied material settings onto this material, warp ramps included"""
     bl_idname = 'sio_material.paste'
-    bl_label = 'Paste material settings'
+    bl_label = 'Paste Material Settings'
 
     @classmethod
     def poll(cls, context):
@@ -384,7 +385,7 @@ class SCB_OT_MaterialPreview(bpy.types.Operator):
     """Show the tree's compiled model in the 3D view with SFM's own shaders (SourceIO's Show
     compiled model); edits here update it live. Press again to turn it off"""
     bl_idname = 'sio_material.preview'
-    bl_label = 'Preview compiled model'
+    bl_label = 'Preview Compiled Model'
 
     @classmethod
     def poll(cls, context):
@@ -523,7 +524,7 @@ class SCB_PT_material_editor(bpy.types.Panel):
                 box.template_icon(icon_value=sphere, scale=6.0)
         header, panel = layout.panel('sio_material_rim', default_closed=False)
         header.active = vmt.phong
-        header.prop(vmt, 'rimlight', text='Rim light')
+        header.prop(vmt, 'rimlight', text='Rim Light')
         if panel is not None:
             panel.active = vmt.phong and vmt.rimlight
             col = _split(panel)
@@ -531,17 +532,24 @@ class SCB_PT_material_editor(bpy.types.Panel):
                 col.prop(vmt, name)
             if vmt.inputs['Phong exponent texture'].is_linked:
                 col.prop(vmt, 'rim_mask')
+        if vmt.bl_idname == 'SourceIOVertexLitGenericVMTNode' and hasattr(vmt, 'ambient_occlusion'):
+            header, panel = layout.panel('sio_material_ao', default_closed=False)
+            header.label(text='Ambient Occlusion')
+            if panel is not None:
+                col = _split(panel)
+                col.prop(vmt, 'ambient_occlusion', slider=True)
+                col.prop(vmt, 'ambient_occlusion_tint')
         SCB_PT_material_editor._draw_light_warp(layout, vmt)
         SCB_PT_material_editor._draw_phong_warp(layout, vmt)
 
     @staticmethod
     def _draw_light_warp(layout, vmt):
-        if _missing_input(layout, vmt, LIGHT_WARP_INPUT, 'Light warp'):
+        if _missing_input(layout, vmt, LIGHT_WARP_INPUT, 'Light Warp'):
             return
         linked = vmt.inputs[LIGHT_WARP_INPUT].is_linked
         header, panel = layout.panel('sio_material_lightwarp', default_closed=not linked)
         header.active = vmt.phong
-        header.operator('sio_material.light_warp', text='Light warp', depress=linked,
+        header.operator('sio_material.light_warp', text='Light Warp', depress=linked,
                         icon='CHECKBOX_HLT' if linked else 'CHECKBOX_DEHLT', emboss=False).enable = not linked
         if panel is None or not linked:
             return
@@ -554,13 +562,13 @@ class SCB_PT_material_editor(bpy.types.Panel):
 
     @staticmethod
     def _draw_phong_warp(layout, vmt):
-        if _missing_input(layout, vmt, PHONG_WARP_INPUT, 'Phong warp'):
+        if _missing_input(layout, vmt, PHONG_WARP_INPUT, 'Phong Warp'):
             return
         linked = vmt.inputs[PHONG_WARP_INPUT].is_linked
         header, panel = layout.panel('sio_material_phongwarp', default_closed=not linked)
         toggle = header.row()
         toggle.active = vmt.phong
-        toggle.operator('sio_material.phong_warp', text='Phong warp', depress=linked,
+        toggle.operator('sio_material.phong_warp', text='Phong Warp', depress=linked,
                         icon='CHECKBOX_HLT' if linked else 'CHECKBOX_DEHLT', emboss=False).enable = not linked
         header.operator_menu_enum('sio_material.phong_warp_preset', 'preset', text='Presets')
         if panel is None or not linked:
@@ -576,13 +584,13 @@ class SCB_PT_material_editor(bpy.types.Panel):
         for index, socket, ramp in sorted(warp_rows(warp), key=lambda row: row[1].default_value):
             box = panel.box()
             line = box.row(align=True)
-            line.prop(socket, 'default_value', text='View angle', slider=True)
+            line.prop(socket, 'default_value', text='View Angle', slider=True)
             line.operator('sio_material.phong_warp_remove', text='', icon='X').index = index
             if ramp is not None and ramp.ramp is not None:
                 box.template_color_ramp(ramp.ramp, 'color_ramp', expand=True)
             else:
                 box.label(text='Made by other nodes: edit it in the graph', icon='NODETREE')
-        panel.operator('sio_material.phong_warp_add', text='Add ramp', icon='ADD')
+        panel.operator('sio_material.phong_warp_add', text='Add Ramp', icon='ADD')
 
     @staticmethod
     def _draw_surface(layout, vmt):

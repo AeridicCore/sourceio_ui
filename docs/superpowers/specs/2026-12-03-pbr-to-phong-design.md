@@ -17,7 +17,7 @@ default, with the settings editable per material in the Materials panel.
   channel image whose size differs from the normal map gets a Resize node. A material with no
   normal map gets a generated flat normal (sized like the largest channel image, else 32×32).
 - **Layered Roughness/Metallic** (node groups, math, several images) flag the material like layered
-  colour does. **Bake textures** / **Bake all layered** also bake them into packed Non-Color
+  color does. **Bake textures** / **Bake all layered** also bake them into packed Non-Color
   images `<material>_baked_rough` / `<material>_baked_metal`, which then feed the node.
 - **Outputs**: `<material>_phong.vtf` → `$phongexponenttexture`; the normal map `<material>_n.vtf`
   carries the specular mask in alpha.

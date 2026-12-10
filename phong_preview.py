@@ -3,7 +3,7 @@ with the shader's own math (SDK 2013 VertexLitGeneric, as decompiled from SFM) u
 fixed key light, so a change to any phong value shows at once.
 
 Not a render: one light, no shadows or environment, and the material's roughness, metalness and
-base colour as their texture averages."""
+base color as their texture averages."""
 
 from concurrent.futures import ThreadPoolExecutor
 
@@ -44,7 +44,7 @@ def _image_key(image):
 
 
 def _image_mean(image):
-    """``(raw RGBA mean, linear RGB mean)`` of ``image``; 8-bit colour images hold sRGB."""
+    """``(raw RGBA mean, linear RGB mean)`` of ``image``; 8-bit color images hold sRGB."""
     key = _image_key(image)
     if key not in _means:
         pixels = np.empty(len(image.pixels), np.float32)
@@ -124,7 +124,7 @@ def look(row):
     rough = source_mean(sources['Roughness'])
     base = (tuple(_image_mean(row.base_image)[1]) if row.base_image is not None
             else tuple(row.base_color[:3]))
-    # As build.mean_f0: the colour Blender renders sets metal's reflectance.
+    # As build.mean_f0: the color Blender renders sets metal's reflectance.
     rendered = base if row.base_image is not None else tuple(trace_base(row.mat)[1][:3])
     luminance = float(np.dot(rendered, (0.2126, 0.7152, 0.0722)))
     dielectric = trace_specular(row.mat)[0]
@@ -206,12 +206,12 @@ def sphere(look_values):
     rim = 0.0
     if rimlight:  # ambient-lit, up-facing, untinted (as seen in SFM)
         rim = (AMBIENT * rim_boost * (1.0 - facing) ** rim_exponent * np.clip(y, 0.0, 1.0))[..., None]
-    colour = diffuse + np.maximum(specular, rim)
+    color = diffuse + np.maximum(specular, rim)
 
     # Soft clip, so a boosted highlight keeps its shape instead of a flat white disc; then sRGB.
-    colour = (1.0 - np.exp(-colour)) * inside[..., None]
-    colour = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * colour ** (1 / 2.4) - 0.055)
-    blocks = np.concatenate((colour, inside[..., None]), axis=-1)
+    color = (1.0 - np.exp(-color)) * inside[..., None]
+    color = np.where(color <= 0.0031308, color * 12.92, 1.055 * color ** (1 / 2.4) - 0.055)
+    blocks = np.concatenate((color, inside[..., None]), axis=-1)
     pixels = blocks.reshape(SIZE, SAMPLES, SIZE, SAMPLES, 4).mean(axis=(1, 3))
     pixels[..., :3] /= np.maximum(pixels[..., 3:], 1e-6)  # premultiplied → straight alpha
     return pixels.astype(np.float32)
@@ -305,11 +305,11 @@ def warp_icon(row):
     def make():
         centres = (np.arange(WARP_ICON) + 0.5) / WARP_ICON
         u, v = np.meshgrid(centres, centres)
-        colour = np.clip(warp_at(*warp_rows(row, WARP_ICON), u, v), 0.0, 1.0)
-        # sRGB, as the ramp widgets above it show the same colours.
-        colour = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * colour ** (1 / 2.4) - 0.055)
+        color = np.clip(warp_at(*warp_rows(row, WARP_ICON), u, v), 0.0, 1.0)
+        # sRGB, as the ramp widgets above it show the same colors.
+        color = np.where(color <= 0.0031308, color * 12.92, 1.055 * color ** (1 / 2.4) - 0.055)
         pixels = np.ones((WARP_ICON, WARP_ICON, 4), np.float32)
-        pixels[..., :3] = colour[::-1]  # icons run bottom to top
+        pixels[..., :3] = color[::-1]  # icons run bottom to top
         return pixels
 
     return _cached('warp' + str(hash(values)), WARP_ICON, make)
@@ -317,14 +317,14 @@ def warp_icon(row):
 
 def graph_warp_icon(warp):
     """``icon_id`` of SourceIO Phong Warp node ``warp``'s texture as it bakes (sRGB, as the ramp
-    widgets show the colours), keyed by the node and its ramps; 0 when it can't bake yet."""
+    widgets show the colors), keyed by the node and its ramps; 0 when it can't bake yet."""
     node_signature = sourceio_module('source1.export_graph.live_textures').node_signature
 
     def make():
         texture = sourceio_module('source1.export_graph.resolver').GraphResolver()(warp.outputs['texture'])
         pixels = np.array(texture.bake((WARP_ICON, WARP_ICON)), np.float32)  # bottom row first, as icons run
-        colour = np.clip(pixels[..., :3], 0.0, 1.0)
-        pixels[..., :3] = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * colour ** (1 / 2.4) - 0.055)
+        color = np.clip(pixels[..., :3], 0.0, 1.0)
+        pixels[..., :3] = np.where(color <= 0.0031308, color * 12.92, 1.055 * color ** (1 / 2.4) - 0.055)
         pixels[..., 3] = 1.0
         return pixels
 

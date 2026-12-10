@@ -4,10 +4,12 @@ import unittest
 
 import bmesh
 import bpy
-from mathutils import Vector
+import numpy as np
+from mathutils import Color, Vector
 
 from sourceio_ui.eyes import (
-    eye_bone, eye_centre, eye_diameter, eye_side, front_uv, iris_coverage)
+    eye_bone, eye_centre, eye_diameter, eye_side, front_uv, iris_coverage, separate_eyeball)
+from sourceio_ui.scan import scan_scene
 from sourceio_ui.tests import fixtures
 
 CENTRE_L = fixtures.EYE_CENTRES['L']
@@ -105,6 +107,83 @@ class EyeGeometryTest(unittest.TestCase):
                       (1.0, 0.5))
         assert_vector(self, front_uv(CENTRE_L + Vector((0, 0, -size / 2)), CENTRE_L, size),
                       (0.5, 0.0))
+
+
+def _combined_eye(size=64, sclera=(0.9, 0.85, 0.8), iris=(0.7, 0.15, 0.15)):
+    """An iris and eyeball in one opaque image: an anti-aliased iris disc (radius size / 4, 4×4
+    supersampled) on a plain eyeball, with an eyeball-colored catchlight inside the iris.
+    Returns (H×W×4 pixels, coverage of the disc per pixel)."""
+    sub = (np.arange(size * 4) + 0.5) / 4
+    y, x = np.meshgrid(sub, sub, indexing='ij')
+    inside = (x - size / 2) ** 2 + (y - size / 2) ** 2 < (size / 4) ** 2
+    coverage = inside.reshape(size, 4, size, 4).mean(axis=(1, 3))
+    rgb = coverage[..., None] * np.array(iris) + (1 - coverage[..., None]) * np.array(sclera)
+    c = size // 2 + size // 8
+    rgb[c:c + 3, c:c + 3] = sclera  # catchlight: eyeball color, but part of the iris
+    pixels = np.concatenate((rgb, np.ones((size, size, 1))), axis=2).astype(np.float32)
+    return pixels, coverage
+
+
+class SeparateEyeballTest(unittest.TestCase):
+    def test_finds_the_eyeball_color(self):
+        pixels, _ = _combined_eye()
+        _, sclera = separate_eyeball(pixels)
+        np.testing.assert_allclose(sclera, (0.9, 0.85, 0.8), atol=1e-4)
+
+    def test_iris_over_the_eyeball_looks_like_the_original(self):
+        pixels, _ = _combined_eye()
+        iris, sclera = separate_eyeball(pixels)
+        alpha = iris[..., 3:]
+        over = iris[..., :3] * alpha + sclera * (1 - alpha)
+        np.testing.assert_allclose(over, pixels[..., :3], atol=0.01)
+
+    def test_rim_keeps_no_eyeball_color(self):
+        # Over another eyeball color the rim must not show the old one: over black, coverage × iris.
+        # One rim pixel touches the catchlight, whose color isn't the iris's.
+        pixels, coverage = _combined_eye()
+        iris, _ = separate_eyeball(pixels)
+        rim = (coverage > 0) & (coverage < 1)
+        over_black = (iris[..., :3] * iris[..., 3:])[rim]
+        np.testing.assert_allclose(over_black, coverage[rim, None] * np.array((0.7, 0.15, 0.15)), atol=0.02)
+
+    def test_catchlight_inside_the_iris_stays(self):
+        pixels, _ = _combined_eye()
+        iris, _ = separate_eyeball(pixels)
+        c = 64 // 2 + 64 // 8
+        np.testing.assert_array_equal(iris[c:c + 3, c:c + 3, 3], 1.0)
+        self.assertEqual(iris[0, 0, 3], 0.0)
+
+    def test_refuses_an_image_already_separated(self):
+        pixels, _ = _combined_eye()
+        pixels[:4, :4, 3] = 0.0
+        with self.assertRaisesRegex(ValueError, 'already'):
+            separate_eyeball(pixels)
+
+    def test_refuses_an_image_without_an_iris(self):
+        with self.assertRaisesRegex(ValueError, 'no iris'):
+            separate_eyeball(np.ones((32, 32, 4), np.float32))
+
+
+class SeparateEyeballOperatorTest(unittest.TestCase):
+    def setUp(self):
+        fixtures.make_eye_scene()
+        scan_scene(bpy.context.scene)
+        self.row = next(r for r in bpy.context.scene.sio_character.materials if r.mat.name == 'eyeball_l')
+        pixels, _ = _combined_eye()
+        self.source = bpy.data.images.new('combined_eye', 64, 64, alpha=True)
+        self.source.pixels.foreach_set(pixels.ravel())
+        self.row.iris_image = self.source
+
+    def test_row_gets_the_iris_and_the_eyeball_color(self):
+        before = np.array(self.source.pixels[:])
+        self.assertEqual(bpy.ops.sio_character.separate_eyeball(material_name='eyeball_l'), {'FINISHED'})
+        iris = self.row.iris_image
+        self.assertEqual((iris.name, tuple(iris.size)), ('eyeball_l_iris', (64, 64)))
+        self.assertTrue(iris.packed_file)
+        self.assertEqual(iris.pixels[3], 0.0)  # eyeball cut out
+        np.testing.assert_array_equal(np.array(self.source.pixels[:]), before)  # the user's image untouched
+        want = Color((0.9, 0.85, 0.8)).from_srgb_to_scene_linear()  # an 8-bit sRGB image's values
+        np.testing.assert_allclose(self.row.base_color[:3], want, atol=0.01)  # within 8-bit rounding
 
 
 if __name__ == '__main__':

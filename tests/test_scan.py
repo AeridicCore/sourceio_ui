@@ -177,7 +177,7 @@ class ScanTest(unittest.TestCase):
         material.node_tree.links.new(rgb.outputs[0], mix.inputs['A'])
         material.node_tree.links.new(mix.outputs['Result'],
                                      fixtures.principled(material).inputs['Base Color'])
-        self.assertTrue(trace_base(material)[2])  # colour is a guess: flag it
+        self.assertTrue(trace_base(material)[2])  # color is a guess: flag it
 
     def test_trace_base_mix_needs_check(self):
         material = fixtures.image_material('mixed')

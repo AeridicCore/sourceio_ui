@@ -1,4 +1,4 @@
-"""Layered material bake: base colour and normal as SFM should see them, nothing left behind."""
+"""Layered material bake: base color and normal as SFM should see them, nothing left behind."""
 
 import unittest
 
@@ -74,7 +74,7 @@ class LayeredScanTest(unittest.TestCase):
     def setUp(self):
         fixtures.make_scene()
 
-    def test_layered_normal_is_flagged_like_layered_colour(self):
+    def test_layered_normal_is_flagged_like_layered_color(self):
         material = fixtures.image_material('plain_base')
         tree, principled = material.node_tree, fixtures.principled(material)
         normal_map = tree.nodes.new('ShaderNodeNormalMap')
@@ -107,7 +107,7 @@ class BakeMaterialTest(unittest.TestCase):
     def test_layered_material_is_flagged(self):
         self.assertTrue(self.row.needs_check)
 
-    def test_bakes_the_layered_colour_and_normal_onto_the_row(self):
+    def test_bakes_the_layered_color_and_normal_onto_the_row(self):
         bake_material(self.scene, self.row)
         base, normal = self.row.base_image, self.row.normal_image
         self.assertEqual((base.name, normal.name), ('skin_baked', 'skin_baked_n'))
@@ -175,7 +175,7 @@ class BakeMaterialTest(unittest.TestCase):
             bake_material(self.scene, self.row)
         self.assertNotIn('skin_baked', bpy.data.images)
 
-    def test_space_outside_the_uvs_takes_the_baked_colour(self):
+    def test_space_outside_the_uvs_takes_the_baked_color(self):
         # UVs on the left half only: the right half is filled like the eye bake, nothing black or clear.
         material = layered_material('half', normal=False)
         obj = quad('ReVAmped_half_x', self.s['rig'], material)
@@ -222,7 +222,7 @@ class BakeMaterialTest(unittest.TestCase):
         self.assertTrue(image.packed_file)
         self.assertAlmostEqual(texel(image, 8, 8)[0], 0.4, delta=2 / 255)
         self.assertIsNone(row.metallic_image)
-        self.assertNotIn('glossy_baked', bpy.data.images)  # the base colour isn't layered
+        self.assertNotIn('glossy_baked', bpy.data.images)  # the base color isn't layered
 
     def test_vector_roughness_bakes_as_the_grey_blender_renders(self):
         # A vector into Roughness (a Vector Curves through a group did this to body_female): the
@@ -241,7 +241,7 @@ class BakeMaterialTest(unittest.TestCase):
             self.assertAlmostEqual(channel, 0.4, delta=2 / 255)
 
     def test_meshes_with_differently_named_uv_maps_bake_together(self):
-        # Base colour = world Y / 3: a quad at y 0..1 baked into the left half of the texture, one
+        # Base color = world Y / 3: a quad at y 0..1 baked into the left half of the texture, one
         # at y 2..3 (its UV map named 'Other') into the right half. The bake joins them into one
         # object; each must keep its own UVs.
         material = bpy.data.materials.new('striped')
@@ -270,7 +270,7 @@ class BakeMaterialTest(unittest.TestCase):
 
 
 class FillOutsideTest(unittest.TestCase):
-    def test_empty_space_takes_the_nearest_island_colour(self):
+    def test_empty_space_takes_the_nearest_island_color(self):
         # A white island with a red core: everything outside it ends up white, at 2048 (filled on
         # a coarser grid) as at 256, never an average that mixes the red in.
         for size in (256, 2048):

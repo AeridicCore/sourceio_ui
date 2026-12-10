@@ -3,7 +3,7 @@
 ## Intent
 
 New materials need `$phongwarptexture` effects (iridescence like Episode Two's
-Hunter `models/ministrider/mini_iridescence`, coloured highlight cores and
+Hunter `models/ministrider/mini_iridescence`, colored highlight cores and
 fringes, cut or shaped highlights), designed in Blender and seen live on the
 material sphere while editing. Procedural only: no painted or imported images.
 
@@ -20,14 +20,14 @@ below describing ramps as multipliers over a base are superseded; see
 mask, boost, tint. u = 0 is the highlight's faint edge, u = 1 its centre; v
 is the `$phongfresnelranges` value, 0 facing the camera. With a warp, Source
 skips its own Fresnel multiply: the rows carry it. 8-bit: texels ≤ 1, so the
-warp colours or darkens, `$phongboost` brightens.
+warp colors or darkens, `$phongboost` brightens.
 
 The Hunter's warp varies in hue along both axes at once (blue → cyan → green
 across, purple → teal down, an orange corner): a product of one ramp per axis
 can't make it.
 
 ## Approaches
-- **A (picked, without images): rows of colour ramps.** Each row is a colour
+- **A (picked, without images): rows of color ramps.** Each row is a color
   ramp across the highlight (edge → centre) at a Fresnel value; the texture
   blends between rows by it. Two rows (0 and 1) start white: no change. Any
   2D gradient like the Hunter's is a few rows.
@@ -40,7 +40,7 @@ can't make it.
 
 ## Design
 **Data** (`SCB_MaterialRow`): `use_phong_warp` (bool), `phong_warp_rows`
-(collection of `fresnel` 0–1 and `ramp`, a Blend texture with a colour ramp,
+(collection of `fresnel` 0–1 and `ramp`, a Blend texture with a color ramp,
 like the light warp). Ticking the first time adds rows at 0 and 1, white.
 Unticking keeps the rows.
 

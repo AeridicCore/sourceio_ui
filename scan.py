@@ -13,7 +13,7 @@ from .model_plan import default_entry_name
 # "eye" as a word, but not eye lashes/brows/lids/liner/shadow.
 _EYE = re.compile(r'(?i)(^|[_.\s])eye(ball)?s?'
                   r'(?![_.\s]*(lash|brow|lid|liner|shadow))([_.\s]|$)|^eyeball')
-# Nodes that change colours, so "first image" is only an approximation.
+# Nodes that change colors, so "first image" is only an approximation.
 _ADJUSTING = {'MIX', 'MIX_RGB', 'VALTORGB', 'MATH', 'HUE_SAT',
               'BRIGHTCONTRAST', 'CURVE_RGB'}
 
@@ -56,7 +56,7 @@ def _default_shader(material):
 def _upstream(socket, groups=()):
     """Nodes feeding ``socket`` depth-first, looking inside node groups.
 
-    Image Texture inputs are not followed: they carry coordinates, not colour.
+    Image Texture inputs are not followed: they carry coordinates, not color.
     """
     for link in socket.links:
         if link.is_muted:
@@ -99,10 +99,10 @@ def _images(nodes):
 
 
 def trace_base(material):
-    """``(image, colour, needs_check)`` for the material's base colour.
+    """``(image, color, needs_check)`` for the material's base color.
 
     ``needs_check`` means the export can't match what Blender shows: several
-    images, colour-changing nodes, or a linked colour that isn't a plain RGB
+    images, color-changing nodes, or a linked color that isn't a plain RGB
     node.
     """
     principled = _principled(material)
@@ -149,7 +149,7 @@ def trace_normal(material):
 
 
 def normal_layered(material):
-    """The normal is more than one normal map image: several images, colour or Bump nodes, or
+    """The normal is more than one normal map image: several images, color or Bump nodes, or
     a linked normal without an image, so the exported normal map can't match Blender."""
     principled = _principled(material)
     if principled is None or not principled.inputs['Normal'].is_linked:
@@ -222,7 +222,7 @@ def phong_sources(row):
     return sources
 
 
-#: Metal highlight tint from a solid base colour: base ** this (linear). The owner's reference
+#: Metal highlight tint from a solid base color: base ** this (linear). The owner's reference
 #: gold, base #FFD67A, was tuned to $phongtint [1 0.57 0.14]; 1.2 gives [1 0.62 0.14].
 METAL_TINT_POWER = 1.2
 
@@ -252,7 +252,7 @@ def init_phong(row):
     edits them afterwards. From the mean metalness m: ``$phongexponent`` 0 on metal (from the
     roughness, through the exponent texture) and 1 on non-metal (one broad sheen),
     ``$phongboost`` 1 → 15 and ``$rimlightboost`` 1 → 10 with m (from the owner's gold and
-    cloth tuned in SFM). ``$phongtint``: uniform metal on a solid colour gets that colour^1.2,
+    cloth tuned in SFM). ``$phongtint``: uniform metal on a solid color gets that color^1.2,
     non-metal its Specular Tint, the rest white (metal then takes ``$phongalbedotint``). The
     phong warp: metal gets it ticked with the warp it exports as ramps (``build.set_default_warp``,
     the reference gold's on full metal), non-metal unticked and empty."""
@@ -283,7 +283,7 @@ def init_phong(row):
 
 
 def needs_bake(material):
-    """Some channel the export reads can't be read as one image: base colour, normal,
+    """Some channel the export reads can't be read as one image: base color, normal,
     roughness or metallic."""
     return (trace_base(material)[2] or normal_layered(material)
             or any(trace_scalar(material, name)[3] for name in ('Roughness', 'Metallic')))
@@ -461,7 +461,7 @@ def mesh_shapes(rows):
 class SCB_OT_Scan(bpy.types.Operator):
     """Find the character's meshes and materials (keeps your edits)"""
     bl_idname = 'sio_character.scan'
-    bl_label = 'Scan scene'
+    bl_label = 'Scan Scene'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):

@@ -56,13 +56,17 @@ class SCB_UL_meshes(bpy.types.UIList):
 
 
 class SCB_UL_materials(bpy.types.UIList):
-    """Material rows: material, VMT shader; greyed when nothing exports it."""
+    """Material rows: material, VMT shader; only the ones an exported mesh uses."""
+
+    def filter_items(self, context, data, propname):
+        exported = _exported_materials(data)
+        return [self.bitflag_filter_item if item.mat is None or item.mat in exported else 0
+                for item in getattr(data, propname)], []
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_property):
         if item.mat is None:
             layout.label(text='(deleted, scan again)', icon='ERROR')
             return
-        layout.active = item.mat in _exported_materials(data)
         row = layout.row(align=True)
         layered = item.needs_check and not is_baked(item)  # baked: exported as Blender shows it
         row.label(text=item.mat.name, icon='ERROR' if layered else 'MATERIAL')
@@ -149,23 +153,23 @@ def _selected_objects(context):
 class SCB_OT_BodygroupEdit(bpy.types.Operator):
     """Edit the bodygroups with the meshes selected in the viewport or Outliner"""
     bl_idname = 'sio_character.bodygroup_edit'
-    bl_label = 'Edit bodygroups'
+    bl_label = 'Edit Bodygroups'
     bl_options = {'REGISTER', 'UNDO', 'INTERNAL'}
 
     action: bpy.props.EnumProperty(items=(
-        ('ADD', 'New bodygroup', 'Add a bodygroup with the selected $bodygroup meshes '
+        ('ADD', 'New Bodygroup', 'Add a bodygroup with the selected $bodygroup meshes '
                                  '(empty if none is selected)'),
-        ('DELETE', 'Delete bodygroup', 'Delete the bodygroup; its meshes each get one of '
+        ('DELETE', 'Delete Bodygroup', 'Delete the bodygroup; its meshes each get one of '
                                        'their own'),
         ('ASSIGN', 'Assign', 'Move the selected $bodygroup meshes to this bodygroup'),
         ('REMOVE', 'Remove', 'Take the selected meshes out of this bodygroup; each gets '
                              'one of its own'),
         ('SELECT', 'Select', "Select this bodygroup's meshes"),
         ('DESELECT', 'Deselect', "Deselect this bodygroup's meshes"),
-        ('UP', 'Move up', 'Move the selected choice up; the first is the default choice'),
-        ('DOWN', 'Move down', 'Move the selected choice down'),
-        ('GROUP_UP', 'Move bodygroup up', "Move the bodygroup up in SFM's bodygroup list"),
-        ('GROUP_DOWN', 'Move bodygroup down', "Move the bodygroup down in SFM's bodygroup list"),
+        ('UP', 'Move Up', 'Move the selected choice up; the first is the default choice'),
+        ('DOWN', 'Move Down', 'Move the selected choice down'),
+        ('GROUP_UP', 'Move Bodygroup Up', "Move the bodygroup up in SFM's bodygroup list"),
+        ('GROUP_DOWN', 'Move Bodygroup Down', "Move the bodygroup down in SFM's bodygroup list"),
     ))
 
     @classmethod
@@ -295,7 +299,7 @@ class SCB_OT_AutoBoneTable(bpy.types.Operator):
     """Fill the bone rename table with bip_ names by the pattern of ReVAmped's
     bip_ify.qci (on a Rigify rig only the DEF- bones); renames already in the table are kept"""
     bl_idname = 'sio_character.auto_bone_table'
-    bl_label = 'Auto bip_ names'
+    bl_label = 'Auto bip_ Names'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
@@ -321,7 +325,7 @@ class SCB_OT_ImportQci(bpy.types.Operator, ImportHelper):
     """Add the $RenameBone lines of a .qci to the bone rename table; bones the
     rig doesn't have are skipped, renames already in the table are kept"""
     bl_idname = 'sio_character.import_qci'
-    bl_label = 'Import .qci renames'
+    bl_label = 'Import .qci Renames'
     bl_options = {'REGISTER', 'UNDO'}
 
     filename_ext = '.qci'
@@ -369,7 +373,7 @@ class SCB_PT_meshes(_Panel, bpy.types.Panel):
         settings = context.scene.sio_character
         layout = self.layout
         if not settings.meshes:
-            layout.label(text='Press Scan scene first')
+            layout.label(text='Press Scan Scene first')
             return
         layout.template_list('SCB_UL_meshes', '', settings, 'meshes',
                              settings, 'mesh_index', rows=6)
@@ -386,7 +390,7 @@ class SCB_PT_meshes(_Panel, bpy.types.Panel):
             col.label(text=f'Bodygroup: {group.name if group else "(none, scan again)"}',
                       icon='GROUP')
         else:
-            col.prop(row, 'entry_name', text='QC name')
+            col.prop(row, 'entry_name', text='QC Name')
 
 
 class SCB_PT_bodygroups(_Panel, bpy.types.Panel):
@@ -436,40 +440,29 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
         settings = context.scene.sio_character
         layout = self.layout
         if not settings.materials:
-            layout.label(text='Press Scan scene first')
+            layout.label(text='Press Scan Scene first')
             return
-        layered = layered_rows(settings)
+        exported = _exported_materials(settings)
+        layered = [row for row in layered_rows(settings) if row.mat in exported]
         if layered:
             layout.operator('sio_character.bake_all_materials', icon='RENDER_STILL',
-                            text=f'Bake all layered ({len(layered)})')
+                            text=f'Bake All Layered ({len(layered)})')
         layout.template_list('SCB_UL_materials', '', settings, 'materials',
                              settings, 'material_index', rows=6)
         _draw_preview_button(layout, settings)
         if not 0 <= settings.material_index < len(settings.materials):
             return
         row = settings.materials[settings.material_index]
-        if row.shader == 'EYES':
-            on_eye = any(r.obj is not None and r.role == 'EYE'
-                         and any(slot.material == row.mat for slot in r.obj.material_slots)
-                         for r in settings.meshes)
-            if on_eye:
-                layout.label(text='Eye material: set it up in the Eyes panel', icon='INFO')
-                return
-            col = layout.column()
-            col.use_property_split = True
-            col.prop(row, 'iris_image')
-            col.prop(row, 'base_image', text='Eyeball texture')
-            if row.base_image is None:
-                col.prop(row, 'base_color', text='Eyeball colour')
-            if row.iris_image is None:
-                col.label(text='No iris texture: pick one, or choose another shader',
-                          icon='ERROR')
+        if row.mat not in exported:  # selected, then its mesh was skipped: hidden from the list
+            return
+        if row.shader in ('EYES', 'EYEREFRACT'):
+            _draw_eye_material(layout, settings, row)
             return
         col = layout.column()
         col.use_property_split = True
         col.prop(row, 'base_image')
         if row.base_image is None:
-            col.prop(row, 'base_color', text='Solid colour')
+            col.prop(row, 'base_color', text='Solid Color')
         col.prop(row, 'normal_image')
         if row.normal_image is not None:
             col.prop(row, 'flip_green')
@@ -480,9 +473,9 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
             if baked:
                 col.label(text="Baked from the material's layers", icon='CHECKMARK')
             else:
-                col.label(text='Several images or colour changes: only the '
+                col.label(text='Several images or color changes: only the '
                                'first image is exported', icon='ERROR')
-            col.operator('sio_character.bake_material', text='Bake again' if baked else 'Bake textures',
+            col.operator('sio_character.bake_material', text='Bake Again' if baked else 'Bake Textures',
                          icon='RENDER_STILL').material_name = row.mat.name
         if row.shader == 'VERTEXLIT':
             # Roughness sets the phong mask (and the exponent at 0); Metallic the metal base alpha.
@@ -519,7 +512,7 @@ def _phong_source(row, name, baked):
     if image is not None:
         return f'From {image.name} ({channel}), average', 'IMAGE_DATA'
     if layered:
-        return f'Layered: press Bake textures ({value:.2f} until then)', 'ERROR'
+        return f'Layered: press Bake Textures ({value:.2f} until then)', 'ERROR'
     return None, None
 
 
@@ -532,8 +525,8 @@ def _split(panel):
 
 def _draw_phong(layout, row):
     """Source Material Settings: the VMT values written, by the part of the look they set:
-    Phong (with a sphere showing them), rim light, light warp, phong warp. Rim light and the
-    warps need Phong, so they grey out without it."""
+    Phong (with a sphere showing them), rim light, ambient occlusion, light warp, phong warp.
+    Rim light and the warps need Phong, so they grey out without it."""
     header, body = layout.panel(f'sio_source_material_{row.mat.name}', default_closed=False)
     header.label(text='Source Material Settings')
     header.operator('sio_character.copy_material_settings', text='', icon='COPYDOWN',
@@ -566,12 +559,19 @@ def _draw_phong(layout, row):
                 preview.template_icon(icon_value=icon, scale=6.0 if hlmv else 8.0)
     header, panel = body.panel(f'sio_rim_{row.mat.name}', default_closed=False)
     header.active = row.phong
-    header.prop(row, 'rimlight', text='Rim light')
+    header.prop(row, 'rimlight', text='Rim Light')
     if panel is not None:
         panel.active = row.phong and row.rimlight
         col = _split(panel)
         for name in ('rimlight_boost', 'rimlight_exponent'):
             col.prop(row, name)
+    header, panel = body.panel(f'sio_ao_{row.mat.name}', default_closed=False)
+    header.prop(row, 'use_ambient_occlusion')
+    if panel is not None:
+        panel.active = row.use_ambient_occlusion
+        col = _split(panel)
+        col.prop(row, 'ambient_occlusion', slider=True)
+        col.prop(row, 'ambient_occlusion_tint')
     header, panel = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
     header.active = row.phong
     header.prop(row, 'use_lightwarp')
@@ -598,7 +598,7 @@ def _draw_phong(layout, row):
             remove.material_name, remove.index = row.mat.name, index
             if warp_row.ramp is not None:
                 box.template_color_ramp(warp_row.ramp, 'color_ramp', expand=True)
-        panel.operator('sio_character.phong_warp_add', text='Add ramp',
+        panel.operator('sio_character.phong_warp_add', text='Add Ramp',
                        icon='ADD').material_name = row.mat.name
 
 
@@ -609,10 +609,10 @@ def _material_row(context, name):
 
 class SCB_OT_PhongFromMaterial(bpy.types.Operator):
     """Set $phongexponent, $phongboost, $phongtint and $rimlightboost from the material again
-    (its Metallic, base colour and Specular Tint), as when it was first scanned, and the phong
+    (its Metallic, base color and Specular Tint), as when it was first scanned, and the phong
     warp: ticked with the warp for its Metallic value on metal, unticked on non-metal"""
     bl_idname = 'sio_character.phong_from_material'
-    bl_label = 'Phong from material'
+    bl_label = 'Phong from Material'
     bl_options = {'REGISTER', 'UNDO'}
 
     material_name: bpy.props.StringProperty()
@@ -631,11 +631,12 @@ class SCB_OT_PhongFromMaterial(bpy.types.Operator):
 _copied_settings = None
 #: The row values copy and paste carry.
 MATERIAL_SETTINGS = ('phong', 'phong_exponent', 'phong_boost', 'phong_tint',
-                     'phong_fresnel_ranges', 'rimlight', 'rimlight_boost', 'rimlight_exponent')
+                     'phong_fresnel_ranges', 'rimlight', 'rimlight_boost', 'rimlight_exponent',
+                     'use_ambient_occlusion', 'ambient_occlusion', 'ambient_occlusion_tint')
 
 
 def _ramp_data(ramp):
-    """A colour ramp as plain data, for :func:`_set_ramp`."""
+    """A color ramp as plain data, for :func:`_set_ramp`."""
     return {'color_mode': ramp.color_mode, 'interpolation': ramp.interpolation,
             'hue_interpolation': ramp.hue_interpolation,
             'elements': [(e.position, tuple(e.color)) for e in ramp.elements]}
@@ -648,10 +649,10 @@ def _set_ramp(ramp, data):
     elements = ramp.elements
     while len(elements) > 1:
         elements.remove(elements[-1])
-    (position, colour), *rest = data['elements']
-    elements[0].position, elements[0].color = position, colour
-    for position, colour in rest:
-        elements.new(position).color = colour
+    (position, color), *rest = data['elements']
+    elements[0].position, elements[0].color = position, color
+    for position, color in rest:
+        elements.new(position).color = color
 
 
 def _add_warp_row(row, fresnel, data):
@@ -729,7 +730,7 @@ class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
 
 
 class SCB_OT_PhongWarpPreset(bpy.types.Operator):
-    """Replace this material's Phong warp ramps and Fresnel ranges"""
+    """Replace this material's Phong Warp ramps and Fresnel ranges"""
     bl_idname = 'sio_character.phong_warp_preset'
     bl_label = 'Phong Warp Preset'
     bl_options = {'REGISTER', 'UNDO'}
@@ -754,7 +755,7 @@ class SCB_OT_PhongWarpPreset(bpy.types.Operator):
 class SCB_OT_PhongWarpAdd(bpy.types.Operator):
     """Add a phong warp ramp in the middle of the widest view angle gap, a copy of the nearest one"""
     bl_idname = 'sio_character.phong_warp_add'
-    bl_label = 'Add phong warp ramp'
+    bl_label = 'Add Phong Warp Ramp'
     bl_options = {'REGISTER', 'UNDO'}
 
     material_name: bpy.props.StringProperty()
@@ -776,7 +777,7 @@ class SCB_OT_PhongWarpAdd(bpy.types.Operator):
 class SCB_OT_PhongWarpRemove(bpy.types.Operator):
     """Remove this phong warp ramp"""
     bl_idname = 'sio_character.phong_warp_remove'
-    bl_label = 'Remove phong warp ramp'
+    bl_label = 'Remove Phong Warp Ramp'
     bl_options = {'REGISTER', 'UNDO'}
 
     material_name: bpy.props.StringProperty()
@@ -821,11 +822,11 @@ class SCB_PT_eyes(_Panel, bpy.types.Panel):
             layout.label(text='Set the eye meshes to Eye in Models', icon='INFO')
             return
         box = layout.box()
-        box.label(text='Eye position (viewTarget)', icon='EMPTY_AXIS')
+        box.label(text='Eye Position (viewTarget)', icon='EMPTY_AXIS')
         placing = settings.eye_position_empty is not None
         box.operator('sio_character.place_eye_position', icon='CHECKMARK' if placing else 'EMPTY_AXIS',
-                     text='Store eye position' if placing
-                     else 'Move eye position' if settings.use_eye_position else 'Place eye position')
+                     text='Store Eye Position' if placing
+                     else 'Move Eye Position' if settings.use_eye_position else 'Place Eye Position')
         if placing:
             box.label(text='Move the empty (e.g. to the bridge of the nose), then Store', icon='INFO')
         elif settings.use_eye_position:
@@ -850,42 +851,36 @@ class SCB_PT_eyes(_Panel, bpy.types.Panel):
         no_iris = [row.obj.name for _, row, material_row in eyes
                    if material_row is not None and material_row.iris_image is None]
         if any(material_row is None for _, _, material_row in eyes):
-            layout.label(text='Press Scan scene', icon='ERROR')
+            layout.label(text='Press Scan Scene', icon='ERROR')
         elif no_iris:
-            layout.label(text=f'{", ".join(no_iris)}: no iris texture, pick or bake one in Advanced',
+            layout.label(text=f'{", ".join(no_iris)}: no iris texture, pick or bake one in Materials',
                          icon='ERROR')
 
 
-class SCB_PT_eyes_advanced(_Panel, bpy.types.Panel):
-    """Per eye: iris texture and its bake, and what Scan found (bone, eyeball texture)."""
-    bl_label = 'Advanced'
-    bl_parent_id = 'SCB_PT_eyes'
-    bl_options = {'DEFAULT_CLOSED'}
-
-    @classmethod
-    def poll(cls, context):
-        return bool(_eye_rows(context.scene.sio_character))
-
-    def draw(self, context):
-        settings = context.scene.sio_character
-        layout = self.layout
-        for side, row, material_row in _eye_rows(settings):
-            col = layout.column()
-            col.use_property_split = True
-            col.label(text=f'{"Left" if side == "lefteye" else "Right"} eye: {row.obj.name}')
-            if settings.rig is not None:
-                col.prop_search(row, 'eye_bone', settings.rig.data, 'bones')
-            else:
-                col.prop(row, 'eye_bone')
-            if material_row is None:
-                continue
-            col.prop(material_row, 'iris_image')
-            col.operator('sio_character.bake_iris', icon='RENDER_STILL').object_name = row.obj.name
-            if material_row.shader == 'EYES':  # EyeRefract has none
-                col.prop(material_row, 'base_image', text='Eyeball texture')
-                if material_row.base_image is None:
-                    col.prop(material_row, 'base_color', text='Eyeball colour')
-        layout.label(text='Eye centres: average of the selected vertices (before modifiers)', icon='INFO')
+def _draw_eye_material(layout, settings, row):
+    """An eye material: the bone of the eye mesh using it, the iris (picked, baked from that
+    mesh, or split from a picture with the eyeball in it) and, for Eyes, the eyeball."""
+    eye = next((r for r in settings.meshes if r.obj is not None and r.role == 'EYE'
+                and any(slot.material == row.mat for slot in r.obj.material_slots)), None)
+    col = layout.column()
+    col.use_property_split = True
+    if eye is not None:
+        if settings.rig is not None:
+            col.prop_search(eye, 'eye_bone', settings.rig.data, 'bones', text='Eye Bone')
+        else:
+            col.prop(eye, 'eye_bone', text='Eye Bone')
+    col.prop(row, 'iris_image')
+    if eye is not None:
+        col.operator('sio_character.bake_iris', icon='RENDER_STILL').object_name = eye.obj.name
+    if row.iris_image is not None:
+        col.operator('sio_character.separate_eyeball', icon='IMAGE_RGB_ALPHA').material_name = row.mat.name
+    else:
+        col.label(text='No iris texture: pick one' + (', or bake it' if eye is not None else
+                                                       ', or choose another shader'), icon='ERROR')
+    if row.shader == 'EYES':  # EyeRefract has no base texture
+        col.prop(row, 'base_image', text='Eyeball Texture')
+        if row.base_image is None:
+            col.prop(row, 'base_color', text='Eyeball Color')
 
 
 class SCB_PT_flexes(_Panel, bpy.types.Panel):
@@ -1042,7 +1037,7 @@ def _show_tree(context, tree):
 class SCB_OT_OpenTree(bpy.types.Operator):
     """Show the generated SourceIO node tree in a node editor"""
     bl_idname = 'sio_character.open_tree'
-    bl_label = 'Open node tree'
+    bl_label = 'Open Node Tree'
 
     @classmethod
     def poll(cls, context):
@@ -1093,7 +1088,7 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
 
 classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers,
            SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_AutoBoneTable, SCB_OT_ImportQci,
-           SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
+           SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
            SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset)

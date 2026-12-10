@@ -131,7 +131,7 @@ class BuildTest(unittest.TestCase):
 
     def make_gold(self):
         """The owner's gold, tuned in SFM: Principled #CE9352 at metal 1, roughness 0.25, Solid
-        colour #FFD67A for the export."""
+        color #FFD67A for the export."""
         material = self.s['materials']['body_female']
         principled = fixtures.principled(material)
         for link in list(principled.inputs['Base Color'].links):
@@ -324,7 +324,7 @@ class BuildTest(unittest.TestCase):
         self.assertLessEqual(int(np.abs(written.astype(int) - expected).max()), 1)
 
     def test_every_full_metal_gets_the_reference_gold_warp(self):
-        # Metallic 1 gets the owner's gold warp whatever the colour or roughness.
+        # Metallic 1 gets the owner's gold warp whatever the color or roughness.
         self.make_gold()
         gold = [tuple(e.color) for e in self.material_row('body_female').phong_warp_rows[0].ramp.color_ramp.elements]
         principled = fixtures.principled(self.s['materials']['body_female'])
@@ -414,6 +414,20 @@ class BuildTest(unittest.TestCase):
             self.assertIn(f'"{key}" "{value}"', text)
         row.rimlight = False
         self.assertNotIn('$rimlight', self.export()[1])
+
+    def test_ambient_occlusion_reaches_the_vmt_with_or_without_phong(self):
+        self.assertNotIn('$ambientocclusion', self.export()[1])  # SFM's own unless changed
+        row = self.material_row('body_female')
+        row.ambient_occlusion, row.ambient_occlusion_tint = 0.4, (0.3, 0.1, 0.05)
+        for phong in (True, False):
+            row.phong = phong
+            text = self.export()[1]
+            self.assertIn('"$ambientocclusion" "0.4"', text)
+            self.assertIn('"$ambientocclusiontint" "[0.3 0.1 0.05]"', text)
+        row.use_ambient_occlusion = False  # off: none at all, whatever the strength
+        text = self.export()[1]
+        self.assertIn('"$ambientocclusion" "0"', text)
+        self.assertNotIn('$ambientocclusiontint', text)
 
     def test_rough_texture_path_still_widens(self):
         # Roughness 0.5 needs exponent 7.5 / 9 < 1: the warp's tail K becomes 0.83, so at
@@ -719,13 +733,13 @@ class BuildTest(unittest.TestCase):
         self.assertEqual((source.bl_idname, tuple(source.color)), ('SourceIOSolidColorNode', (0.5, 0.5, 1.0, 1.0)))
         plan_model(tree.nodes[OUTPUT_NODE_NAME])
 
-    def test_flat_normal_colour_is_the_users(self):
+    def test_flat_normal_color_is_the_users(self):
         self.material_row('shirt_loona').normal_color = (0.6, 0.5, 0.9)
         tree = build_tree(self.scene)
         vmt = self.vmt(tree, 'shirt_loona')
         phong = vmt.inputs['Normal texture'].links[0].from_node.inputs['Texture'].links[0].from_node
-        colour = tuple(phong.inputs['Normal'].links[0].from_node.color)
-        for got, want in zip(colour, (0.6, 0.5, 0.9, 1.0)):
+        color = tuple(phong.inputs['Normal'].links[0].from_node.color)
+        for got, want in zip(color, (0.6, 0.5, 0.9, 1.0)):
             self.assertAlmostEqual(got, want, places=5)
         plan_model(tree.nodes[OUTPUT_NODE_NAME])
 
@@ -1110,7 +1124,7 @@ class EyeBuildTest(_EyeScene):
 
     def test_refuses_zero_sizes(self):
         self.row(self.s['eye_l']).iris_size = 0.0
-        self._refuses('Iris size')
+        self._refuses('Iris Size')
         self.row(self.s['eye_l']).iris_size = 0.02
         self.row(self.s['eye_l']).eye_diameter = 0.0
         self._refuses('Diameter')

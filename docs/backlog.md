@@ -19,6 +19,16 @@ VMT text every 0.3 s; it shouldn't override, since the tree only changes on
 Build (unchecked). With gradient nodes the warps may come from the tree
 instead of in-memory textures.
 
+## Opacity: transparent materials and SFM's ambient occlusion
+
+**Status:** open, for when opacity ($translucent / $alphatest) is worked on (owner, 2026-12-10).
+
+SFM draws its screen space AO of what's behind a `$translucent` or `$alphatest`
+material onto it, and on every material of a model that uses one unless the QC
+has `$opaque` / `$mostlyopaque` (VDC `$ambientocclusion`, tested in SFM). Hair
+cards and eyelashes are the usual victims. Options to weigh then: `$ambientocclusion 0`
+on those materials by default, and writing `$mostlyopaque` in the QC.
+
 ## viewTarget: check in SFM (owner)
 
 **Status:** the eye position patch is merged upstream (SourceIO `master` `271303c`; the

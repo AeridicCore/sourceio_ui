@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A procedural `$phongwarptexture` per material: rows of colour ramps blended by Fresnel, exported by Build and drawn live on the material sphere and a texture icon.
+**Goal:** A procedural `$phongwarptexture` per material: rows of color ramps blended by Fresnel, exported by Build and drawn live on the material sphere and a texture icon.
 
 **Architecture:** One pure numpy function `build.warp_at(rows, u, v)` evaluates the user's ramps; Build multiplies it into the warp base (soft highlight at exponent 0, `v` otherwise); `phong_preview` samples the same function per pixel and draws the texture as a second icon. Ramps are Blend textures like the light warp.
 
@@ -36,7 +36,7 @@
 - Test: `tests/test_build.py` (`BuildTest`)
 
 **Interfaces:**
-- Produces: `build.new_warp_ramp(name: str) -> bpy.types.Texture` (Blend, colour ramp, both stops white).
+- Produces: `build.new_warp_ramp(name: str) -> bpy.types.Texture` (Blend, color ramp, both stops white).
 - Produces: `build.warp_rows(row, width: int) -> tuple[np.ndarray, np.ndarray]`: sorted Fresnel positions `(k,)` and ramps sampled at `(i + 0.5) / width`, `(k, width, 3)`.
 - Produces: `build.warp_at(positions, ramps, u, v) -> np.ndarray`: `u`, `v` same-shape arrays in 0..1 → `(*shape, 3)`. Column `min(int(u × width), width − 1)`; linear blend between the rows around `v`, clamped past the ends; equal positions take the later row; `k == 0` → ones.
 - Produces: `build.phong_warp_texels(row, ranges, tail) -> np.ndarray (32, 256, 3)`, top row v = 0: base (`tail` given: `_warp_texels(ranges, tail) / WARP_SCALE` clipped to 1; `tail is None`: v) × `warp_at` when `row.use_phong_warp`.

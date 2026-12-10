@@ -14,7 +14,7 @@ Intent: fewer clicks between Scan and Compile for the usual ReVAmped → SFM set
 - **Compiler**: Direct export by default. Scenes that already store a compiler keep it.
 - **Materials**: **Bake all layered** bakes every flagged, non-eye material used by an exported
   mesh. Materials no exported mesh uses are skipped and listed. Every material bake fills the area
-  outside the UVs with the nearest baked colour (the eye bake's `fill_outside`) instead of a margin.
+  outside the UVs with the nearest baked color (the eye bake's `fill_outside`) instead of a margin.
 - **Eye position**: with two Eye rows and no stored eye position, Build stores the default one
   (between the eyes, where Place eye position starts). Pupil Angle is set to the centred value,
   as a first Store does, only while it is still 0, so a value the user set survives Build. If an

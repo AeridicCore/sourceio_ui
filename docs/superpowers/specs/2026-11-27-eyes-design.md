@@ -17,8 +17,8 @@ detects the eyes and builds SourceIO's Eyeball, Eyes VMT and Attachment nodes.
   eye settings scattered over the mesh and material lists.
 - Eye material shader: **VMT Eyes** (dx8). `$basetexture` is the eyeball
   surface, `$iris` the iris.
-  - Usual case: the eye's image is the **iris** texture; base is a solid colour.
-  - Loona: no eye texture, so the eye material's colour is **baked**.
+  - Usual case: the eye's image is the **iris** texture; base is a solid color.
+  - Loona: no eye texture, so the eye material's color is **baked**.
 - Left and right eye are separate.
 - **Eyeball centre = median of the eye mesh's selected vertices, read from
   the mesh before modifiers** (Loona's eyes have Lattice modifiers that would
@@ -63,7 +63,7 @@ materials stay Skip (Loona's VRC mesh). Each Eye mesh exports as its own
 │   Diameter  0.085   Iris angle 0          │
 │   Iris      [image ▾]  [Bake from material]│
 │   Iris size 0.085                         │
-│   Base      ■ solid colour                │
+│   Base      ■ solid color                 │
 │ Right eye  [Eye.R ▾]      (righteye)      │
 │   …                                       │
 │ ☑ "eyes" attachment and $eyeposition      │
@@ -93,7 +93,7 @@ Per eye (stored on the Eye mesh row; iris/base on its material row):
   lattice squashes a 0.1345 sphere into a 0.09-wide eye shifted 0.026
   outward from its pivot: "default = diameter" only covered it by chance,
   and the visible width alone would have cut it off.
-- **Base colour**: solid 32×32 VTF, default white.
+- **Base color**: solid 32×32 VTF, default white.
 
 Defaults are filled when a row first becomes Eye (Scan, or switching the
 role by hand on a row scanned earlier) and when a material is switched to
@@ -122,7 +122,7 @@ Source's projection does.
 Per Eye mesh: Geometry → Model entry with an **Eyeball** node (name, bone,
 position = centre, material, diameter, iris angle, pupil scale = `W × model
 scale`). The eye material gets a **VMT Eyes** node: iris image → VTF
-`<material>_iris.vtf` → *Iris texture*; solid colour → `<material>.vtf` →
+`<material>_iris.vtf` → *Iris texture*; solid color → `<material>.vtf` →
 *Base texture*.
 
 **`"eyes"` attachment** (*builder's call, confirm*): on the eyes' bone,

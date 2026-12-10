@@ -40,8 +40,8 @@ _SHADERS = (
 _COMPILERS = (
     ('BUILTIN', 'Built-in studiomdl', "SourceIO's bundled studiomdl"),
     ('STUDIOMDL', 'Blender Source Tools', "Blender Source Tools' studiomdl.exe"),
-    ('COMMAND', 'Custom command', 'Run a custom compiler command'),
-    ('DIRECT', 'Direct export', 'Build in memory (no QC files)'),
+    ('COMMAND', 'Custom Command', 'Run a custom compiler command'),
+    ('DIRECT', 'Direct Export', 'Build in memory (no QC files)'),
 )
 
 
@@ -135,10 +135,10 @@ class SCB_MeshRow(bpy.types.PropertyGroup):
     eye_diameter: FloatProperty(name='Diameter', min=0.0, precision=4, subtype='DISTANCE',
                                 description='Eyeball diameter in Blender units')
     iris_size: FloatProperty(
-        name='Iris size', min=0.0, precision=4, subtype='DISTANCE',
+        name='Iris Size', min=0.0, precision=4, subtype='DISTANCE',
         description='Width the iris texture covers on the eye, in Blender units')
     iris_angle: FloatProperty(
-        name='Iris angle', soft_min=-10.0, soft_max=10.0,
+        name='Iris Angle', soft_min=-10.0, soft_max=10.0,
         description='Degrees the iris is turned outward from straight ahead (Valve uses 2-4)')
 
 
@@ -181,16 +181,16 @@ def _slider_set(label, offset_name):
 
 
 class SCB_PhongWarpRow(bpy.types.PropertyGroup):
-    """One colour ramp of the phong warp, at the view angle it applies to (its row)."""
-    # Identifier kept as ``fresnel`` so saved files keep their rows; the user sees "View angle".
+    """One color ramp of the phong warp, at the view angle it applies to (its row)."""
+    # Identifier kept as ``fresnel`` so saved files keep their rows; the user sees "View Angle".
     fresnel: FloatProperty(
-        name='View angle', min=0.0, max=1.0, subtype='FACTOR',
+        name='View Angle', min=0.0, max=1.0, subtype='FACTOR',
         description='Where this ramp sits between facing the camera (0) and edge-on (1), as '
-                    '$phongfresnelranges map the angle. Between ramps the colours blend')
+                    '$phongfresnelranges map the angle. Between ramps the colors blend')
     ramp: PointerProperty(
         name='Ramp', type=bpy.types.Texture,
         description='The warp texture across the highlight: left its faint edge, right its '
-                    'centre; the colour multiplies the highlight (above 1 is cut to 1 when written)')
+                    'centre; the color multiplies the highlight (above 1 is cut to 1 when written)')
 
 
 class SCB_MaterialRow(bpy.types.PropertyGroup):
@@ -199,27 +199,27 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
     shader: EnumProperty(name='Shader', items=_SHADERS, default='VERTEXLIT',
                          update=_shader_changed)
     base_image: PointerProperty(
-        name='Base texture', type=bpy.types.Image,
-        description='Empty: a 32x32 texture of the base colour')
-    base_color: FloatVectorProperty(name='Base colour', subtype='COLOR',
+        name='Base Texture', type=bpy.types.Image,
+        description='Empty: a 32x32 texture of the base color')
+    base_color: FloatVectorProperty(name='Base Color', subtype='COLOR',
                                     size=4, min=0.0, max=1.0,
                                     default=(0.8, 0.8, 0.8, 1.0))
-    normal_image: PointerProperty(name='Normal map', type=bpy.types.Image)
+    normal_image: PointerProperty(name='Normal Map', type=bpy.types.Image)
     normal_color: FloatVectorProperty(
-        name='Flat normal', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0,
+        name='Flat Normal', subtype='COLOR_GAMMA', size=3, min=0.0, max=1.0,
         default=(0.5, 0.5, 1.0),
-        description='Without a normal map, the export writes one of this colour (as Source '
-                    'reads it, DirectX green). (0.5, 0.5, 1) is flat; other colours tilt the '
+        description='Without a normal map, the export writes one of this color (as Source '
+                    'reads it, DirectX green). (0.5, 0.5, 1) is flat; other colors tilt the '
                     'whole surface the same way')
     flip_green: BoolProperty(
-        name='Flip green',
+        name='Flip Green',
         description='Convert an OpenGL (Blender) normal map to DirectX (Source)')
     needs_check: BoolProperty(
-        name='Check texture',
-        description='The base colour or normal mixes several images or adjusts them; '
+        name='Check Texture',
+        description='The base color or normal mixes several images or adjusts them; '
                     'only the first image is exported unless the material is baked')
     iris_image: PointerProperty(
-        name='Iris texture', type=bpy.types.Image,
+        name='Iris Texture', type=bpy.types.Image,
         description='Front view of the iris (Eyes shader); bake it from the material if '
                     'the eye has no texture')
     # Phong (VertexLitGeneric): the VMT values themselves, set from the material when the row
@@ -241,7 +241,7 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                                            '15 for metal, in between by the Metallic value')
     phong_tint: FloatVectorProperty(name='$phongtint', subtype='COLOR', size=3, min=0.0, max=1.0,
                                     default=(1.0, 1.0, 1.0),
-                                    description='Highlight colour. Starts as the base colour on '
+                                    description='Highlight color. Starts as the base color on '
                                                 'metal and the Specular Tint on non-metal. White '
                                                 'on metal with $phongexponent 0: tinted by the '
                                                 'base texture ($phongalbedotint)')
@@ -258,22 +258,33 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                                               'for metal, in between by the Metallic value')
     rimlight_exponent: FloatProperty(name='$rimlightexponent', default=4.0, min=0.0,
                                      description='Higher is a thinner rim')
+    use_ambient_occlusion: BoolProperty(name='Ambient Occlusion', default=True,
+                                        description="Off: the material takes none of SFM's screen space "
+                                                    'ambient occlusion ($ambientocclusion 0)')
+    ambient_occlusion: FloatProperty(name='$ambientocclusion', default=1.0, min=0.0, max=1.0,
+                                     subtype='FACTOR',
+                                     description="How much of SFM's screen space ambient occlusion "
+                                                 'the material takes: 1 full, 0 none')
+    ambient_occlusion_tint: FloatVectorProperty(
+        name='$ambientocclusiontint', size=3, min=0.0, default=(0.0, 0.0, 0.0), subtype='COLOR',
+        description="Color SFM's screen space ambient occlusion darkens the material towards. "
+                    'Black is the default look')
     lightwarp: PointerProperty(
-        name='Light warp', type=bpy.types.Texture,
-        description='$lightwarptexture: this texture\'s colour ramp replaces the diffuse falloff. '
+        name='Light Warp', type=bpy.types.Texture,
+        description='$lightwarptexture: this texture\'s color ramp replaces the diffuse falloff. '
                     'Left: light behind, middle: the shadow edge, right: facing the light; '
                     'white is full light')
     lightwarp_off: PointerProperty(
         type=bpy.types.Texture, options={'HIDDEN'},
-        description='The light warp ramp while Light warp is unticked, kept for ticking it again')
+        description='The light warp ramp while Light Warp is unticked, kept for ticking it again')
     use_lightwarp: BoolProperty(
-        name='Light warp', get=lambda row: row.lightwarp is not None, set=_set_lightwarp,
-        description='$lightwarptexture: a colour ramp replaces how light falls off across the '
+        name='Light Warp', get=lambda row: row.lightwarp is not None, set=_set_lightwarp,
+        description='$lightwarptexture: a color ramp replaces how light falls off across the '
                     'surface. Left: light behind, middle: the shadow edge, right: facing the '
                     'light; white is full light. Ticked first, it starts as Source\'s own falloff')
     use_phong_warp: BoolProperty(
-        name='Phong warp', update=_phong_warp_changed,
-        description='$phongwarptexture: colour ramps that shape and colour the highlight, '
+        name='Phong Warp', update=_phong_warp_changed,
+        description='$phongwarptexture: color ramps that shape and color the highlight, '
                     'changing with the view angle (iridescence). Each ramp runs across the '
                     'highlight, left its faint edge, right its centre; the square shows the '
                     'texture, edge → centre across, facing → edge-on down. Ticked, the ramps are '
@@ -281,11 +292,11 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                     'soft highlight, the reference gold\'s at Metallic 1)')
     phong_warp_rows: CollectionProperty(type=SCB_PhongWarpRow)
     roughness_image: PointerProperty(
-        name='Baked roughness', type=bpy.types.Image,
-        description='Layered roughness baked by Bake textures; used instead of tracing the material')
+        name='Baked Roughness', type=bpy.types.Image,
+        description='Layered roughness baked by Bake Textures; used instead of tracing the material')
     metallic_image: PointerProperty(
-        name='Baked metallic', type=bpy.types.Image,
-        description='Layered metallic baked by Bake textures; used instead of tracing the material')
+        name='Baked Metallic', type=bpy.types.Image,
+        description='Layered metallic baked by Bake Textures; used instead of tracing the material')
     # Export-only adjustments of the material's Roughness and Metallic (the Blender material is
     # never changed): added to the value or to every texel, clamped to 0..1.
     roughness_offset: FloatProperty(options={'HIDDEN'}, min=-1.0, max=1.0)
@@ -343,13 +354,13 @@ class SCB_HelperTrigger(bpy.types.PropertyGroup):
         description='Degrees the control may turn away from this trigger before it stops '
                     'having influence')
     control_rotation: FloatVectorProperty(
-        name='Control rotation', size=3, subtype='EULER', update=_trigger_changed,
+        name='Control Rotation', size=3, subtype='EULER', update=_trigger_changed,
         description='Control bone rotation (XYZ Euler) relative to its rest pose')
     helper_rotation: FloatVectorProperty(
-        name='Helper rotation', size=3, subtype='EULER', update=_trigger_changed,
+        name='Helper Rotation', size=3, subtype='EULER', update=_trigger_changed,
         description='Helper bone rotation (XYZ Euler) relative to its rest pose at this trigger')
     helper_location: FloatVectorProperty(
-        name='Helper location', size=3, subtype='TRANSLATION', update=_trigger_changed,
+        name='Helper Location', size=3, subtype='TRANSLATION', update=_trigger_changed,
         description='Helper bone location relative to its rest pose, in its rest bone space, '
                     'at this trigger')
 
@@ -408,46 +419,46 @@ class SCB_Settings(bpy.types.PropertyGroup):
     """Everything the Build step needs, stored on the scene."""
     rig: PointerProperty(name='Rig', type=bpy.types.Object, poll=_is_armature)
     bone_table: PointerProperty(
-        name='Bone renames', type=bpy.types.Text,
+        name='Bone Renames', type=bpy.types.Text,
         description="Text with 'Blender name = exported name' lines (SourceIO's bone "
                     'rename table); empty: bones keep their names')
-    model_path: StringProperty(name='Model path', default='models/character.mdl',
+    model_path: StringProperty(name='Model Path', default='models/character.mdl',
                                update=_model_path_changed,
                                description='Path of the compiled .mdl, starting with models/ '
                                            '(the material folder follows it)')
-    material_dir: StringProperty(name='Material folder', default='models/character',
+    material_dir: StringProperty(name='Material Folder', default='models/character',
                                  description='Folder under materials/ for VMT and VTF files')
-    content_root: StringProperty(name='Content root', subtype='DIR_PATH',
+    content_root: StringProperty(name='Content Root', subtype='DIR_PATH',
                                  description='Folder receiving the compile sources, in '
                                              'sourcefiles/<model name>/ (QC, meshes, export '
                                              'cache), and the packaged model')
-    game_root: StringProperty(name='Game root', subtype='DIR_PATH', update=_game_root_changed,
+    game_root: StringProperty(name='Game Root', subtype='DIR_PATH', update=_game_root_changed,
                               description='Game folder (with gameinfo.txt) receiving '
                                           'materials and the compiled model; sets the content '
                                           'root to the matching SFM content folder')
     keep_vmts: BoolProperty(
-        name='Keep existing VMTs',
+        name='Keep Existing VMTs',
         description='Leave VMT files already in the game folder as they are, so hand edits '
                     'survive an export; textures are still written, and missing VMTs created')
     package_to_content: BoolProperty(
-        name='Package to content root',
+        name='Package to Content Root',
         description='After a successful compile, copy the .mdl with its sidecars, VMTs and VTFs '
                     'into the content root (models/ and materials/), ready to share')
     model_scale: FloatProperty(name='Scale', default=39.37, min=0.0001,
                                description='Blender units to Source units')
     sfm_rig: BoolProperty(
-        name='Create IK rig script',
+        name='Create IK Rig Script',
         description="Build an SFM IK rig script named after the .mdl (<mdl name>_rig), with "
                     "its bones found by SourceIO's Detect bones")
     compiler: EnumProperty(name='Compiler', items=_COMPILERS, default='DIRECT')
     compiler_command: StringProperty(
-        name='Compiler command',
+        name='Compiler Command',
         description='Custom command: studiomdl with {game} and {qc}, e.g. '
                     '"C:/SFM/game/bin/studiomdl.exe" -nop4 -game {game} {qc}')
     bst_engine_root: StringProperty(
-        name='Engine bin folder', subtype='DIR_PATH',
+        name='Engine Bin Folder', subtype='DIR_PATH',
         description='Blender Source Tools: folder containing studiomdl.exe')
-    tree: PointerProperty(name='Node tree', type=bpy.types.NodeTree)
+    tree: PointerProperty(name='Node Tree', type=bpy.types.NodeTree)
     meshes: CollectionProperty(type=SCB_MeshRow)
     mesh_index: IntProperty()
     materials: CollectionProperty(type=SCB_MaterialRow)
@@ -455,17 +466,17 @@ class SCB_Settings(bpy.types.PropertyGroup):
     bodygroups: CollectionProperty(type=SCB_Bodygroup)
     bodygroup_index: IntProperty()
     use_eye_position: BoolProperty(
-        name='Eye position placed',
+        name='Eye Position Placed',
         description='The eye position was placed: the eyes attachment sits there, facing it from '
                     'between the eyes, and $eyeposition copies it')
     eye_position: FloatVectorProperty(
-        name='Eye position', size=3, subtype='TRANSLATION',
+        name='Eye Position', size=3, subtype='TRANSLATION',
         description='Where the eyes attachment the viewTarget follows sits (usually the bridge '
                     'of the nose), in world space with the rig at rest')
     eye_position_empty: PointerProperty(
-        name='Eye position empty', type=bpy.types.Object,
-        description='Empty being placed; Store eye position keeps where it is and deletes it')
-    eye_range: FloatProperty(name='Eye range', default=90.0, min=1.0, max=180.0,
+        name='Eye Position Empty', type=bpy.types.Object,
+        description='Empty being placed; Store Eye Position keeps where it is and deletes it')
+    eye_range: FloatProperty(name='Eye Range', default=90.0, min=1.0, max=180.0,
                              description='How far eyes_updown and eyes_rightleft turn the '
                                          'eyes, ± degrees')
     eyes_shader: EnumProperty(name='Shader', items=_EYE_SHADERS, get=_get_eyes_shader,
@@ -477,18 +488,18 @@ class SCB_Settings(bpy.types.PropertyGroup):
                     '(negative: toward the nose), by moving the exported eyeball centres sideways; '
                     'evens out how far the pupils reach when a lattice shapes the eyes')
     eyes_iris_angle: FloatProperty(
-        name='Iris angle', soft_min=-10.0, soft_max=10.0, options=set(), **_both_eyes('iris_angle'),
+        name='Iris Angle', soft_min=-10.0, soft_max=10.0, options=set(), **_both_eyes('iris_angle'),
         description='Degrees both irises are turned outward from straight ahead (Valve uses 2-4)')
     eyes_diameter: FloatProperty(
         name='Diameter', min=0.0, precision=4, subtype='DISTANCE', options=set(),
         **_both_eyes('eye_diameter'), description='Eyeball diameter of both eyes, in Blender units')
     iris_scale: FloatProperty(
-        name='Iris size', default=100.0, min=1.0, soft_max=200.0, subtype='PERCENTAGE',
+        name='Iris Size', default=100.0, min=1.0, soft_max=200.0, subtype='PERCENTAGE',
         description='Size of the iris texture on the eyes; 100%: the measured or baked size')
     helpers: CollectionProperty(type=SCB_Helper)
     helper_index: IntProperty()
     helper_preview: BoolProperty(
-        name='Live preview', update=_helper_preview_changed,
+        name='Live Preview', update=_helper_preview_changed,
         description="Pose every helper from its control bone the way the game will, muting the "
                     "helpers' constraints until it is turned off. The active bone in Pose Mode "
                     'is left to you, so a helper can be posed by hand and recorded')

@@ -2,7 +2,7 @@
 
 ## Intent
 Materials built from layers (Ucupaint and other node setups) get the
-"Several images or colour changes" warning, and the export takes the first
+"Several images or color changes" warning, and the export takes the first
 image it finds: a curvature or AO layer, or a mask picked as the normal map.
 The owner wants those materials baked so SFM shows what Blender shows.
 
@@ -17,7 +17,7 @@ The owner wants those materials baked so SFM shows what Blender shows.
   tens of seconds per Build at 4K.
 
 ## Design (my calls)
-- Warning: also raised when the normal is layered (several images, colour
+- Warning: also raised when the normal is layered (several images, color
   or Bump nodes, or a linked normal with no image). Found on Sekhmet:
   `body_female` and `hair` exported a mask as their normal map.
 - Channels: Base Color when it is layered (Emission bake of a copy of the

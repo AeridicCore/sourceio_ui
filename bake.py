@@ -13,13 +13,13 @@ import bmesh
 import bpy
 import numpy as np
 
-from .eyes import _emit_base_colour, _rest_pose, fill_outside
+from .eyes import _emit_base_color, _rest_pose, fill_outside
 from .build import EYE_SHADERS
 from .scan import _images, _principled, _upstream, normal_layered, trace_base, trace_scalar
 
 #: Custom property marking images this add-on baked (the only ones it rewrites).
 BAKE_TAG = 'sio_bake'
-#: Bake size when no image feeds the channel (colour nodes only).
+#: Bake size when no image feeds the channel (color nodes only).
 DEFAULT_SIZE = 1024
 
 
@@ -32,7 +32,7 @@ def _channel_size(material, socket_name):
 def _emit_input(material, name):
     """Rewire ``material`` (a temporary copy) to emit what feeds its Principled input ``name``
     (a grey value for Roughness and Metallic). A Math node takes the value first: emitting a
-    colour or vector source straight would keep its channels (a vector through a group's
+    color or vector source straight would keep its channels (a vector through a group's
     float socket stays a vector), while the Principled input reads their average."""
     tree = material.node_tree
     output = next(n for n in tree.nodes if n.type == 'OUTPUT_MATERIAL' and n.is_active_output)
@@ -121,8 +121,8 @@ def _bake(scene, objects, material, image, kind, label):
     ``label`` names it in the System Console (``'body_female: normal'``).
 
     The image starts fully transparent and is baked with no margin. Afterwards every pixel no face
-    covers takes the colour of the nearest baked one (:func:`eyes.fill_outside`, as the iris bake
-    does), so seams and the space between UV islands carry the surface colour, not a margin and
+    covers takes the color of the nearest baked one (:func:`eyes.fill_outside`, as the iris bake
+    does), so seams and the space between UV islands carry the surface color, not a margin and
     black.
     """
     width, height = image.size
@@ -163,7 +163,7 @@ def bake_material(scene, row):
     base, normal = trace_base(material)[2], normal_layered(material)
     scalars = [item for item in _SCALARS if trace_scalar(material, item[0])[3]]
     if not (base or normal or scalars):
-        raise RuntimeError(f'{material.name} has no layered colour, normal, roughness or metallic to bake')
+        raise RuntimeError(f'{material.name} has no layered color, normal, roughness or metallic to bake')
     objects = _exported_users(settings, material)
     created, meshes, temp_objects, copies, baked = [], [], [], [], {}
     bake_scene = None
@@ -190,8 +190,8 @@ def bake_material(scene, row):
                                      _channel_size(material, 'Base Color'), non_color=False)
             created += [image] if new else []
             copies.append(material.copy())
-            _emit_base_colour(copies[-1])
-            _bake(bake_scene, temp_objects, copies[-1], image, 'EMIT', f'{material.name}: base colour')
+            _emit_base_color(copies[-1])
+            _bake(bake_scene, temp_objects, copies[-1], image, 'EMIT', f'{material.name}: base color')
             baked['base_image'] = image
         if normal:
             image, new = _bake_image(row.normal_image, f'{material.name}_baked_n',
@@ -237,17 +237,17 @@ def is_baked(row):
 
 
 def layered_rows(settings):
-    """Material rows flagged as layered (several images or colour changes), eye materials aside
+    """Material rows flagged as layered (several images or color changes), eye materials aside
     (their iris is baked in the Eyes panel)."""
     return [row for row in settings.materials
             if row.mat is not None and row.needs_check and row.shader not in EYE_SHADERS]
 
 
 class SCB_OT_BakeMaterial(bpy.types.Operator):
-    """Bake the material's layered colour, normal, roughness and metallic into the textures the
+    """Bake the material's layered color, normal, roughness and metallic into the textures the
     export uses (saves the file first; press again after editing the layers)"""
     bl_idname = 'sio_character.bake_material'
-    bl_label = 'Bake textures'
+    bl_label = 'Bake Textures'
     bl_options = {'REGISTER', 'UNDO'}
 
     material_name: bpy.props.StringProperty()
@@ -291,7 +291,7 @@ class SCB_OT_BakeAllMaterials(bpy.types.Operator):
     """Bake every layered material an exported mesh uses into the textures the export uses
     (saves the file first; the status bar shows which material is baking, Esc stops after it)"""
     bl_idname = 'sio_character.bake_all_materials'
-    bl_label = 'Bake all layered'
+    bl_label = 'Bake All Layered'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):

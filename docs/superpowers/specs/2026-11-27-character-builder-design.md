@@ -47,7 +47,7 @@ only, never patch SourceIO, and read like code that could be merged upstream.
 
 - Editing the user's mesh/shape-key/material data. The add-on only reads the
   scene and writes its own node tree, property group and generated
-  solid-colour images. Sole exception: Build propagates shape-key mutes
+  solid-color images. Sole exception: Build propagates shape-key mutes
   (see *Muted shape keys*), listed in the panel beforehand and undoable.
 - Silently dropping a material slot: every exported slot must end up bound
   to a VMT (SourceIO aborts export otherwise).
@@ -96,8 +96,8 @@ bodygroup "switches to" choice.
   (`<mat>.vtf` base, `<mat>_n.vtf` normal — the existing `port/` layout), with
   dots replaced by underscores (Source cuts names at the last dot). Eye
   materials always export as `eyeball_l` / `eyeball_r` by side, one material per eye.
-- **Textureless materials**: base texture is a 32×32 single-colour VTF of the
-  material's colour.
+- **Textureless materials**: base texture is a 32×32 single-color VTF of the
+  material's color.
 - **Shared shape keys**: one flex controller per unique shape-key name across
   the `$model`s and all bodygroups.
 - **Muted shape keys**: a name muted on **any** exported mesh is skipped on
@@ -163,7 +163,7 @@ below the list, so long lists stay compact.
   (empty = blank, or an Object pointer to another bodygroup row's mesh, so
   renaming the object keeps the link).
 - `materials`: collection of `mat` (pointer), `shader` (VMT node type),
-  `base_image` (Image pointer, empty = solid colour), `base_color` (used when
+  `base_image` (Image pointer, empty = solid color), `base_color` (used when
   no image), `normal_image` (Image pointer, optional), `flip_green` (bool).
 
 Rows are keyed by datablock pointer, so Scan updates existing rows in place
@@ -202,9 +202,9 @@ Materials:
   VertexLitGeneric.
 - Base image: the first Image Texture found depth-first from Principled
   *Base Color*, following intermediate nodes and node groups. None → solid
-  colour from the Principled *Base Color* default value (no Principled node →
+  color from the Principled *Base Color* default value (no Principled node →
   `material.diffuse_color`). *(Builder's call)* If the chain held more than
-  one image or a colour-changing node (Mix, Color Ramp, tint), the row gets a
+  one image or a color-changing node (Mix, Color Ramp, tint), the row gets a
   "check" warning icon; the user can override the image.
 - Normal image: the Image Texture feeding Principled *Normal* through a Normal
   Map node. `flip_green` default: off if the path passes through a

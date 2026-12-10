@@ -245,7 +245,7 @@ class PreviewTest(HelperRowsTest):
     def test_record_is_refused_while_the_preview_drives_the_helper(self):
         self.settings.helper_preview = True
         before = tuple(self.row.triggers[1].helper_rotation)
-        with self.assertRaisesRegex(RuntimeError, 'Live preview is posing'):
+        with self.assertRaisesRegex(RuntimeError, 'Live Preview is posing'):
             bpy.ops.sio_character.helper_trigger(action='RECORD')
         self.assertEqual(tuple(self.row.triggers[1].helper_rotation), before)
 

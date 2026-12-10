@@ -83,7 +83,7 @@ def _updates_paused(tree):
 
 
 def linear_to_srgb(value: float) -> float:
-    """Scene-linear colour channel → sRGB-encoded, as 8-bit textures store it."""
+    """Scene-linear color channel → sRGB-encoded, as 8-bit textures store it."""
     if value <= 0.0031308:
         return max(value, 0.0) * 12.92
     return min(1.055 * value ** (1 / 2.4) - 0.055, 1.0)
@@ -114,7 +114,7 @@ def _solid(tree, rgba, location, size=None):
 
 
 def _base_texture(tree, row, location, size=None):
-    """The row's base image, or a Solid Color of its base colour (sRGB, as an 8-bit image holds
+    """The row's base image, or a Solid Color of its base color (sRGB, as an 8-bit image holds
     it) at ``size`` when given."""
     if row.base_image is not None:
         return _image_texture(tree, row.base_image, location)
@@ -209,9 +209,9 @@ def _thumbnail(image):
 
 def mean_f0(row, base, metal):
     """Average reflectance of the material facing the camera: Schlick F0 per pixel, the
-    material's non-metal F0 (:func:`scan.trace_specular`) and the base colour's linear
+    material's non-metal F0 (:func:`scan.trace_specular`) and the base color's linear
     luminance for metal, mixed by the metalness. ``base`` is the exported base image; ``None``
-    uses the colour Blender renders (the Principled Base Color), not the row's Solid colour,
+    uses the color Blender renders (the Principled Base Color), not the row's Solid color,
     which only overrides the export. ``metal`` is the metalness :class:`scan.Source` (its
     offset applied)."""
     if base is None:
@@ -219,7 +219,7 @@ def mean_f0(row, base, metal):
     else:
         pixels, is_float = _thumbnail(base)
         rgb = pixels[..., :3]
-        if not is_float:  # 8-bit colour images hold sRGB values
+        if not is_float:  # 8-bit color images hold sRGB values
             rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
     albedo = rgb @ np.array((0.2126, 0.7152, 0.0722), np.float32)
     metalness = _samples(metal)
@@ -291,7 +291,7 @@ LIGHTWARP_SIZE = (256, 16)
 
 
 def new_lightwarp(name):
-    """A Blend texture whose colour ramp starts as Source's own falloff (no visible change)."""
+    """A Blend texture whose color ramp starts as Source's own falloff (no visible change)."""
     texture = bpy.data.textures.new(name, 'BLEND')
     texture.use_color_ramp = True
     elements = texture.color_ramp.elements
@@ -373,7 +373,7 @@ WARP_SCALE = float(_warp_texels(REFERENCE_RANGES, SOFT_TAIL).max())
 
 
 def new_warp_ramp(name):
-    """A Blend texture whose colour ramp is white end to end."""
+    """A Blend texture whose color ramp is white end to end."""
     texture = bpy.data.textures.new(name, 'BLEND')
     texture.use_color_ramp = True
     for element in texture.color_ramp.elements:
@@ -393,7 +393,7 @@ _INNER_STOPS = np.geomspace(0.002, 0.99, 22)
 
 @functools.cache
 def _bspline_basis(positions):
-    """Blender's B-spline colour ramp through ``positions`` with each stop 1 in turn, sampled at
+    """Blender's B-spline color ramp through ``positions`` with each stop 1 in turn, sampled at
     the warp's texel centres: the ramp is linear in its stop values, so any ramp is
     ``basis @ values``. Cached: it only depends on the positions, and evaluating is the slow part."""
     width = PHONG_WARP_SIZE[0]
@@ -459,7 +459,7 @@ def default_warp(ranges, tail, full):
 
 
 def _fill_ramp(ramp, positions, values, interpolation):
-    """Make colour ramp ``ramp`` grey ``values`` at ``positions`` with ``interpolation``."""
+    """Make color ramp ``ramp`` grey ``values`` at ``positions`` with ``interpolation``."""
     ramp.interpolation = interpolation
     elements = ramp.elements
     while len(elements) > 2:
@@ -467,8 +467,8 @@ def _fill_ramp(ramp, positions, values, interpolation):
     grey = [(value, value, value, 1.0) for value in values]
     elements[0].position, elements[0].color = positions[0], grey[0]
     elements[1].position, elements[1].color = positions[-1], grey[-1]
-    for position, colour in zip(positions[1:-1], grey[1:-1]):
-        elements.new(position).color = colour
+    for position, color in zip(positions[1:-1], grey[1:-1]):
+        elements.new(position).color = color
 
 
 def set_default_warp(row):
@@ -571,7 +571,7 @@ def _channel(tree, image, channel, size, location, offset=0.0):
 
 def _metal_base(tree, row, metal, vtf_name, target, y):
     """The base texture with the metalness in its alpha (for ``$blendtintbybasealpha``). A solid
-    base colour renders at the metalness image's size."""
+    base color renders at the metalness image's size."""
     image, channel, value, offset = metal
     base = row.base_image
     size = tuple(base.size) if base is not None else (tuple(image.size) if image is not None else None)
@@ -628,7 +628,7 @@ def _build_phong(tree, row, name, material_dir, vmt, base, y):
     are resized to the normal map, or to the largest channel image.
 
     Generated textures are SourceIO nodes: Solid Color for a base without an image and the flat
-    normal (its own colour), Color Ramp for the light warp (``<name>_lightwarp.vtf``) and Phong
+    normal (its own color), Color Ramp for the light warp (``<name>_lightwarp.vtf``) and Phong
     Warp over Color Ramps for the phong warp: the ticked rows' ramps, else at exponent 0 the
     default ones (:func:`default_warp`) the rows would start as."""
     if not row.phong_initialized:  # built before a rescan set its values
@@ -715,6 +715,11 @@ def _build_material(tree, row, name, material_dir, y):
                        vmt.inputs['Iris texture'], y - 220)
     if row.shader == 'EYEREFRACT':
         return vmt  # iris, cornea and occlusion maps only; there is no base texture
+    if row.shader == 'VERTEXLIT':  # SFM's screen space AO works with or without phong
+        if row.use_ambient_occlusion:
+            vmt.ambient_occlusion, vmt.ambient_occlusion_tint = row.ambient_occlusion, row.ambient_occlusion_tint
+        else:
+            vmt.ambient_occlusion = 0.0
     if row.shader == 'VERTEXLIT' and row.phong:
         _build_phong(tree, row, name, material_dir, vmt, row.base_image, y)
         return vmt
@@ -781,11 +786,11 @@ def _plan_eyes(rows, material_rows, rig):
             raise PlanError(f'{obj.name}: set material {material.name} to Eyes or EyeRefract')
         if material_row.iris_image is None:
             raise PlanError(f'{obj.name}: no iris texture for {material.name}; pick one or '
-                            'press Bake from material in the Eyes panel')
+                            'press Bake from Material in Materials')
         if rig is None or row.eye_bone not in rig.data.bones:
             raise PlanError(f'{obj.name}: bone {row.eye_bone!r} is not in the rig')
         if row.eye_diameter <= 0 or row.iris_size <= 0:
-            raise PlanError(f'{obj.name}: {"Diameter" if row.eye_diameter <= 0 else "Iris size"} '
+            raise PlanError(f'{obj.name}: {"Diameter" if row.eye_diameter <= 0 else "Iris Size"} '
                             'must be greater than 0')
         if holds_both_eyes(obj):
             raise PlanError(f'{obj.name} holds both eyes: separate them into one mesh per eye '
@@ -1078,7 +1083,7 @@ def build_tree(scene):
 class SCB_OT_Build(bpy.types.Operator):
     """Create (or replace) the SourceIO node tree from the lists above"""
     bl_idname = 'sio_character.build'
-    bl_label = 'Build nodes'
+    bl_label = 'Build Nodes'
     bl_options = {'REGISTER', 'UNDO'}
 
     @classmethod

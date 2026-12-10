@@ -1,4 +1,4 @@
-"""Iris bake: the eye material's colour as a front view, nothing left behind."""
+"""Iris bake: the eye material's color as a front view, nothing left behind."""
 
 import unittest
 
@@ -17,7 +17,7 @@ class BakeIrisTest(unittest.TestCase):
         self.s = fixtures.make_eye_scene()
         eye = self.s['eye_l']
         # Off-centre eyes are covered by the iris size; keep this one centred so
-        # the colour can be checked at the image centre.
+        # the color can be checked at the image centre.
         eye.modifiers['Shift'].strength = 0.0
         eye.data.materials[0] = fixtures.color_material('eyeball_plain', RED)
         self.scene = bpy.context.scene
@@ -26,7 +26,7 @@ class BakeIrisTest(unittest.TestCase):
         self.row = next(r for r in settings.meshes if r.obj == eye)
         self.material_row = next(r for r in settings.materials if r.mat.name == 'eyeball_plain')
 
-    def test_bakes_material_colour_front_view(self):
+    def test_bakes_material_color_front_view(self):
         image = bake_iris(self.scene, self.row, resolution=64)
         self.assertEqual((image.name, tuple(image.size)), ('eyeball_plain_iris', (64, 64)))
         self.assertTrue(image.packed_file)
@@ -36,7 +36,7 @@ class BakeIrisTest(unittest.TestCase):
             self.assertAlmostEqual(got, linear_to_srgb(want), delta=2 / 255)
 
     def test_iris_is_the_view_straight_at_the_eye(self):
-        # Parallax eyes (Loona) depend on the view direction: colour = |view|.
+        # Parallax eyes (Loona) depend on the view direction: color = |view|.
         material = self.material_row.mat
         tree = material.node_tree
         geometry = tree.nodes.new('ShaderNodeNewGeometry')
@@ -115,8 +115,8 @@ class BakeIrisTest(unittest.TestCase):
         self.assertAlmostEqual(image.pixels[centre + 3], 1.0, places=2)
         self.assertAlmostEqual(image.pixels[centre], linear_to_srgb(RED[0]), delta=2 / 255)
 
-    def test_fills_outside_the_eye_with_its_edge_colour(self):
-        # Nothing transparent: the area round the eye takes the colour at the eye's edge.
+    def test_fills_outside_the_eye_with_its_edge_color(self):
+        # Nothing transparent: the area round the eye takes the color at the eye's edge.
         image = bake_iris(self.scene, self.row, resolution=32)
         pixels = image.pixels[:]
         self.assertEqual(min(pixels[3::4]), 1.0)

@@ -538,14 +538,14 @@ def _unresolved(left):
 class SCB_OT_HelperEdit(bpy.types.Operator):
     """Add or remove a procedural helper bone, or give the helpers back to their constraints"""
     bl_idname = 'sio_character.helper_edit'
-    bl_label = 'Edit helper bones'
+    bl_label = 'Edit Helper Bones'
     bl_options = {'REGISTER', 'UNDO'}
 
     action: bpy.props.EnumProperty(items=(
         ('ADD', 'Add', 'Add a helper bone; pick its helper and control bones below'),
         ('REMOVE', 'Remove', 'Remove the selected helper bone (its constraints are restored)'),
-        ('RESTORE', 'Restore constraints',
-         'Turn off Live preview and unmute the constraints it muted'),
+        ('RESTORE', 'Restore Constraints',
+         'Turn off Live Preview and unmute the constraints it muted'),
     ))
 
     @classmethod
@@ -582,14 +582,14 @@ class SCB_OT_HelperTrigger(bpy.types.Operator):
     """Add, remove or record a trigger of the selected helper bone (copied onto the opposite
     side's helper)"""
     bl_idname = 'sio_character.helper_trigger'
-    bl_label = 'Edit helper triggers'
+    bl_label = 'Edit Helper Triggers'
     bl_options = {'REGISTER', 'UNDO'}
 
     action: bpy.props.EnumProperty(items=(
         ('ADD', 'Add', 'Add a copy of the selected trigger; pose the bones and Record it'),
         ('REMOVE', 'Remove', 'Remove the selected trigger'),
         ('RECORD', 'Record', 'Store the current pose of the control and helper bones in the '
-                             'selected trigger. With Live preview on, select the helper in Pose '
+                             'selected trigger. With Live Preview on, select the helper in Pose '
                              'Mode first: the preview leaves the active helper to you'),
     ))
 
@@ -640,8 +640,8 @@ class SCB_OT_HelperTrigger(bpy.types.Operator):
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         if settings.helper_preview and not posed_by_hand(row, rig):
-            self.report({'ERROR'}, f'Live preview is posing {row.bone}: select it in Pose Mode to '
-                                   'pose it by hand, or turn Live preview off')
+            self.report({'ERROR'}, f'Live Preview is posing {row.bone}: select it in Pose Mode to '
+                                   'pose it by hand, or turn Live Preview off')
             return {'CANCELLED'}
         context.view_layer.update()
         with no_mirroring():
@@ -706,7 +706,7 @@ class SCB_OT_AutoHelpers(bpy.types.Operator):
     the other child of its parent (the hand for the forearm's twist), turning 45° when that one
     turns 90° along its length either way. Helpers already listed are kept"""
     bl_idname = 'sio_character.auto_helpers'
-    bl_label = 'Auto twist helpers'
+    bl_label = 'Auto Twist Helpers'
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
