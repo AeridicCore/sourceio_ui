@@ -392,12 +392,15 @@ def _sync(scene, settings, row) -> bool:
 def _forward_model(scene, settings, output, fields):
     """Run the model links of ``fields``. Materials synced before stay synced (the Material
     Folder and the EyeRefract radius are on their nodes, which no material link reads back)."""
+    forwards = links.model_links_for_fields(fields)
+    if not forwards:
+        return
     tree = settings.tree
     rows = [row for row in settings.materials if row.mat is not None]
     synced = [row for row in rows if (_snapshots.get(_key(scene, row)) or (None, None))[1]
               == node_signature(material_nodes(tree, row.mat))]
     with build._updates_paused(tree):
-        for link in links.model_links_for_fields(fields):
+        for link in forwards:
             link.forward(settings, output)
     for row in synced:
         key = _key(scene, row)

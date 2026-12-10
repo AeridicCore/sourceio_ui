@@ -214,17 +214,19 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(ui.sync_notes(self.settings, row), [])
 
     def test_older_worker_result_after_a_newer_edit_is_dropped(self):
-        compute, gate = derive.compute, threading.Event()
+        compute, gate, started = derive.compute, threading.Event(), threading.Event()
 
         def marked(inputs):
             """compute, its exponent scale a tenth of the row's $phongexponent: which edit it was."""
             if inputs.phong_exponent == 2.0:
+                started.set()  # running: a newer submit can't cancel it, so it queues behind
                 gate.wait(10)
             return dataclasses.replace(compute(inputs), exponent_scale=inputs.phong_exponent / 10)
         row = self.material_row('body_female')
         with mock.patch.object(derive, 'compute', marked):
             row.phong_exponent = 2.0
             self.settle()  # submitted, held on the worker
+            self.assertTrue(started.wait(10))
             row.phong_exponent = 3.0
             self.settle()  # the newer one
             gate.set()
