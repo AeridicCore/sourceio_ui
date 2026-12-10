@@ -86,9 +86,10 @@ def default_entry_name(object_name: str) -> str:
     return re.sub(r'[^A-Za-z0-9_.-]', '_', name).lower()
 
 
-def _join(material_dir: str, stem: str, extension: str) -> str:
+def in_folder(material_dir: str, file_name: str) -> str:
+    """``file_name`` in folder ``material_dir`` (under ``materials/``), with forward slashes."""
     folder = material_dir.replace('\\', '/').strip('/')
-    return f'{folder}/{stem}{extension}' if folder else f'{stem}{extension}'
+    return f'{folder}/{file_name}' if folder else file_name
 
 
 def material_file_name(material_name: str) -> str:
@@ -100,9 +101,9 @@ def material_file_name(material_name: str) -> str:
 
 def vmt_path(material_dir: str, material_name: str) -> str:
     """VMT path under ``materials/`` named after the Blender material."""
-    return _join(material_dir, material_file_name(material_name), '.vmt')
+    return in_folder(material_dir, material_file_name(material_name) + '.vmt')
 
 
 def vtf_path(material_dir: str, material_name: str, suffix: str = '') -> str:
     """VTF path under ``materials/``: ``<dir>/<material><suffix>.vtf``."""
-    return _join(material_dir, material_file_name(material_name) + suffix, '.vtf')
+    return in_folder(material_dir, material_file_name(material_name) + suffix + '.vtf')

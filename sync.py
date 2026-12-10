@@ -18,6 +18,11 @@ edit. Undo, redo and loads take what they restored as synced (:func:`snapshot`) 
 A tree built before the nodes were tagged (``chains.TREE_TAG``) isn't synced. A row is found by
 its material, whose rename is followed: its nodes are tagged again under the new name.
 
+Model Setup and the eye settings (``links.MODEL_LINKS``) sync the same way, as one more entry
+(:func:`_sync_model`) checked whenever the scene is: the panel's model fields
+(:func:`model_signature`) against what the model output, eye and material nodes hold of them
+(:func:`model_node_signature`).
+
 A texture both sides hold (a light or phong warp ramp) counts on the nodes' side only (by its
 stops), an image (base, normal, iris) on the row's (its size and unsaved edits, as the derived
 values read its pixels): an edit to either isn't taken for an edit of both sides.
@@ -33,7 +38,8 @@ from .scan import phong_sources, shifted, trace_base, trace_specular
 #: Seconds between ticks while something is marked.
 POLL = 0.3
 
-#: ``(scene pointer, material pointer)`` → ``(row signature, node signature)`` as last synced.
+#: ``(scene pointer, material pointer)`` → ``(row signature, node signature)`` as last synced;
+#: ``(scene pointer, MODEL)`` → ``(model signature, model node signature)``.
 _snapshots = {}
 #: The same as the last tick saw them: a material unchanged since then has settled.
 _last = {}
@@ -155,6 +161,32 @@ def _changed(before, after) -> set:
     return fields
 
 
+def model_signature(settings) -> tuple:
+    """What Model Setup and the eye settings make the export from: ``((field, value), ...)`` of
+    the model links' fields, an Eye row's as the values of every Eye row."""
+    rows = links.eye_rows(settings)
+    return tuple((field, _value(tuple(getattr(row, field) for row in rows) if field in links.EYE_ROW_FIELDS
+                                else getattr(settings, field)))
+                 for field in links.model_fields())
+
+
+def model_node_signature(output) -> tuple:
+    """What the tree of model output ``output`` holds of the model links' fields: per node (the
+    output, the eyeballs, the tagged material nodes) its name and the values they read or write."""
+    signature = []
+    for node in output.id_data.nodes:
+        if node == output:
+            role = 'output'
+        elif node.bl_idname == 'SourceIOEyeballNode':
+            role = 'eyeball'
+        else:
+            role = node.get(ROLE_TAG) if MATERIAL_TAG in node else None
+        props = [prop for prop in links.model_props(role) if hasattr(node, prop)] if role else ()
+        if props:
+            signature.append((node.name, tuple(_node_value(getattr(node, prop)) for prop in props)))
+    return tuple(signature)
+
+
 # The engine.
 
 def _linked(tree) -> bool:
@@ -199,9 +231,24 @@ def _forget():
     derive.cancel()
 
 
+#: The key of the model in :data:`_snapshots` and :data:`_last`, beside the materials'.
+MODEL = 'model'
+
+
+def _output(settings):
+    return settings.tree.nodes.get(build.OUTPUT_NODE_NAME)
+
+
+def _take_model(scene, settings, output):
+    """The model fields as they are now are the synced state."""
+    key = scene.as_pointer(), MODEL
+    _snapshots[key] = _last[key] = model_signature(settings), model_node_signature(output)
+
+
 def snapshot(settings) -> None:
-    """Every material of ``settings`` as it is now is the synced state (undo, redo, a load,
-    Build Nodes): nothing syncs until the next edit; the worker's pending results are dropped."""
+    """Every material of ``settings`` and its model fields as they are now are the synced state
+    (undo, redo, a load, Build Nodes): nothing syncs until the next edit; the worker's pending
+    results are dropped."""
     _forget()
     tree = settings.tree
     if not _linked(tree):
@@ -209,6 +256,9 @@ def snapshot(settings) -> None:
     for row in settings.materials:
         if row.mat is not None and 'vmt' in _material_nodes(tree, row):
             _take(_key(settings.id_data, row), tree, row)
+    output = _output(settings)
+    if output is not None:
+        _take_model(settings.id_data, settings, output)
 
 
 def _note(scene_name, materials):
@@ -339,6 +389,58 @@ def _sync(scene, settings, row) -> bool:
     return True
 
 
+def _forward_model(scene, settings, output, fields):
+    """Run the model links of ``fields``. Materials synced before stay synced (the Material
+    Folder and the EyeRefract radius are on their nodes, which no material link reads back)."""
+    tree = settings.tree
+    rows = [row for row in settings.materials if row.mat is not None]
+    synced = [row for row in rows if (_snapshots.get(_key(scene, row)) or (None, None))[1]
+              == node_signature(material_nodes(tree, row.mat))]
+    with build._updates_paused(tree):
+        for link in links.model_links_for_fields(fields):
+            link.forward(settings, output)
+    for row in synced:
+        key = _key(scene, row)
+        taken = node_signature(material_nodes(tree, row.mat))
+        _snapshots[key] = _snapshots[key][0], taken
+        if key in _last:
+            _last[key] = _last[key][0], taken
+
+
+def _sync_model(scene, settings) -> bool:
+    """:func:`_sync` of Model Setup and the eye settings: a panel edit runs the links of the
+    changed fields; a node edit is read back, then the links of fields the nodes don't hold as
+    the panel now does run (a model path read back moves the Material Folder, a scale the
+    EyeRefract radius; an object picked in the node as the eye position is cleared)."""
+    output = _output(settings)
+    if output is None:
+        return True
+    key = scene.as_pointer(), MODEL
+    now = model_signature(settings), model_node_signature(output)
+    if _last.get(key) != now:
+        _last[key] = now
+        return False
+    synced = _snapshots.get(key)
+    if synced is None:
+        _snapshots[key] = now
+        return True
+    panel, graph = now[0] != synced[0], now[1] != synced[1]
+    if panel:
+        fields = {field for (field, old), (_, new) in zip(synced[0], now[0]) if old != new}
+        if graph:
+            print('SourceIO UI: Model Setup: nodes and panel both changed; kept the panel')
+            fields |= links.model_differing(settings, output)
+        _forward_model(scene, settings, output, fields)
+    elif graph:
+        links.apply_model_inverse(links.model_inverses(settings, output))
+        _forward_model(scene, settings, output, links.model_differing(settings, output))
+    else:
+        return True
+    _take_model(scene, settings, output)
+    phong_preview.redraw()
+    return True
+
+
 def _apply_ready():
     """Write the worker's latest results into their materials' nodes (not into custom chains;
     values set in the nodes stay). Into nodes as synced, the result is synced too."""
@@ -371,14 +473,19 @@ def _apply_ready():
 
 
 def tick():
-    """The timer: each marked material (see the module docstring), then the worker's results.
-    Returns the seconds to the next tick, or ``None`` (the timer stops until the next
-    :func:`mark`) when nothing is marked or on the worker."""
+    """The timer: the model fields, each marked material (see the module docstring), then the
+    worker's results. Returns the seconds to the next tick, or ``None`` (the timer stops until the
+    next :func:`mark`) when nothing is marked or on the worker."""
     for scene_name, marked in list(_marked.items()):
         del _marked[scene_name]
         settings = getattr(bpy.data.scenes.get(scene_name), 'sio_character', None)
         if settings is None or not _linked(settings.tree):
             continue
+        try:
+            if not _sync_model(settings.id_data, settings):
+                _note(scene_name, set())
+        except Exception as exc:  # the materials must still sync
+            print(f'SourceIO UI: sync Model Setup: {exc}')
         waiting = set()
         for row in settings.materials:
             if row.mat is None or marked is not None and row.mat.as_pointer() not in marked:

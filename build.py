@@ -754,38 +754,13 @@ def _build_flex(inner, plan, objects):
 
 
 def apply_output_settings(output, settings):
-    """Copy paths, scale, compiler and eye settings onto the model output node, and
-    the Eyes panel's iris size and the scale-dependent EyeRefract radius onto
-    the eye nodes, so edits made after Build reach the export (Run calls this)."""
-    output.model_path = settings.model_path
-    output.content_root = settings.content_root
-    output.game_root = settings.game_root
-    output.keep_existing_vmts = settings.keep_vmts
-    output.model_scale = settings.model_scale
-    output.compiler_backend = settings.compiler
-    output.compiler_command = settings.compiler_command
-    output.bst_engine_root = settings.bst_engine_root
-    # Unplaced: SourceIO puts the eyes attachment between the eyes and warns. The Eyes panel owns
-    # the eye position: an empty left by the node's own Place button would override it.
-    output.use_eye_position = settings.use_eye_position
-    output.eye_position = settings.eye_position
-    output.eye_position_empty = None
-    output.eye_range = settings.eye_range
-    eyes = [row for row in settings.meshes if row.obj is not None and row.role == 'EYE']
-    for node in output.id_data.nodes:
-        eyeball = node.bl_idname == 'SourceIOEyeballNode'
-        if not eyeball and node.bl_idname != 'SourceIOEyeRefractVMTNode':
-            continue
-        material = node.material if eyeball else node.mat
-        row = next((r for r in eyes if material is not None
-                    and any(slot.material == material for slot in r.obj.material_slots)), None)
-        if row is None:
-            continue
-        if eyeball:
-            if node.diameter > 0:
-                node.iris_size = row.iris_size * settings.iris_scale / 100 / node.diameter
-        else:
-            node.eyeball_radius = row.eye_diameter * settings.model_scale / 2
+    """Write Model Setup and the eye settings into the tree of model output ``output``: every
+    model link's forward (:data:`links.MODEL_LINKS`: paths, Material Folder, scale, compiler, eye
+    position and range, iris size, EyeRefract radius), so edits made after Build reach the export
+    (Build, Run and Preview call this)."""
+    from . import links  # links imports this module
+    for link in links.MODEL_LINKS:
+        link.forward(settings, output)
 
 
 def _check_bone_table(table):

@@ -8,11 +8,13 @@ import io
 import threading
 import unittest
 from concurrent.futures import wait
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 from unittest import mock
 
 import bpy
 import numpy as np
+from mathutils import Vector
 
 from sourceio_ui import build, chains, derive, links, sync, ui
 from sourceio_ui.build import build_tree, material_vmt
@@ -423,6 +425,145 @@ class SyncTest(unittest.TestCase):
         del self.settings.tree[TREE_TAG]
         self.assertEqual(ui.sync_notes(self.settings, self.material_row('body_female')),
                          [('Build Nodes Again to Link the Panel and the Nodes', 'INFO')])
+
+
+class ModelSyncTest(test_build._EyeScene):
+    """Model Setup and the eye settings ⇄ the model output and eye nodes, through the same engine."""
+    settle, tearDown = SyncTest.settle, SyncTest.tearDown
+
+    def setUp(self):
+        super().setUp()
+        self.build()
+
+    def build(self):
+        build_tree(self.scene)
+        sync.snapshot(self.settings)
+        self.output = self.settings.tree.nodes[build.OUTPUT_NODE_NAME]
+
+    def eyeball(self, side='lefteye'):
+        return next(n for n in self.settings.tree.nodes
+                    if n.bl_idname == 'SourceIOEyeballNode' and n.eyeball_name == side)
+
+    def tagged(self, attribute):
+        """``{node name: attribute}`` of the tagged nodes having ``attribute``."""
+        return {n.name: getattr(n, attribute) for n in self.settings.tree.nodes
+                if MATERIAL_TAG in n and hasattr(n, attribute)}
+
+    def test_model_path_both_ways(self):
+        self.settings.model_path = 'models/x/y.mdl'
+        self.settle()
+        self.assertEqual(self.output.model_path, 'models/x/y.mdl')
+        self.output.model_scale = 10
+        self.settle()
+        self.assertEqual(self.settings.model_scale, 10)
+
+    def test_iris_size_round_trip(self):
+        eyeball = self.eyeball()
+        eyeball.iris_size = 0.9
+        self.settle()
+        row = self.row(self.s['eye_l'])
+        self.assertAlmostEqual(row.iris_size * self.settings.iris_scale / 100 / eyeball.diameter, 0.9, places=5)
+        self.settings.iris_scale = 50.0
+        self.settle()
+        self.assertAlmostEqual(eyeball.iris_size, 0.45, places=5)
+
+    def test_node_placed_empty_becomes_eye_position(self):
+        empty = bpy.data.objects.new('picked', None)
+        self.scene.collection.objects.link(empty)
+        empty.location = (0, -0.1, 1.6)
+        bpy.context.view_layer.update()
+        self.settings.use_eye_position = False
+        sync.snapshot(self.settings)
+        self.output.eye_position_empty = empty
+        self.settle()
+        self.assert_close(self.settings.eye_position, (0, -0.1, 1.6), places=5)
+        self.assertTrue(self.settings.use_eye_position)
+        self.assertIsNone(self.output.eye_position_empty)
+        self.assertIn('picked', bpy.data.objects)  # not ours to delete
+
+    def test_sourceio_placing_empty_is_left_until_stored(self):
+        scene_objects = build.sourceio_module('source1.export_graph.scene_objects')
+        empty = scene_objects.toggle_eye_position_empty(self.settings.tree, self.output, self.scene)  # Place
+        self.settle()
+        self.assertEqual(self.output.eye_position_empty, empty)
+        self.settings.eye_range = 30.0  # a panel edit of the eye settings meanwhile
+        self.settle()
+        self.assertEqual((self.output.eye_range, self.output.eye_position_empty), (30.0, empty))
+        moved = empty.matrix_world.copy()
+        moved.translation += Vector((0, -0.02, 0.01))  # the user moves it
+        empty.matrix_world = moved
+        bpy.context.view_layer.update()
+        want = scene_objects.rest_world_matrix(empty).translation.copy()
+        scene_objects.toggle_eye_position_empty(self.settings.tree, self.output, self.scene)  # Store
+        self.settle()
+        self.assert_close(self.settings.eye_position, want, places=5)
+        self.assertTrue(self.settings.use_eye_position)
+
+    def test_material_dir_both_ways(self):
+        names = {name: PurePosixPath(path).name for name, path in self.tagged('vmt_path').items()}
+        vtfs = {name: PurePosixPath(path).name for name, path in self.tagged('vtf_name').items()}
+        self.assertTrue(names and vtfs)
+        self.settings.material_dir = 'models/other'
+        self.settle()
+        self.assertEqual(self.tagged('vmt_path'), {n: f'models/other/{f}' for n, f in names.items()})
+        self.assertEqual(self.tagged('vtf_name'), {n: f'models/other/{f}' for n, f in vtfs.items()})
+        vmt = material_vmt(self.settings.tree, self.material_row('eyeball_l').mat)
+        vmt.vmt_path = 'models/third/' + names[vmt.name]
+        self.settle()
+        self.assertEqual(self.settings.material_dir, 'models/third')
+        self.assertEqual(self.tagged('vmt_path'), {n: f'models/third/{f}' for n, f in names.items()})
+        self.assertEqual(self.tagged('vtf_name'), {n: f'models/third/{f}' for n, f in vtfs.items()})
+
+    def test_eye_diameter_and_eyerefract_radius(self):
+        self.material_row('eyeball_l').shader = 'EYEREFRACT'
+        self.build()
+        vmt = material_vmt(self.settings.tree, self.material_row('eyeball_l').mat)
+        row = self.row(self.s['eye_l'])
+        row.eye_diameter = 0.05
+        self.settle()
+        self.assertAlmostEqual(vmt.eyeball_radius, 0.05 * self.settings.model_scale / 2, places=4)
+        vmt.eyeball_radius = 1.0
+        self.settle()
+        self.assertAlmostEqual(row.eye_diameter, 2 / self.settings.model_scale, places=5)
+        self.output.model_scale = 10.0  # the radius follows the scale
+        self.settle()
+        self.assertAlmostEqual(vmt.eyeball_radius, row.eye_diameter * 10.0 / 2, places=5)
+
+    def test_eyeball_radius_is_owned_by_the_eye_diameter_link(self):
+        self.assertEqual([link.fields[0] for link in links.owners('vmt', 'eyeball_radius')], ['eye_diameter'])
+        self.assertFalse(hasattr(links, 'OUTPUT_SETTINGS'))
+
+    def test_both_changed_panel_wins(self):
+        self.settings.model_path = 'models/a/b.mdl'
+        self.output.compiler_command = 'edited'
+        printed = self.settle()
+        self.assertIn('kept the panel', printed)
+        self.assertEqual((self.output.model_path, self.output.compiler_command),
+                         ('models/a/b.mdl', self.settings.compiler_command))
+
+    def test_panel_edit_reaches_the_output_once(self):
+        calls = []
+
+        def counted(link):
+            def forward(settings, output):
+                calls.append(link.fields)
+                link.forward(settings, output)
+            return dataclasses.replace(link, forward=forward)
+        with mock.patch.object(links, 'MODEL_LINKS', tuple(counted(link) for link in links.MODEL_LINKS)):
+            self.settings.compiler_command = 'cmd'
+            self.settle()
+            self.assertEqual(self.output.compiler_command, 'cmd')
+            self.assertEqual(self.settle(), '')  # the write's own depsgraph update
+        self.assertEqual(calls, [('compiler_command',)])
+        self.assertIsNone(sync.tick())
+
+    def test_undo_does_not_sync_the_model(self):
+        self.output.model_scale = 10.0  # what undo restores, the panel still at its value
+        self.handler('undo_post')(self.scene, None)
+        self.settle()
+        self.assertNotEqual(self.settings.model_scale, 10.0)
+
+    handler = SyncTest.handler
 
 
 class SyncPartsTest(unittest.TestCase):

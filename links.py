@@ -1,4 +1,5 @@
-"""The link table: each panel field of a material row and the generated nodes that hold it.
+"""The link table: each panel field of a material row and the generated nodes that hold it; and
+Model Setup's and the eye settings' fields and the model output and eye nodes (:data:`MODEL_LINKS`).
 
 A :class:`Link` owns ``fields`` of the row and the nodes of ``roles`` (see :mod:`chains`).
 ``forward`` writes the row's values into the nodes; ``inverse`` reads them back as
@@ -16,14 +17,17 @@ as it is and its structure isn't read back.
 
 import dataclasses
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import Callable
 
 import bpy
 
-from . import build, derive
+from . import build, derive, eyes
 from .chains import (DEPENDENTS, LINKS_TAG, MATERIAL_TAG, ROLE_CHAIN, ROLE_TAG, TREE_TAG, incoming_links,
                      material_nodes, rebuild_chain)
+from .model_plan import in_folder
 from .scan import phong_sources, shifted
+from .sourceio_api import sourceio_module
 
 #: (role, property) node values only :func:`derive.apply` writes: no field has them.
 #: ``('phongwarp_ramp', 'color_ramp')``: the default warp's ramp stops (Phong Warp unticked).
@@ -34,13 +38,10 @@ DERIVED_ONLY = frozenset({
     ('vmt', 'phong_albedo_tint'), ('phongwarp_ramp', 'color_ramp'),
 })
 #: (role, property) of the material's place: Build sets them, :func:`chains.rebuild_chain` keeps
-#: them, no link writes them.
+#: them, no material link writes them (the Material Folder's model link moves the VMT path).
 IDENTITY = frozenset({('vmt', 'vmt_path'), ('vmt', 'mat')})
 #: (role, property) SourceIO computes (a getter) unless set: nobody writes them.
 COMPUTED = frozenset({('vmt', 'normal_alpha_envmap_mask')})
-#: (role, property) of material nodes :func:`build.apply_output_settings` writes (the model's
-#: eye settings), not a material row.
-OUTPUT_SETTINGS = frozenset({('vmt', 'eyeball_radius')})
 
 #: Panel names of the parts whose values can be set in the nodes, by role (others: the role).
 PART_LABELS = {'vmt': 'VMT', 'pbr_to_phong': 'PBR to Phong'}
@@ -363,11 +364,217 @@ MATERIAL_LINKS = tuple(_guarded(link) for link in (
 ))
 
 
+# Model Setup and the eye settings. A model link's ``forward(settings, output)`` writes the
+# panel's values into the tree of ``output`` (the model output node); its ``inverse(settings,
+# output)`` reads them back as ``{(owner, field): value}``, ``owner`` the settings or an Eye row.
+# Its ``roles``: ``'output'``, ``'eyeball'`` (the eyeball nodes) or a material node's role.
+
+def _output_copy(field, prop=None):
+    """Settings ``field`` ↔ the output node's ``prop`` (the same name by default)."""
+    prop = prop or field
+
+    def forward(settings, output):
+        setattr(output, prop, getattr(settings, field))
+
+    def inverse(settings, output):
+        return {(settings, field): _plain(getattr(output, prop))}
+    return Link((field,), ('output',), 'value', forward, inverse, (('output', prop),))
+
+
+def _material_files(output) -> list:
+    """``[(node, property)]``: the tagged VMT nodes' paths and the tagged VTF outputs' names."""
+    found = []
+    for node in output.id_data.nodes:
+        role = node.get(ROLE_TAG) if MATERIAL_TAG in node else None
+        if role == 'vmt':
+            found.append((node, 'vmt_path'))
+        elif role is not None and role.endswith('_vtf'):
+            found.append((node, 'vtf_name'))
+    return found
+
+
+def _parts(path) -> PurePosixPath:
+    return PurePosixPath(path.replace('\\', '/'))
+
+
+def _material_dir_forward(settings, output):
+    """Every VMT path and VTF name into the Material Folder; the file names stay."""
+    for node, prop in _material_files(output):
+        path = getattr(node, prop)
+        moved = in_folder(settings.material_dir, _parts(path).name)
+        if path != moved:
+            setattr(node, prop, moved)
+
+
+def _folder(path) -> str:
+    parent = str(_parts(path).parent)
+    return '' if parent == '.' else parent
+
+
+def _material_dir_inverse(settings, output):
+    """The VMT paths' folder: one apart from the Material Folder wins (the others follow it)."""
+    panel = in_folder(settings.material_dir, '').rstrip('/')
+    moved = next((folder for folder in (_folder(node.vmt_path) for node, prop in _material_files(output)
+                                        if prop == 'vmt_path') if folder != panel), None)
+    return {} if moved is None else {(settings, 'material_dir'): moved}
+
+
+def _placing(output) -> bool:
+    """SourceIO's own Place eye position is in progress: its empty waits for its Store, which
+    writes the eye position into the output node."""
+    empty = output.eye_position_empty
+    scene_objects = sourceio_module('source1.export_graph.scene_objects')
+    return (empty is not None and scene_objects is not None
+            and bool(empty.get(scene_objects.EYE_POSITION_TAG)))
+
+
+def _eye_position_forward(settings, output):
+    """The panel owns the eye position: an object picked in the node goes, a Place in progress
+    stays."""
+    output.use_eye_position = settings.use_eye_position
+    output.eye_position = settings.eye_position
+    if not _placing(output):
+        output.eye_position_empty = None
+
+
+def _eye_position_inverse(settings, output):
+    """The node's eye position, or an object picked in the node: its rest-pose world location."""
+    empty = output.eye_position_empty
+    if empty is not None and not _placing(output):
+        return {(settings, 'eye_position'): tuple(eyes._rest_world(empty).translation),
+                (settings, 'use_eye_position'): True}
+    return {(settings, 'use_eye_position'): output.use_eye_position,
+            (settings, 'eye_position'): tuple(output.eye_position)}
+
+
+def eye_rows(settings) -> list:
+    """The Eye rows with a mesh."""
+    return [row for row in settings.meshes if row.obj is not None and row.role == 'EYE']
+
+
+def _eye_nodes(settings, output, bl_idname, attribute) -> list:
+    """``[(node, row)]``: the ``bl_idname`` nodes whose material (``attribute``) an Eye row's mesh
+    has, with that row."""
+    rows = eye_rows(settings)
+    found = []
+    for node in output.id_data.nodes:
+        material = getattr(node, attribute) if node.bl_idname == bl_idname else None
+        row = next((r for r in rows if material is not None
+                    and any(slot.material == material for slot in r.obj.material_slots)), None)
+        if row is not None:
+            found.append((node, row))
+    return found
+
+
+def _eyeballs(settings, output):
+    return [(node, row) for node, row in _eye_nodes(settings, output, 'SourceIOEyeballNode', 'material')
+            if node.diameter > 0]
+
+
+def _iris_forward(settings, output):
+    """The node's iris size is a fraction of its diameter; the row's is in Blender units, scaled
+    by Iris Size (%)."""
+    for node, row in _eyeballs(settings, output):
+        node.iris_size = row.iris_size * settings.iris_scale / 100 / node.diameter
+
+
+def _iris_inverse(settings, output):
+    return {(row, 'iris_size'): node.iris_size * node.diameter * 100 / settings.iris_scale
+            for node, row in _eyeballs(settings, output)}
+
+
+def _refracts(settings, output):
+    return _eye_nodes(settings, output, 'SourceIOEyeRefractVMTNode', 'mat')
+
+
+def _radius_forward(settings, output):
+    """EyeRefract's ``$eyeballradius`` is in Source units."""
+    for node, row in _refracts(settings, output):
+        node.eyeball_radius = row.eye_diameter * settings.model_scale / 2
+
+
+def _radius_inverse(settings, output):
+    return {(row, 'eye_diameter'): node.eyeball_radius * 2 / settings.model_scale
+            for node, row in _refracts(settings, output)}
+
+
+# The Material Folder before the model path: reading both back, the model path's update (the
+# folder follows it) wins, as in the panel. ``fields`` after the first: what the forward reads too.
+MODEL_LINKS = (
+    Link(('material_dir',), ('vmt', *(role for role in ROLE_CHAIN if role.endswith('_vtf'))), 'value',
+         _material_dir_forward, _material_dir_inverse,
+         (('vmt', 'vmt_path'), *((role, 'vtf_name') for role in ROLE_CHAIN if role.endswith('_vtf')))),
+    _output_copy('model_path'),
+    _output_copy('content_root'),
+    _output_copy('game_root'),
+    _output_copy('keep_vmts', 'keep_existing_vmts'),
+    _output_copy('model_scale'),
+    _output_copy('compiler', 'compiler_backend'),
+    _output_copy('compiler_command'),
+    _output_copy('bst_engine_root'),
+    Link(('use_eye_position', 'eye_position'), ('output',), 'value', _eye_position_forward, _eye_position_inverse,
+         (('output', 'use_eye_position'), ('output', 'eye_position'), ('output', 'eye_position_empty'))),
+    _output_copy('eye_range'),
+    Link(('iris_size', 'iris_scale'), ('eyeball',), 'value', _iris_forward, _iris_inverse,
+         (('eyeball', 'iris_size'),)),
+    Link(('eye_diameter', 'model_scale'), ('vmt',), 'value', _radius_forward, _radius_inverse,
+         (('vmt', 'eyeball_radius'),)),
+)
+#: The fields of an Eye row among the model links' (the others are the settings').
+EYE_ROW_FIELDS = frozenset({'iris_size', 'eye_diameter'})
+#: Node values the model links' inverses read apart from those they write, by role.
+MODEL_READS = {'eyeball': ('diameter', 'material'), 'vmt': ('mat',)}
+
+
+def model_fields() -> tuple:
+    """Every field of the model links, in their order."""
+    return tuple(dict.fromkeys(field for link in MODEL_LINKS for field in link.fields))
+
+
+def model_props(role) -> tuple:
+    """The node values of ``role`` the model links read or write."""
+    return tuple(dict.fromkeys((*(prop for link in MODEL_LINKS for each, prop in link.props if each == role),
+                                *MODEL_READS.get(role, ()))))
+
+
+def model_links_for_fields(fields: set) -> list:
+    """The model links owning any of ``fields``."""
+    return [link for link in MODEL_LINKS if fields.intersection(link.fields)]
+
+
+def model_inverses(settings, output) -> dict:
+    """``{(owner, field): value}`` the model output ``output`` and the eye and material nodes of
+    its tree hold, for :func:`apply_model_inverse`."""
+    values = {}
+    for link in MODEL_LINKS:
+        values.update(link.inverse(settings, output))
+    return values
+
+
+def model_differing(settings, output) -> set:
+    """The fields the model links' nodes hold apart from the panel: an object picked in the node
+    as the eye position is the eye position's."""
+    fields = {field for (owner, field), value in model_inverses(settings, output).items()
+              if not _same(getattr(owner, field), value)}
+    if output.eye_position_empty is not None and not _placing(output):
+        fields.add('eye_position')
+    return fields
+
+
+def apply_model_inverse(values: dict) -> None:
+    """Write :func:`model_inverses`' values in order; a field already at its value isn't set (its
+    update would run)."""
+    for (owner, field), value in values.items():
+        if not _same(getattr(owner, field), value):
+            setattr(owner, field, value)
+
+
 def owners(role: str, prop: str) -> list:
     """The links owning node property ``prop`` of ``role``'s nodes: those listing it in
-    ``props``, else (unless derived or the material's identity) the structure link of the
-    role's chain, which builds the node."""
-    listed = [link for link in MATERIAL_LINKS if (role, prop) in link.props]
+    ``props`` (a model link too: the Material Folder, the EyeRefract radius), else (unless
+    derived or the material's identity) the structure link of the role's chain, which builds the
+    node."""
+    listed = [link for link in (*MATERIAL_LINKS, *MODEL_LINKS) if (role, prop) in link.props]
     if listed or (role, prop) in DERIVED_ONLY | IDENTITY or role not in ROLE_CHAIN:
         return listed
     return [link for link in MATERIAL_LINKS if link.kind == 'structure' and role in link.roles]
@@ -449,7 +656,7 @@ def _unowned(role, prop) -> bool:
     pair = (role, prop.identifier)
     return (prop.is_runtime and not prop.is_readonly and prop.type != 'COLLECTION'
             and not prop.identifier.startswith('show_')
-            and pair not in DERIVED_ONLY | IDENTITY | COMPUTED | OUTPUT_SETTINGS and not owners(*pair))
+            and pair not in DERIVED_ONLY | IDENTITY | COMPUTED and not owners(*pair))
 
 
 def _record_overrides(row, nodes, values):
