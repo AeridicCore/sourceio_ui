@@ -12,9 +12,10 @@ from pathlib import PurePosixPath
 
 import bpy
 
-from .build import (LIGHTWARP_SIZE, OUTPUT_NODE_NAME, PHONG_WARP_SIZE, TREE_TYPE, _color_ramp,
-                    _drop_unused_ramps, _node, _phong_warp, _untagged, new_lightwarp, new_warp_ramp)
+from .build import (LIGHTWARP_SIZE, OUTPUT_NODE_NAME, TREE_TYPE, _color_ramp, _drop_unused_ramps, _node,
+                    _phong_warp, _untagged, new_lightwarp, new_warp_ramp)
 from . import chains, hlmv_preview, phong_preview
+from .derive import PHONG_WARP_SIZE
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .ui import _ramp_data, _set_ramp, _split
 

@@ -15,9 +15,8 @@ from . import build
 from .chains import ROLE_CHAIN, rebuild_chain
 from .scan import phong_sources, shifted
 
-#: (role, property) node values only the derived values (Task 4's ``derive``) write: no field
-#: has them. ``('phongwarp_ramp', 'color_ramp')``: the default warp's ramp stops (Phong Warp
-#: unticked).
+#: (role, property) node values only :func:`derive.apply` writes: no field has them.
+#: ``('phongwarp_ramp', 'color_ramp')``: the default warp's ramp stops (Phong Warp unticked).
 DERIVED_ONLY = frozenset({
     ('pbr_to_phong', 'dielectric_mask'), ('pbr_to_phong', 'exponent_scale'),
     ('pbr_to_phong', 'mask_gloss_power'), ('pbr_to_phong', 'mask_gloss_reference'),

@@ -11,9 +11,9 @@ import bpy
 import bpy.utils.previews
 import numpy as np
 
-from .build import (FULL_METAL, METAL_DIFFUSE, PHONG_WARP_SIZE, REFERENCE_PEAK, REFERENCE_RANGES,
-                    SOFT_TAIL, SPREAD, _thumbnail, fresnel_at, fresnel_ranges, lightwarp_ramp,
-                    roughness_mask, soft_tail, sourceio_module, warp_at, warp_layers, warp_rows)
+from .build import _thumbnail, lightwarp_ramp, soft_tail, sourceio_module, warp_at, warp_layers, warp_rows
+from .derive import (FULL_METAL, METAL_DIFFUSE, PHONG_WARP_SIZE, REFERENCE_PEAK, REFERENCE_RANGES, SOFT_TAIL,
+                     SPREAD, fresnel_at, fresnel_ranges, roughness_mask)
 from .scan import phong_sources, shifted, trace_base, trace_specular
 
 #: Columns the sphere samples each phong warp ramp at: the texture's own, so the steep start of
@@ -104,7 +104,7 @@ _tails = {}
 def warp_tail(sources):
     """:func:`build.soft_tail` of the ``phong_sources``, cached per roughness image: the tail K
     that sets the exponent Build writes, so the sphere reads the warp ramps where SFM will."""
-    if source_mean(sources['Metalness']) >= FULL_METAL:  # as build.full_metal, from the cached mean
+    if source_mean(sources['Metalness']) >= FULL_METAL:  # as derive.full_metal, from the cached mean
         return SOFT_TAIL
     image, channel, value, offset = sources['Roughness']
     if image is None:
@@ -124,12 +124,12 @@ def look(row):
     rough = source_mean(sources['Roughness'])
     base = (tuple(_image_mean(row.base_image)[1]) if row.base_image is not None
             else tuple(row.base_color[:3]))
-    # As build.mean_f0: the color Blender renders sets metal's reflectance.
+    # As derive.mean_f0: the color Blender renders sets metal's reflectance.
     rendered = base if row.base_image is not None else tuple(trace_base(row.mat)[1][:3])
     luminance = float(np.dot(rendered, (0.2126, 0.7152, 0.0722)))
     dielectric = trace_specular(row.mat)[0]
     f0 = dielectric + (luminance - dielectric) * metal
-    # As build.warp_ranges: the Fresnel curve in the warp's rows.
+    # As derive.compute: the Fresnel curve in the warp's rows.
     rows = REFERENCE_RANGES if metal >= FULL_METAL else fresnel_ranges(f0)
     # 64 steps: fewer show as rings on the sphere.
     ramp = (tuple(map(tuple, lightwarp_ramp(row, 64))) if row.lightwarp is not None else None)

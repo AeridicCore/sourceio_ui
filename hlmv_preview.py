@@ -15,7 +15,8 @@ import bpy
 import numpy as np
 
 from . import phong_preview
-from .build import FULL_METAL, METAL_DIFFUSE, lightwarp_ramp, phong_warp_texels
+from .build import lightwarp_ramp, phong_warp_texels
+from .derive import FULL_METAL, METAL_DIFFUSE
 from .sourceio_api import sourceio_module
 
 #: UV sphere segments around and from pole to pole.

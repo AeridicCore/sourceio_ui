@@ -7,6 +7,8 @@ the nodes feeding one VMT input, which :func:`rebuild_chain` replaces without to
 
 from pathlib import PurePosixPath
 
+from . import derive
+
 #: Custom property holding the Blender material's name.
 MATERIAL_TAG = 'sio_material'
 #: Custom property holding the node's role.
@@ -71,12 +73,13 @@ def rebuild_chain(settings, row, chain: str):
     rebuilt = (chain, *DEPENDENTS.get(chain, ()))
     name, y = PurePosixPath(vmt.vmt_path).stem, vmt.location.y
     sources = build.material_sources(row)
+    values = derive.compute(derive.gather(row)) if sources is not None else None
     with build._updates_paused(tree):
         for role, role_nodes in nodes.items():
             if ROLE_CHAIN.get(role) in rebuilt:
                 for node in role_nodes:
                     tree.nodes.remove(node)
         for each in rebuilt:
-            getattr(build, f'_chain_{each}')(tree, row, vmt, name, settings.material_dir, y, sources)
+            getattr(build, f'_chain_{each}')(tree, row, vmt, name, settings.material_dir, y, sources, values)
     build._drop_unused_ramps()
     return vmt
