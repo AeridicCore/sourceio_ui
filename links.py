@@ -215,10 +215,11 @@ def _chain_roles(*names):
     return tuple(role for role, chain in ROLE_CHAIN.items() if chain in names)
 
 
-def _rebuild(row, *names):
+def rebuild(row, *names):
     """Rebuild chains ``names`` (with their dependents) of ``row``'s material from the row, but
     a custom one (:func:`chain_state`). Values set in the nodes go onto the new nodes, or go
-    with their node when the chain has none of that role now."""
+    with their node when the chain has none of that role now; those of a role with no node
+    before go first (a new node takes the row's values, not SourceIO's defaults)."""
     settings = row.id_data.sio_character
     for name in names:
         if settings.tree is None or row.mat is None:
@@ -227,8 +228,11 @@ def _rebuild(row, *names):
         rebuilt = {name, *DEPENDENTS.get(name, ())}
         if rebuilt & custom_chains(row, nodes):
             continue
+        for role, prop in [(o.role, o.prop) for o in row.node_overrides
+                           if ROLE_CHAIN.get(o.role) in rebuilt and o.role not in nodes]:
+            _drop_override(row, role, prop)
         kept = {(o.role, o.prop): _plain(getattr(nodes[o.role][0], o.prop)) for o in row.node_overrides
-                if ROLE_CHAIN.get(o.role) in rebuilt and o.role in nodes}
+                if ROLE_CHAIN.get(o.role) in rebuilt}
         if rebuild_chain(settings, row, name) is None:
             continue
         nodes = material_nodes(settings.tree, row.mat)
@@ -242,9 +246,9 @@ def _rebuild(row, *names):
 
 def _structure(fields, chains, inverse, forward=None):
     """Link of ``fields`` deciding the nodes of ``chains``: its forward rebuilds them."""
-    def rebuild(row, nodes):
-        _rebuild(row, *chains)
-    return Link(fields, _chain_roles(*chains), 'structure', forward or rebuild, inverse)
+    def rebuild_chains(row, nodes):
+        rebuild(row, *chains)
+    return Link(fields, _chain_roles(*chains), 'structure', forward or rebuild_chains, inverse)
 
 
 def _phong_forward(row, nodes):
@@ -259,7 +263,7 @@ def _phong_forward(row, nodes):
         build.write_phong(vmt, row, phong)
         if not phong:
             derive.apply(row, {'vmt': [vmt]}, None)
-    _rebuild(row, 'base', 'normal', 'phongwarp', 'lightwarp')
+    rebuild(row, 'base', 'normal', 'phongwarp', 'lightwarp')
 
 
 def _phong_inverse(row, nodes):
@@ -271,7 +275,7 @@ def _exponent_forward(row, nodes):
     """Rebuild when ``$phongexponent`` crossed 0: the exponent texture comes or goes, the
     roughness channel's size and the default warp follow it."""
     if _phong(row) and 'pbr_to_phong' in nodes and build._exponent_textured(row) != ('exponent_vtf' in nodes):
-        _rebuild(row, 'normal', 'phongwarp')
+        rebuild(row, 'normal', 'phongwarp')
 
 
 def _exponent_inverse(row, nodes):

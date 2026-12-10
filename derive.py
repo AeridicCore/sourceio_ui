@@ -205,7 +205,8 @@ class Inputs:
     phong_tint: tuple
     #: The metalness comes from an image (any metalness then counts as metal).
     metal_textured: bool
-    #: The metalness samples, offset applied (``build._samples``).
+    #: The metalness samples, offset applied (``build._samples``); ``None`` for an image above
+    #: ``$phongexponent`` 0, where only that it is an image counts.
     metalness: np.ndarray
     #: The material's non-metal F0 (``scan.trace_specular``).
     dielectric: float
@@ -243,14 +244,19 @@ class Values:
     default_warp_rows: list = None
 
 
+#: The row fields :func:`gather` reads (``mat`` aside: its material) and :func:`apply` goes by.
+ROW_FIELDS = frozenset({'shader', 'phong', 'phong_exponent', 'phong_tint', 'base_image', 'roughness_image',
+                        'metallic_image', 'roughness_offset', 'metallic_offset', 'use_phong_warp'})
+
+
 def gather(row) -> Inputs:
     """The :class:`Inputs` of material row ``row`` (main thread: reads Blender data). Reads
-    every image again, so an edit to its pixels shows."""
+    every image it needs again, so an edit to its pixels shows."""
     from . import build  # build imports this module
     from .scan import phong_sources, trace_base, trace_specular
     sources = phong_sources(row)
     metal = sources['Metalness']
-    metalness = build._samples(metal)
+    metalness = build._samples(metal) if metal.image is None or row.phong_exponent <= 0.0 else None
     exponents = base = bases = None
     base_srgb = False
     if row.phong_exponent <= 0.0 and not full_metal(metalness):
@@ -370,6 +376,20 @@ def ready() -> list:
         except Exception as exc:  # one material's bad value must not stop the others
             print(f'SourceIO UI: derived values of {name}: {exc}')
     return results
+
+
+def pending(material_name: str | None = None) -> bool:
+    """Whether a compute of material ``material_name`` (any material when ``None``) is waiting
+    to be collected by :func:`ready`."""
+    return any(material_name is None or name == material_name for name, _, _ in _jobs)
+
+
+def cancel() -> None:
+    """Drop every compute not yet collected: its result won't come (undo, a load or a Build
+    made the nodes again). Generations keep counting."""
+    for _, _, future in _jobs:
+        future.cancel()
+    _jobs.clear()
 
 
 def unregister():

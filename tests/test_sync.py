@@ -1,0 +1,394 @@
+"""The sync engine: panel and node edits settle for a tick, then flow the other way once; undo,
+redo and loads sync nothing. Background Blender runs no timers or depsgraph handlers by itself:
+the tests mark (what the depsgraph handler does) and tick (the timer) themselves."""
+
+import contextlib
+import dataclasses
+import io
+import threading
+import unittest
+from concurrent.futures import wait
+from unittest import mock
+
+import bpy
+
+from sourceio_ui import build, chains, derive, links, sync, ui
+from sourceio_ui.build import build_tree, material_vmt
+from sourceio_ui.chains import MATERIAL_TAG, TREE_TAG, material_nodes
+from sourceio_ui.tests import fixtures, test_build
+
+
+class SyncTest(unittest.TestCase):
+    material_row, roughness_texture = test_build.BuildTest.material_row, test_build.BuildTest.roughness_texture
+
+    def setUp(self):
+        test_build.BuildTest.setUp(self)
+        build_tree(self.scene)
+        sync.snapshot(self.settings)
+
+    def tearDown(self):
+        wait([future for _, _, future in derive._jobs])
+        derive.ready()
+        if bpy.app.timers.is_registered(sync.tick):
+            bpy.app.timers.unregister(sync.tick)
+        test_build.BuildTest.tearDown(self)
+
+    def nodes(self, name='body_female'):
+        return material_nodes(self.settings.tree, self.material_row(name).mat)
+
+    def vmt(self, name='body_female'):
+        return self.nodes(name)['vmt'][0]
+
+    def settle(self, ticks=2):
+        """An edit: the depsgraph handler marks, then the timer ticks ``ticks`` times; what it
+        printed."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            sync.mark(self.scene)
+            for _ in range(ticks):
+                sync.tick()
+        return out.getvalue()
+
+    def finish_worker(self):
+        wait([future for _, _, future in derive._jobs])
+
+    @contextlib.contextmanager
+    def counting(self, field):
+        """The values ``field``'s value link forwards, as a list filled while the block runs."""
+        calls = []
+
+        def counted(link):
+            if field not in link.fields or link.kind != 'value':
+                return link
+
+            def forward(row, nodes):
+                calls.append(getattr(row, field))
+                link.forward(row, nodes)
+            return dataclasses.replace(link, forward=forward)
+        with mock.patch.object(links, 'MATERIAL_LINKS', tuple(counted(link) for link in links.MATERIAL_LINKS)):
+            yield calls
+
+    def handler(self, name):
+        return next(h for h in getattr(bpy.app.handlers, name) if h.__module__ == sync.__name__)
+
+    def test_handlers_are_registered_and_persistent(self):
+        for name in ('depsgraph_update_post', 'undo_post', 'redo_post', 'load_post'):
+            self.assertTrue(hasattr(self.handler(name), '_bpy_persistent'), name)
+
+    def test_panel_edit_reaches_nodes_once(self):
+        row = self.material_row('body_female')
+        with self.counting('phong_boost') as calls:
+            row.phong_boost = 3.3
+            self.settle()
+            self.assertAlmostEqual(self.vmt().phong_boost, 3.3, places=5)
+            signature = sync.node_signature(self.nodes())
+            self.settle()  # the write's own depsgraph update
+            self.assertEqual(sync.node_signature(self.nodes()), signature)
+        self.assertEqual(len(calls), 1)
+
+    def test_timer_stops_once_settled(self):
+        self.material_row('body_female').phong_boost = 3.3
+        sync.mark(self.scene)
+        self.assertTrue(bpy.app.timers.is_registered(sync.tick))
+        self.assertEqual(sync.tick(), sync.POLL)  # waiting for the edit to settle
+        sync.tick()
+        self.assertIsNone(sync.tick())
+
+    def test_node_edit_reaches_panel(self):
+        self.vmt().rimlight_exponent = 6.0
+        self.settle()
+        self.assertAlmostEqual(self.material_row('body_female').rimlight_exponent, 6.0, places=5)
+
+    def test_depsgraph_marks_node_edits_not_object_moves(self):
+        view_layer = bpy.context.view_layer
+        view_layer.update()  # the first evaluation lists everything
+        for _ in range(5):
+            if sync.tick() is None:
+                break
+        self.s['body'].location.x += 1.0
+        view_layer.update()
+        self.assertIsNone(sync.tick())  # nothing marked
+        self.vmt().rimlight_exponent = 6.0
+        self.settings.tree.update_tag()  # what a field in the UI does (a Python set doesn't)
+        view_layer.update()  # depsgraph_update_post lists the tree
+        sync.tick()
+        sync.tick()
+        self.assertAlmostEqual(self.material_row('body_female').rimlight_exponent, 6.0, places=5)
+
+    def test_both_changed_panel_wins(self):
+        self.material_row('body_female').phong_boost = 2.0
+        self.vmt().phong_boost = 9.0
+        printed = self.settle()
+        self.assertAlmostEqual(self.vmt().phong_boost, 2.0, places=5)
+        self.assertIn('SourceIO UI: body_female: nodes and panel both changed; kept the panel', printed)
+
+    def test_undo_does_not_sync(self):
+        row = self.material_row('body_female')
+        before = row.phong_boost
+        row.phong_boost = 3.3
+        self.settle()
+        with self.counting('phong_boost') as calls:
+            # What undo restores: both sides as they were, which the depsgraph reports as changes.
+            row.phong_boost = before
+            self.vmt().phong_boost = before
+            self.handler('undo_post')(self.scene, None)
+            printed = self.settle()
+        self.assertEqual((calls, printed), ([], ''))
+        self.assertAlmostEqual(row.phong_boost, before, places=5)
+
+    def test_untagged_tree_never_syncs(self):
+        del self.settings.tree[TREE_TAG]
+        before = self.vmt().phong_boost
+        self.material_row('body_female').phong_boost = 3.3
+        self.settle()
+        self.assertAlmostEqual(self.vmt().phong_boost, before, places=5)
+
+    def test_renamed_material_still_syncs(self):
+        row = self.material_row('body_female')
+        row.mat.name = 'body_new'
+        row.phong_boost = 3.3
+        self.settle()
+        tree = self.settings.tree
+        self.assertAlmostEqual(material_vmt(tree, row.mat).phong_boost, 3.3, places=5)
+        self.assertIn('vmt', material_nodes(tree, row.mat))
+        self.assertEqual([n.name for n in tree.nodes if n.get(MATERIAL_TAG) == 'body_female'], [])
+
+    def test_skip_only_material_is_ignored(self):
+        row = self.material_row('eyeball_l')  # its mesh is Skip: no nodes
+        self.assertEqual(material_nodes(self.settings.tree, row.mat), {})
+        row.phong_boost = 3.3
+        self.assertEqual(self.settle(), '')
+
+    def test_slider_drag_settles_once(self):
+        row = self.material_row('body_female')
+        with self.counting('phong_boost') as calls:
+            for value in (1.1, 1.2, 1.3):
+                row.phong_boost = value
+                self.settle(ticks=1)
+            sync.tick()
+        self.assertEqual(len(calls), 1)
+        self.assertAlmostEqual(calls[0], 1.3, places=5)
+        self.assertAlmostEqual(self.vmt().phong_boost, 1.3, places=5)
+
+    def test_derived_values_go_to_the_worker(self):
+        row = self.material_row('body_female')
+        row.phong_tint = (0.5, 0.4, 0.3)  # $phongalbedotint follows it
+        self.settle()
+        self.assertTrue(derive.pending('body_female'))
+        self.assertEqual(ui.sync_notes(self.settings, row), [('Updating Nodes…', 'TIME')])
+        self.finish_worker()
+        sync.tick()
+        self.assertFalse(derive.pending('body_female'))
+        self.assertEqual(ui.sync_notes(self.settings, row), [])
+
+    def test_older_worker_result_after_a_newer_edit_is_dropped(self):
+        compute, gate = derive.compute, threading.Event()
+
+        def marked(inputs):
+            """compute, its exponent scale a tenth of the row's $phongexponent: which edit it was."""
+            if inputs.phong_exponent == 2.0:
+                gate.wait(10)
+            return dataclasses.replace(compute(inputs), exponent_scale=inputs.phong_exponent / 10)
+        row = self.material_row('body_female')
+        with mock.patch.object(derive, 'compute', marked):
+            row.phong_exponent = 2.0
+            self.settle()  # submitted, held on the worker
+            row.phong_exponent = 3.0
+            self.settle()  # the newer one
+            gate.set()
+            self.finish_worker()
+            with mock.patch.object(derive, 'apply', wraps=derive.apply) as apply:
+                sync.tick()
+        self.assertEqual([call.args[2].exponent_scale for call in apply.call_args_list], [0.3])
+        self.assertAlmostEqual(self.nodes()['pbr_to_phong'][0].exponent_scale, 0.3, places=5)
+        self.settle()  # the applied values are the synced state, not a node edit
+        self.assertFalse(links.is_overridden(row, 'pbr_to_phong', 'exponent_scale'))
+
+    def test_node_edit_waits_for_pending_derived_values(self):
+        compute, gate = derive.compute, threading.Event()
+
+        def held(inputs):
+            gate.wait(10)
+            return compute(inputs)
+        row = self.material_row('body_female')
+        with mock.patch.object(derive, 'compute', held):
+            before, row.phong_tint = row.rimlight_exponent, (0.5, 0.4, 0.3)
+            self.settle()
+            self.vmt().rimlight_exponent = 6.0
+            self.settle()
+            self.assertAlmostEqual(row.rimlight_exponent, before, places=5)  # not read back yet
+            gate.set()
+            self.finish_worker()
+            self.settle(ticks=3)
+        self.assertAlmostEqual(row.rimlight_exponent, 6.0, places=5)
+        self.assertEqual([(o.role, o.prop) for o in row.node_overrides], [])
+
+    def test_fresnel_only_change_keeps_the_phong_warp_chain(self):
+        row = self.material_row('body_female')
+        row.use_phong_warp = True
+        build_tree(self.scene)
+        sync.snapshot(self.settings)
+        warp = self.nodes()['phongwarp'][0].name
+        row.phong_warp_rows[0].fresnel = 0.25
+        self.settle()
+        node = self.nodes()['phongwarp'][0]
+        self.assertEqual(node.name, warp)  # not rebuilt
+        self.assertAlmostEqual(node.inputs['Fresnel 1'].default_value, 0.25, places=5)
+        count = node.ramp_count
+        bpy.ops.sio_character.phong_warp_add(material_name='body_female')
+        self.settle()
+        self.assertEqual(self.nodes()['phongwarp'][0].ramp_count, count + 1)
+
+    def test_material_operators_mark_their_edits(self):
+        row = self.material_row('body_female')
+        row.use_phong_warp = True
+        build_tree(self.scene)
+        sync.snapshot(self.settings)
+        count = self.nodes()['phongwarp'][0].ramp_count
+        bpy.context.view_layer.update()  # what is tagged so far reaches the handler now
+        for _ in range(5):
+            if sync.tick() is None:
+                break
+        # Its Python writes tag nothing for the depsgraph; the ramp texture stays (the node has it).
+        bpy.ops.sio_character.phong_warp_remove(material_name='body_female', index=0)
+        sync.tick()
+        sync.tick()
+        self.assertEqual(self.nodes()['phongwarp'][0].ramp_count, count - 1)
+
+    def test_light_warp_follows_the_tick(self):
+        row = self.material_row('body_female')
+        row.use_lightwarp = True
+        self.settle()
+        self.assertEqual(self.nodes()['lightwarp_ramp'][0].ramp, row.lightwarp)
+        ramp = self.nodes()['lightwarp_ramp'][0].name
+        row.lightwarp.color_ramp.elements[0].position = 0.1  # the ramp is the node's too
+        self.assertEqual(self.settle(), '')
+        self.assertEqual(self.nodes()['lightwarp_ramp'][0].name, ramp)  # not rebuilt
+
+    def test_metallic_slider_past_zero_makes_the_metal_base(self):
+        row = self.material_row('body_female')
+        self.assertNotIn('metal_combine', self.nodes())
+        row.metallic_offset = 0.5
+        self.settle()
+        combine = self.nodes()['metal_combine'][0]
+        self.assertAlmostEqual(combine.inputs['A'].default_value, 0.5, places=5)
+        self.finish_worker()
+        sync.tick()
+        self.assertTrue(self.vmt().blend_tint_by_base_alpha)
+
+    def test_material_metallic_reaches_the_nodes(self):
+        row = self.material_row('body_female')
+        fixtures.principled(row.mat).inputs['Metallic'].default_value = 0.6
+        self.settle()
+        self.assertAlmostEqual(self.nodes()['metal_combine'][0].inputs['A'].default_value, 0.6, places=5)
+
+    def test_roughness_offset_on_a_texture_adds_its_math_node(self):
+        self.roughness_texture()
+        build_tree(self.scene)
+        sync.snapshot(self.settings)
+        self.assertNotIn('roughness_offset', self.nodes())
+        self.material_row('body_female').roughness_offset = 0.1
+        self.settle()
+        self.assertAlmostEqual(self.nodes()['roughness_offset'][0].inputs['B'].default_value, 0.1, places=5)
+
+    def test_node_exponent_past_zero_brings_the_exponent_texture(self):
+        self.vmt().phong_exponent = 0.0
+        self.settle()
+        self.assertEqual(self.material_row('body_female').phong_exponent, 0.0)
+        self.assertIn('exponent_vtf', self.nodes())
+
+    def test_a_failing_material_is_reported_and_the_others_sync(self):
+        read_back = links.read_back
+
+        def failing(row, nodes):
+            if row.mat.name == 'body_female':
+                raise RuntimeError('boom')
+            return read_back(row, nodes)
+        self.vmt('body_female').rimlight_exponent = 6.0
+        self.vmt('head').rimlight_exponent = 7.0
+        with mock.patch.object(links, 'read_back', failing):
+            printed = self.settle()
+        self.assertIn('SourceIO UI: sync body_female: boom', printed)
+        self.assertAlmostEqual(self.material_row('head').rimlight_exponent, 7.0, places=5)
+
+    def test_build_nodes_takes_the_snapshot(self):
+        row = self.material_row('body_female')
+        row.phong_boost = 3.3  # not synced yet: Build makes the nodes from it
+        with self.counting('phong_boost') as calls:
+            self.assertEqual(bpy.ops.sio_character.build(), {'FINISHED'})
+            self.settle()
+        self.assertEqual(calls, [])
+        self.assertAlmostEqual(self.vmt().phong_boost, 3.3, places=5)
+
+    def test_untagged_tree_asks_for_a_build(self):
+        del self.settings.tree[TREE_TAG]
+        self.assertEqual(ui.sync_notes(self.settings, self.material_row('body_female')),
+                         [('Build Nodes Again to Link the Panel and the Nodes', 'INFO')])
+
+
+class SyncPartsTest(unittest.TestCase):
+    """What the engine relies on: derived values only when needed, overrides of chains rebuilt
+    anew, the worker's pending state."""
+    setUp, tearDown = test_build.BuildTest.setUp, test_build.BuildTest.tearDown
+    material_row = test_build.BuildTest.material_row
+
+    def metal_texture(self):
+        """body_female's Metallic from a texture."""
+        material = self.s['materials']['body_female']
+        metal = bpy.data.images.new('body_metal', 4, 4, float_buffer=True)
+        metal.colorspace_settings.name = 'Non-Color'
+        tex = material.node_tree.nodes.new('ShaderNodeTexImage')
+        tex.image = metal
+        material.node_tree.links.new(tex.outputs['Color'], fixtures.principled(material).inputs['Metallic'])
+
+    def test_gather_reads_a_metal_image_only_when_needed(self):
+        self.metal_texture()
+        row = self.material_row('body_female')
+        row.phong_exponent = 4.0
+        with mock.patch.object(build, '_thumbnail', wraps=build._thumbnail) as thumbnail:
+            inputs = derive.gather(row)
+        self.assertEqual(thumbnail.call_count, 0)  # any image is metal above $phongexponent 0
+        self.assertTrue(derive.compute(inputs).is_metal)
+        row.phong_exponent = 0.0
+        with mock.patch.object(build, '_thumbnail', wraps=build._thumbnail) as thumbnail:
+            derive.gather(row)
+        self.assertGreater(thumbnail.call_count, 0)
+
+    def test_chain_rebuild_derives_values_only_for_their_chains(self):
+        row = self.material_row('body_female')
+        row.use_lightwarp = True
+        settings = self.scene.sio_character
+        build_tree(self.scene)
+        with mock.patch.object(derive, 'gather', wraps=derive.gather) as gather:
+            chains.rebuild_chain(settings, row, 'lightwarp')
+            self.assertEqual(gather.call_count, 0)
+            chains.rebuild_chain(settings, row, 'base')
+            self.assertEqual(gather.call_count, 1)
+
+    def test_override_of_a_role_without_a_node_goes_with_the_rebuild(self):
+        row = self.material_row('body_female')
+        row.phong, row.phong_exponent = False, 0.0
+        settings = self.scene.sio_character
+        build_tree(self.scene)
+        self.assertNotIn('pbr_to_phong', material_nodes(settings.tree, row.mat))
+        links.add_override(row, 'pbr_to_phong', 'exponent_scale')  # left by an older tree
+        row.phong = True
+        (phong,) = [link for link in links.links_for_fields({'phong'}) if link.kind == 'structure']
+        phong.forward(row, material_nodes(settings.tree, row.mat))
+        self.assertFalse(links.is_overridden(row, 'pbr_to_phong', 'exponent_scale'))
+        self.assertAlmostEqual(material_nodes(settings.tree, row.mat)['pbr_to_phong'][0].exponent_scale,
+                               derive.compute(derive.gather(row)).exponent_scale, places=5)
+
+    def test_cancel_drops_pending_results(self):
+        inputs = derive.gather(self.material_row('body_female'))
+        self.assertFalse(derive.pending())
+        derive.submit('m', inputs)
+        self.assertTrue(derive.pending('m'))
+        self.assertFalse(derive.pending('other'))
+        derive.cancel()
+        self.assertFalse(derive.pending())
+        self.assertEqual(derive.ready(), [])
+
+
+if __name__ == '__main__':
+    unittest.main()

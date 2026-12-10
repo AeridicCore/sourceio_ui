@@ -18,7 +18,7 @@ from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
 from SourceIO.blender_bindings.source1.export_graph.write import export_plan
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
-from sourceio_ui import hlmv_preview, live_preview, phong_preview
+from sourceio_ui import hlmv_preview, live_preview, phong_preview, sync
 from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree, flex_controller_count,
                                               linear_to_srgb, phong_warp_texels, soft_tail, warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
@@ -582,12 +582,14 @@ class BuildTest(unittest.TestCase):
             self.assertTrue(bpy.ops.sio_character.preview_materials.poll())
             bpy.ops.sio_character.preview_materials()
             self.assertEqual((output.show_compiled_preview, output.compiled_preview_error), (True, ''))
-            live_preview.tick()  # the panel as it is
+            sync.snapshot(self.settings)  # the panel as it is (Build Nodes takes it)
+            live_preview.tick()  # the preview as it is
             row = self.material_row('body_female')
             row.phong_boost = 33.0
             row.use_lightwarp = True
-            live_preview.tick()
-            live_preview.tick()  # the nodes rebuilt once the edit has settled
+            sync.mark(self.scene)  # the depsgraph handler
+            sync.tick()
+            sync.tick()  # the nodes follow once the edit has settled
             compiled_preview.poll_graph()  # SourceIO's sync timer, which background Blender doesn't run
             vmt = self.vmt(self.settings.tree, 'body_female')
             self.assertEqual(vmt.phong_boost, 33.0)  # the UI reaches the nodes

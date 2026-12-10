@@ -11,7 +11,7 @@ from .bake import is_baked, layered_rows
 from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
                     new_warp_ramp, sourceio_available, sourceio_current)
-from . import hlmv_preview, links, live_preview, phong_preview
+from . import derive, hlmv_preview, links, live_preview, phong_preview, sync
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
@@ -457,6 +457,8 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
         if row.mat not in exported:  # selected, then its mesh was skipped: hidden from the list
             return
         custom, greyed = _node_state(settings, row)
+        for text, icon in sync_notes(settings, row):
+            layout.label(text=text, icon=icon)
         if row.shader in ('EYES', 'EYEREFRACT'):
             _draw_eye_material(layout, settings, row, custom, greyed)
             return
@@ -491,6 +493,16 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
                 if text:
                     info.label(text=text, icon=icon)
             _draw_phong(layout, row, greyed)
+
+
+def sync_notes(settings, row) -> list:
+    """``[(text, icon)]`` on how the panel and the generated nodes are linked: not, in a tree
+    built before the nodes were tagged; ``row``'s derived values still on the sync worker."""
+    if settings.tree is not None and not settings.tree.get(TREE_TAG):
+        return [('Build Nodes Again to Link the Panel and the Nodes', 'INFO')]
+    if row.mat is not None and derive.pending(row.mat.name):
+        return [('Updating Nodes…', 'TIME')]
+    return []
 
 
 def _node_state(settings, row):
@@ -662,6 +674,7 @@ class SCB_OT_PhongFromMaterial(bpy.types.Operator):
             self.report({'ERROR'}, f'{self.material_name}: no such material row')
             return {'CANCELLED'}
         init_phong(row)
+        sync.mark(context.scene)  # writes from Python tag nothing the depsgraph handler sees
         return {'FINISHED'}
 
 
@@ -680,6 +693,7 @@ class SCB_OT_ResetNodeOverride(bpy.types.Operator):
             self.report({'ERROR'}, f'{self.material_name}: no such material row')
             return {'CANCELLED'}
         links.reset_to_panel(row, self.role)
+        sync.mark(context.scene)
         return {'FINISHED'}
 
 
@@ -783,6 +797,7 @@ class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
             for fresnel, data in warp:
                 _add_warp_row(row, fresnel, data)
             row.use_phong_warp = True
+        sync.mark(context.scene)
         return {'FINISHED'}
 
 
@@ -806,6 +821,7 @@ class SCB_OT_PhongWarpPreset(bpy.types.Operator):
             _add_warp_row(row, fresnel, data)
         row.phong = row.use_phong_warp = row.phong_initialized = True
         row.phong_fresnel_ranges = ranges
+        sync.mark(context.scene)
         return {'FINISHED'}
 
 
@@ -828,6 +844,7 @@ class SCB_OT_PhongWarpAdd(bpy.types.Operator):
         fresnel = (low + high) / 2.0
         nearest = min(rows, key=lambda r: abs(r.fresnel - fresnel), default=None)
         _add_warp_row(row, fresnel, _ramp_data(nearest.ramp.color_ramp) if nearest else None)
+        sync.mark(context.scene)
         return {'FINISHED'}
 
 
@@ -848,6 +865,7 @@ class SCB_OT_PhongWarpRemove(bpy.types.Operator):
         texture = row.phong_warp_rows[self.index].ramp
         row.phong_warp_rows.remove(self.index)
         drop_textures([texture])
+        sync.mark(context.scene)
         return {'FINISHED'}
 
 

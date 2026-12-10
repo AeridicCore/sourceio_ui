@@ -1,11 +1,10 @@
 """Preview Source Materials: SourceIO's compiled model in the 3D view (its *Show compiled model*,
 rendered by SFM's shaders through HLMV), with the materials following the Materials panel live.
 
-A timer compares each material's settings with the last ones it saw. Once an edit has settled
-(unchanged for one tick) the material's nodes in the generated tree are rebuilt from the panel
-(:func:`build.rebuild_material`); SourceIO's graph sync then updates the compiled model's material,
-with the textures the compiled files don't match made in memory. Meshes, bones, flexes and new
-materials need a compile.
+The sync engine (:mod:`sync`) keeps the generated tree's material nodes as the panel has them,
+preview or not; SourceIO's graph sync then updates the compiled model's material, with the
+textures the compiled files don't match made in memory. A timer keeps track of whether the
+preview is on. Meshes, bones, flexes and new materials need a compile.
 
 shortcut: finds the preview in SourceIO's ``compiled_preview._previews``; ask REDxEYE for a public
 lookup when SourceIO changes it."""
@@ -14,11 +13,10 @@ from pathlib import Path
 
 import bpy
 
-from .build import OUTPUT_NODE_NAME, apply_output_settings, rebuild_material
-from .scan import phong_sources
+from .build import OUTPUT_NODE_NAME, apply_output_settings
 from .sourceio_api import sourceio_module
 
-#: Seconds between looks at the panel while the preview is on.
+#: Seconds between looks at the preview while it is on.
 POLL = 0.3
 
 _state = {}
@@ -53,64 +51,18 @@ def preview(settings):
     return getattr(compiled, '_previews', {}).get((settings.tree.name, OUTPUT_NODE_NAME))
 
 
-def _value(value):
-    """A property value as something hashable that changes when what it shows does."""
-    if isinstance(value, bpy.types.Image):
-        return ('image', value.name, tuple(value.size), value.filepath, value.is_dirty)
-    if isinstance(value, bpy.types.Texture):
-        ramp = getattr(value, 'color_ramp', None)
-        return ('ramp', value.name, None if ramp is None else
-                (ramp.interpolation, tuple((e.position, tuple(e.color)) for e in ramp.elements)))
-    if isinstance(value, bpy.types.ID):
-        return value.name
-    if isinstance(value, (tuple, list)):
-        return tuple(_value(item) for item in value)
-    if hasattr(value, '__len__') and not isinstance(value, str):
-        return tuple(value)
-    return value
-
-
-def _rna_values(item):
-    """Every RNA property of ``item`` (collections item by item) through :func:`_value`."""
-    values = []
-    for prop in item.bl_rna.properties:
-        if prop.identifier == 'rna_type':
-            continue
-        value = getattr(item, prop.identifier)
-        values.append(tuple(_rna_values(entry) for entry in value) if prop.type == 'COLLECTION'
-                      else _value(value))
-    return tuple(values)
-
-
-def _row_signature(row):
-    """What the material's export is made from: the row's settings and where its roughness and
-    metalness come from (the Blender material)."""
-    return _rna_values(row), _value(tuple(phong_sources(row).values()))
-
-
 def tick():
-    """One look at the panel (see the module docstring); returns the seconds to the next."""
+    """One look at the preview: is it on (see the module docstring); returns the seconds to the
+    next."""
     scene = getattr(bpy.context, 'scene', None)
     settings = getattr(scene, 'sio_character', None)
     current = preview(settings) if settings is not None else None
     if current is None:
         _state.clear()
         return POLL * 2
-    rows = [row for row in settings.materials if row.mat is not None]
     if _state.get('preview') is not current:  # just turned on: SourceIO synced the tree as it is
         _state.clear()
-        _state.update(preview=current, seen={row.mat.name: _row_signature(row) for row in rows}, pending={})
-        return POLL
-    for row in rows:
-        name, signature = row.mat.name, _row_signature(row)
-        if signature == _state['seen'].get(name):
-            _state['pending'].pop(name, None)
-        elif _state['pending'].get(name) != signature:
-            _state['pending'][name] = signature  # still changing: wait for it to settle
-        else:
-            _state['seen'][name] = signature
-            del _state['pending'][name]
-            rebuild_material(settings, row)
+        _state['preview'] = current
     return POLL
 
 

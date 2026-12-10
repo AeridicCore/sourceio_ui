@@ -1002,12 +1002,14 @@ class SCB_OT_Build(bpy.types.Operator):
         return sourceio_available() and sourceio_current()
 
     def execute(self, context):
+        from . import sync  # sync imports this module
         try:
             build_tree(context.scene)
         except PlanError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         settings = context.scene.sio_character
+        sync.snapshot(settings)  # the new nodes are the panel's: nothing to sync
         plan = plan_flex(mesh_shapes(settings.meshes))
         self.report({'INFO'}, f'Built: {plan.slider_count} sliders, '
                               f'{flex_controller_count(settings, plan)} flex controllers')

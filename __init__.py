@@ -8,7 +8,7 @@ nodes by hand. Requires SourceIO (REDxEYE) to be installed and enabled.
 
 import bpy
 
-from . import bake, build, derive, eyes, live_preview, material_editor, procedural, properties, scan, ui
+from . import bake, build, derive, eyes, live_preview, material_editor, procedural, properties, scan, sync, ui
 
 classes = (*properties.classes, *scan.classes, *eyes.classes, *bake.classes, *procedural.classes,
            *build.classes, *live_preview.classes, *ui.classes, *material_editor.classes)
@@ -16,13 +16,14 @@ classes = (*properties.classes, *scan.classes, *eyes.classes, *bake.classes, *pr
 
 def register():
     """Register all add-on classes, the ``Scene.sio_character`` settings and the
-    live preview handlers and timers."""
+    live preview and sync handlers and timers."""
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.sio_character = bpy.props.PointerProperty(
         type=properties.SCB_Settings)
     procedural.register()
     live_preview.register()
+    sync.register()
     material_editor.register()
 
 
@@ -30,6 +31,7 @@ def unregister():
     """Unregister everything ``register`` added, in reverse order, and stop the sync worker."""
     derive.unregister()
     material_editor.unregister()
+    sync.unregister()
     live_preview.unregister()
     procedural.unregister()
     ui.unregister()

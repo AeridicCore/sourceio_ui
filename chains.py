@@ -41,6 +41,9 @@ ROLES = ('vmt', *ROLE_CHAIN)
 #: Chains built on another chain's nodes: rebuilt with it (the exponent chain links into the
 #: normal chain's PBR to Phong).
 DEPENDENTS = {'normal': ('exponent',)}
+#: Chains holding derived values (``derive.apply``) or shaped by them (the metal base, the
+#: default warp): their rebuild works the values out.
+DERIVED_CHAINS = frozenset({'base', 'exponent', 'phongwarp'})
 
 
 def tag(node, material_name: str, role: str):
@@ -106,7 +109,8 @@ def rebuild_chain(settings, row, chain: str):
     rebuilt = (chain, *DEPENDENTS.get(chain, ()))
     name, y = PurePosixPath(vmt.vmt_path).stem, vmt.location.y
     sources = build.material_sources(row)
-    values = derive.compute(derive.gather(row)) if sources is not None else None
+    derived = sources is not None and not DERIVED_CHAINS.isdisjoint(rebuilt)
+    values = derive.compute(derive.gather(row)) if derived else None
     with build._updates_paused(tree):
         for role, role_nodes in nodes.items():
             if ROLE_CHAIN.get(role) in rebuilt:
