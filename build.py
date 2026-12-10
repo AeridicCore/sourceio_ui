@@ -90,6 +90,13 @@ def linear_to_srgb(value: float) -> float:
     return min(1.055 * value ** (1 / 2.4) - 0.055, 1.0)
 
 
+def srgb_to_linear(value: float) -> float:
+    """sRGB-encoded channel → scene-linear: the inverse of :func:`linear_to_srgb`."""
+    if value <= 0.0031308 * 12.92:
+        return max(value, 0.0) / 12.92
+    return min(((value + 0.055) / 1.055) ** 2.4, 1.0)
+
+
 def _link_in_order(tree, sources, target):
     """Link ``sources`` to multi-input ``target`` so they read top to bottom.
 
