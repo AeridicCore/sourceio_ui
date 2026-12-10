@@ -313,16 +313,17 @@ def node_values(values) -> dict:
             **{('pbr_to_phong', prop): value for prop, value in values.mask_settings.items()}}
 
 
-def apply(row, nodes, values) -> None:
+def apply(row, nodes, values, respect_overrides=True) -> None:
     """Write ``values`` (:class:`Values`, or ``None`` without phong) into ``nodes`` (``{role:
     [node]}``: ``chains.material_nodes`` of ``row``'s material, or a chain's own): each of
     :func:`node_values` into the nodes of its role, and with Phong Warp unticked the default
     warp's stops into the ``phongwarp_ramp`` nodes, when there is one for each row (main thread).
-    Values set in the nodes (``links.is_overridden``) stay."""
+    Values set in the nodes (``links.is_overridden``) stay, unless ``respect_overrides`` is off:
+    new nodes (Build) hold no edit, so they get the derived values whatever the overrides."""
     from .build import _fill_ramp  # build imports this module
     from .links import is_overridden  # links imports build
     for (role, prop), value in node_values(values).items():
-        if is_overridden(row, role, prop):
+        if respect_overrides and is_overridden(row, role, prop):
             continue
         for node in nodes.get(role, ()):
             setattr(node, prop, value)

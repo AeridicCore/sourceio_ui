@@ -635,7 +635,10 @@ def _build_material(tree, row, name, material_dir, y):
     write_phong(vmt, row, sources is not None)
     for chain in (_chain_iris, _chain_base, _chain_normal, _chain_exponent, _chain_phongwarp, _chain_lightwarp):
         chain(tree, row, vmt, name, material_dir, y, sources, values)
-    chains.record_links(chains.material_nodes(tree, row.mat))
+    nodes = chains.material_nodes(tree, row.mat)
+    if row.node_overrides:  # the chains kept them, but these nodes are new: none holds the edit
+        derive.apply(row, nodes, values, respect_overrides=False)
+    chains.record_links(nodes)
     return vmt
 
 

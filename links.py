@@ -248,13 +248,17 @@ def _structure(fields, chains, inverse, forward=None):
 
 
 def _phong_forward(row, nodes):
-    """The VMT's phong values and every chain the phong path changes (normal brings exponent)."""
+    """The VMT's phong values and every chain the phong path changes (normal brings exponent).
+    Off, the VMT drops the metal base values (``derive.PLAIN``) itself: they are the VMT's, so
+    a custom base chain (not rebuilt) doesn't keep ``$color2``."""
     vmt = _first(nodes, 'vmt')
     if vmt is None or not _vertexlit(row):
         return
     phong = build.material_sources(row) is not None  # sets the phong values of a new phong row
     with _paused(row):
         build.write_phong(vmt, row, phong)
+        if not phong:
+            derive.apply(row, {'vmt': [vmt]}, None)
     _rebuild(row, 'base', 'normal', 'phongwarp', 'lightwarp')
 
 

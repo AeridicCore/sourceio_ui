@@ -6,7 +6,7 @@ import unittest
 import bpy
 
 from sourceio_ui import derive, links
-from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
+from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, rebuild_material
 from sourceio_ui.chains import CHAINS, material_nodes
 from sourceio_ui.tests import test_build
 from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
@@ -210,6 +210,41 @@ class OverridesTest(unittest.TestCase):
         text = self.asset(plan_model(tree.nodes[OUTPUT_NODE_NAME]), 'body_female.vmt').decode()
         for key in ('$color2', '$blendtintbybasealpha', '$phongalbedotint'):
             self.assertNotIn(key, text)
+
+    def test_phong_off_with_a_custom_base_drops_color2(self):
+        self.make_gold()
+        row = self.material_row('body_female')
+        tree = build_tree(self.scene)
+        vtf = self.nodes(row)['base_vtf'][0]
+        source = vtf.inputs['Texture'].links[0].from_socket
+        math = tree.nodes.new('SourceIOTextureMathNode')  # the base chain rewired by hand
+        tree.links.new(source, math.inputs['A'])
+        tree.links.new(math.outputs['Result'], vtf.inputs['Texture'])
+        self.assertEqual(links.chain_state(row, self.nodes(row), 'base'), 'custom')
+        row.phong = False
+        self.link('phong', 'structure').forward(row, self.nodes(row))
+        self.assertIn(math, list(tree.nodes))  # the custom chain stays
+        text = self.asset(plan_model(tree.nodes[OUTPUT_NODE_NAME]), 'body_female.vmt').decode()
+        for key in ('$color2', '$blendtintbybasealpha', '$phongalbedotint'):
+            self.assertNotIn(key, text)
+
+    def test_build_writes_derived_values_over_overrides(self):
+        # Build Nodes and the whole-material rebuild make new nodes: an override must not leave
+        # them at SourceIO's default.
+        self.make_gold()  # $phongexponent 0: the exponent scale is derived
+        row = self.material_row('body_female')
+        build_tree(self.scene)
+        self.nodes(row)['pbr_to_phong'][0].exponent_scale = 0.5
+        links.read_back(row, self.nodes(row))
+        self.assertTrue(links.is_overridden(row, 'pbr_to_phong', 'exponent_scale'))
+        want = self.derived(row).exponent_scale
+        default = self.nodes(row)['pbr_to_phong'][0].bl_rna.properties['exponent_scale'].default
+        self.assertGreater(abs(want - default), 1e-3)
+        for label, rebuild in (('build', lambda: build_tree(self.scene)),
+                               ('rebuild_material', lambda: rebuild_material(self.settings, row))):
+            with self.subTest(label):
+                rebuild()
+                self.assertAlmostEqual(self.nodes(row)['pbr_to_phong'][0].exponent_scale, want, places=5)
 
 
 class EyeOverridesTest(test_build._EyeScene):
