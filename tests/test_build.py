@@ -583,7 +583,6 @@ class BuildTest(unittest.TestCase):
             bpy.ops.sio_character.preview_materials()
             self.assertEqual((output.show_compiled_preview, output.compiled_preview_error), (True, ''))
             sync.snapshot(self.settings)  # the panel as it is (Build Nodes takes it)
-            live_preview.tick()  # the preview as it is
             row = self.material_row('body_female')
             row.phong_boost = 33.0
             row.use_lightwarp = True

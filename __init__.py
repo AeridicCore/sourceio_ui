@@ -16,13 +16,12 @@ classes = (*properties.classes, *scan.classes, *eyes.classes, *bake.classes, *pr
 
 def register():
     """Register all add-on classes, the ``Scene.sio_character`` settings and the
-    live preview and sync handlers and timers."""
+    procedural, sync and material editor handlers and timers."""
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.Scene.sio_character = bpy.props.PointerProperty(
         type=properties.SCB_Settings)
     procedural.register()
-    live_preview.register()
     sync.register()
     material_editor.register()
 
@@ -32,7 +31,6 @@ def unregister():
     derive.unregister()
     material_editor.unregister()
     sync.unregister()
-    live_preview.unregister()
     procedural.unregister()
     ui.unregister()
     del bpy.types.Scene.sio_character

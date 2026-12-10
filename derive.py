@@ -244,8 +244,9 @@ class Values:
     default_warp_rows: list = None
 
 
-#: The row fields :func:`gather` reads (``mat`` aside: its material) and :func:`apply` goes by.
-ROW_FIELDS = frozenset({'shader', 'phong', 'phong_exponent', 'phong_tint', 'base_image', 'roughness_image',
+#: The row fields :func:`gather` reads (``mat``: its material's base color, specular, roughness
+#: and metalness) and :func:`apply` goes by.
+ROW_FIELDS = frozenset({'mat', 'shader', 'phong', 'phong_exponent', 'phong_tint', 'base_image', 'roughness_image',
                         'metallic_image', 'roughness_offset', 'metallic_offset', 'use_phong_warp'})
 
 
@@ -384,12 +385,13 @@ def pending(material_name: str | None = None) -> bool:
     return any(material_name is None or name == material_name for name, _, _ in _jobs)
 
 
-def cancel() -> None:
-    """Drop every compute not yet collected: its result won't come (undo, a load or a Build
-    made the nodes again). Generations keep counting."""
-    for _, _, future in _jobs:
-        future.cancel()
-    _jobs.clear()
+def cancel(material_name: str | None = None) -> None:
+    """Drop the computes of material ``material_name`` (every material when ``None``) not yet
+    collected: their results won't come (undo, a load or a Build made the nodes again).
+    Generations keep counting."""
+    for job in [job for job in _jobs if material_name is None or job[0] == material_name]:
+        job[2].cancel()
+        _jobs.remove(job)
 
 
 def unregister():

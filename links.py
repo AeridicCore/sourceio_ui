@@ -559,20 +559,31 @@ def _without(nodes, chains):
     return {role: found for role, found in nodes.items() if ROLE_CHAIN.get(role) not in chains} if chains else nodes
 
 
-def read_back(row, nodes) -> dict:
-    """The row fields ``row``'s material ``nodes`` hold, ``{field: value}`` for
-    :func:`apply_inverse`: the value links' inverses, then the structure links' (their
-    ``phong_warp_rows`` win). Custom chains aren't read: their structure links are skipped, the
-    others don't see their nodes. Records as overrides the node values set in the nodes that no
-    field holds (see :func:`_record_overrides`, against the derived values of the row as it is),
-    and adopts an edited default warp (:func:`_edited_default_warp`)."""
-    custom = custom_chains(row, nodes)
-    readable = _without(nodes, custom)
+def _inverses(row, readable, custom) -> dict:
     values = {}
     for link in MATERIAL_LINKS:
         if link.kind == 'structure' and custom.intersection(ROLE_CHAIN.get(role) for role in link.roles):
             continue
         values.update(link.inverse(row, readable))
+    return values
+
+
+def inverses(row, nodes) -> dict:
+    """The row fields ``row``'s material ``nodes`` hold, ``{field: value}`` for
+    :func:`apply_inverse`: the value links' inverses, then the structure links' (their
+    ``phong_warp_rows`` win). Custom chains aren't read: their structure links are skipped, the
+    others don't see their nodes. Records nothing (see :func:`read_back`)."""
+    custom = custom_chains(row, nodes)
+    return _inverses(row, _without(nodes, custom), custom)
+
+
+def read_back(row, nodes) -> dict:
+    """:func:`inverses` of ``row``'s material ``nodes``. Records as overrides the node values set
+    in the nodes that no field holds (see :func:`_record_overrides`, against the derived values
+    of the row as it is), and adopts an edited default warp (:func:`_edited_default_warp`)."""
+    custom = custom_chains(row, nodes)
+    readable = _without(nodes, custom)
+    values = _inverses(row, readable, custom)
     derived = derive.compute(derive.gather(row)) if _phong(row) else None
     _record_overrides(row, readable, derived)
     values.update(_edited_default_warp(row, readable, derived))
@@ -615,17 +626,34 @@ def _set_warp_rows(row, rows):
         collection[index].fresnel, collection[index].ramp = fresnel, ramp
 
 
+def _holds(row, field, value) -> bool:
+    """Whether ``row`` holds inverse value ``value`` of ``field`` (see :func:`apply_inverse`)."""
+    if field != 'phong_warp_rows':
+        return _same(getattr(row, field), value)
+    rows = _warp_rows(row)
+    if all(isinstance(item, tuple) for item in value):  # (fresnel, ramp) pairs; () too
+        return len(rows) == len(value) and all(warp_row.ramp == ramp and _same(warp_row.fresnel, fresnel)
+                                               for warp_row, (fresnel, ramp) in zip(rows, value))
+    return all(_same(warp_row.fresnel, fresnel) for warp_row, fresnel in zip(rows, value))
+
+
+def differing(row, values: dict) -> set:
+    """The fields of an inverse's ``{field: value}`` (:func:`inverses`) that ``row`` doesn't hold."""
+    return {field for field, value in values.items() if not _holds(row, field, value)}
+
+
 def apply_inverse(row, values: dict) -> None:
     """Write an inverse's ``{field: value}`` into ``row`` in order; a field already at its value
     isn't set (its update would run: ticking Phong Warp with no rows makes the default ones).
     ``phong_warp_rows``: the Fresnel of each row Build linked (value link), or ``(fresnel,
     ramp)`` pairs the linked rows become (structure link; none clears them)."""
     for field, value in values.items():
-        if field == 'phong_warp_rows':
-            if all(isinstance(item, tuple) for item in value):  # () too: no linked row is left
-                _set_warp_rows(row, value)
-            else:
-                for warp_row, fresnel in zip(_warp_rows(row), value):
-                    warp_row.fresnel = fresnel
-        elif not _same(getattr(row, field), value):
+        if _holds(row, field, value):
+            continue
+        if field != 'phong_warp_rows':
             setattr(row, field, value)
+        elif all(isinstance(item, tuple) for item in value):  # () too: no linked row is left
+            _set_warp_rows(row, value)
+        else:
+            for warp_row, fresnel in zip(_warp_rows(row), value):
+                warp_row.fresnel = fresnel

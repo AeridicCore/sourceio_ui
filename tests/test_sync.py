@@ -8,9 +8,11 @@ import io
 import threading
 import unittest
 from concurrent.futures import wait
+from types import SimpleNamespace
 from unittest import mock
 
 import bpy
+import numpy as np
 
 from sourceio_ui import build, chains, derive, links, sync, ui
 from sourceio_ui.build import build_tree, material_vmt
@@ -51,6 +53,24 @@ class SyncTest(unittest.TestCase):
 
     def finish_worker(self):
         wait([future for _, _, future in derive._jobs])
+
+    def settle_with_worker(self):
+        """:meth:`settle`, then the worker's results applied; what it printed."""
+        printed = self.settle()
+        self.finish_worker()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            sync.tick()
+        return printed + out.getvalue()
+
+    def drain(self):
+        """What is tagged so far reaches the depsgraph handler, and the timer runs out."""
+        bpy.context.view_layer.update()
+        for _ in range(5):
+            if sync.tick() is None:
+                break
+        self.finish_worker()
+        sync.tick()
 
     @contextlib.contextmanager
     def counting(self, field):
@@ -122,6 +142,15 @@ class SyncTest(unittest.TestCase):
         self.assertAlmostEqual(self.vmt().phong_boost, 2.0, places=5)
         self.assertIn('SourceIO UI: body_female: nodes and panel both changed; kept the panel', printed)
 
+    def test_panel_wins_over_every_node_edit(self):
+        row = self.material_row('body_female')
+        row.phong_boost = 2.0
+        self.vmt().rimlight_exponent = 6.0  # another field, in the same settle window
+        self.settle()
+        self.assertAlmostEqual(self.vmt().phong_boost, 2.0, places=5)
+        self.assertAlmostEqual(self.vmt().rimlight_exponent, row.rimlight_exponent, places=5)
+        self.assertNotAlmostEqual(row.rimlight_exponent, 6.0, places=5)
+
     def test_undo_does_not_sync(self):
         row = self.material_row('body_female')
         before = row.phong_boost
@@ -147,7 +176,8 @@ class SyncTest(unittest.TestCase):
         row = self.material_row('body_female')
         row.mat.name = 'body_new'
         row.phong_boost = 3.3
-        self.settle()
+        printed = self.settle()
+        self.assertNotIn('both changed', printed)
         tree = self.settings.tree
         self.assertAlmostEqual(material_vmt(tree, row.mat).phong_boost, 3.3, places=5)
         self.assertIn('vmt', material_nodes(tree, row.mat))
@@ -281,6 +311,75 @@ class SyncTest(unittest.TestCase):
         fixtures.principled(row.mat).inputs['Metallic'].default_value = 0.6
         self.settle()
         self.assertAlmostEqual(self.nodes()['metal_combine'][0].inputs['A'].default_value, 0.6, places=5)
+
+    def test_shader_node_tree_update_marks_its_material(self):
+        row = self.material_row('body_female')
+        self.drain()
+        fixtures.principled(row.mat).inputs['Metallic'].default_value = 0.6
+        listed = SimpleNamespace(updates=[SimpleNamespace(id=SimpleNamespace(original=row.mat.node_tree))])
+        sync.mark(self.scene, listed)  # a depsgraph listing only the material's node tree
+        sync.tick()
+        sync.tick()
+        self.assertIn('metal_combine', self.nodes())
+
+    def test_material_specular_reaches_the_derived_values(self):
+        row = self.material_row('body_female')
+        row.phong_exponent = 0.0  # the non-metal mask follows the material's F0
+        build_tree(self.scene)
+        sync.snapshot(self.settings)
+        before = self.nodes()['pbr_to_phong'][0].dielectric_mask
+        self.drain()
+        fixtures.principled(row.mat).inputs['Specular IOR Level'].default_value = 0.25
+        bpy.context.view_layer.update()  # the depsgraph handler marks what it lists
+        sync.tick()
+        sync.tick()
+        self.finish_worker()
+        sync.tick()
+        synced = self.nodes()['pbr_to_phong'][0].dielectric_mask
+        self.assertNotAlmostEqual(synced, before, places=4)
+        build_tree(self.scene)
+        self.assertAlmostEqual(synced, self.nodes()['pbr_to_phong'][0].dielectric_mask, places=5)
+
+    def test_material_base_color_reaches_the_default_warp(self):
+        row = self.material_row('shirt_loona')  # no texture: the material's base color counts
+        principled = fixtures.principled(row.mat)
+        principled.inputs['Metallic'].default_value = 0.5
+        row.phong_exponent = 0.0
+        build_tree(self.scene)
+        sync.snapshot(self.settings)
+
+        def stops():
+            return [tuple((e.position, *e.color) for e in node.ramp.color_ramp.elements)
+                    for node in self.nodes('shirt_loona')['phongwarp_ramp']]
+        before = stops()
+        self.drain()
+        principled.inputs['Base Color'].default_value = (0.9, 0.1, 0.05, 1.0)
+        bpy.context.view_layer.update()
+        sync.tick()
+        sync.tick()
+        self.finish_worker()
+        sync.tick()
+        synced = stops()
+        self.assertNotEqual(synced, before)
+        build_tree(self.scene)
+        np.testing.assert_allclose(synced, stops(), atol=1e-5)
+
+    def test_shader_change_rebuilds_the_material(self):
+        row = self.material_row('body_female')
+        links.add_override(row, 'vmt', 'halflambert')  # set in the old VMT node
+        row.shader = 'UNLIT'
+        printed = self.settle_with_worker()
+        vmt = material_vmt(self.settings.tree, row.mat)
+        self.assertEqual(vmt.bl_idname, 'SourceIOUnlitGenericVMTNode')
+        self.assertEqual(self.nodes()['vmt'][0], vmt)
+        self.assertEqual(len(row.node_overrides), 0)
+        self.assertNotIn('SourceIO UI: sync', printed)
+        row.shader = 'VERTEXLIT'
+        printed = self.settle_with_worker()
+        self.assertEqual(self.vmt().bl_idname, 'SourceIOVertexLitGenericVMTNode')
+        self.assertIn('pbr_to_phong', self.nodes())
+        self.assertNotIn('SourceIO UI: sync', printed)
+        self.assertEqual(self.settle(), '')  # synced: nothing more to do
 
     def test_roughness_offset_on_a_texture_adds_its_math_node(self):
         self.roughness_texture()

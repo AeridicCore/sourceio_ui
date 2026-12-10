@@ -28,7 +28,7 @@ from bpy.app.handlers import persistent
 
 from . import build, derive, links, phong_preview
 from .chains import MATERIAL_TAG, ROLE_CHAIN, ROLE_TAG, TREE_TAG, incoming_links, material_nodes, tag
-from .scan import phong_sources, shifted
+from .scan import phong_sources, shifted, trace_base, trace_specular
 
 #: Seconds between ticks while something is marked.
 POLL = 0.3
@@ -42,9 +42,10 @@ _marked = {}
 #: Material name → ``(scene name, material pointer)`` of the derived values on the worker.
 _submitted = {}
 
-#: Row fields standing for the roughness and metalness sources (``phong_sources`` order): their
-#: links write the source's value, so a change of the source runs them.
-_SOURCE_FIELDS = ('roughness_offset', 'metallic_offset')
+#: The row fields each part of ``row_signature``'s sources stands for: the roughness and
+#: metalness (their links write the source's value, so a change runs them), the material's base
+#: color and specular (only derived values read them).
+_SOURCE_FIELDS = ('roughness_offset', 'metallic_offset', 'mat', 'mat')
 #: Fields a node edit reads back that decide which nodes exist: their structure links run after.
 _SHAPING_FIELDS = frozenset({'phong', 'phong_exponent'})
 
@@ -103,16 +104,17 @@ def _rna_values(item, value=_value, skip=()):
 def row_signature(row) -> tuple:
     """What material row ``row`` makes the export from: ``(((field, value), ...), sources)``, its
     fields but its "Set in Nodes" records (``node_overrides``: reading the nodes back records
-    them, not a panel edit) and where its roughness and metalness come from
-    (``scan.phong_sources``: the Blender material and the offsets)."""
+    them, not a panel edit), and what it reads from its Blender material: the roughness and
+    metalness (``scan.phong_sources``, offsets applied), the base color and the specular."""
     return (_rna_values(row, _row_value, skip=('node_overrides',)),
-            _value(tuple(phong_sources(row).values())))
+            _value((*phong_sources(row).values(), trace_base(row.mat), trace_specular(row.mat))))
 
 
 def node_signature(nodes: dict) -> tuple:
     """What a material's tagged ``nodes`` (``{role: [node]}``) hold: per node its role, type, the
     values its class defines (``is_runtime``) and per input its value or what is linked into it
-    (a tagged node's material, role and output; another node's name). No pixels."""
+    (whether a node of the same material, its role, else its name; the output). No pixels, and
+    no material names: a rename changes nothing."""
     found = next((node for role_nodes in nodes.values() for node in role_nodes), None)
     if found is None:
         return ()
@@ -127,8 +129,8 @@ def node_signature(nodes: dict) -> tuple:
                     inputs.append(_node_value(getattr(socket, 'default_value', None)))
                 else:
                     source = link.from_node
-                    inputs.append(('link', source.get(MATERIAL_TAG), source.get(ROLE_TAG, source.name),
-                                   link.from_socket.identifier, link.is_muted))
+                    inputs.append(('link', source.get(MATERIAL_TAG) == node[MATERIAL_TAG],
+                                   source.get(ROLE_TAG, source.name), link.from_socket.identifier, link.is_muted))
             signature.append((role, node.bl_idname, _rna_values(node, _node_value), tuple(inputs)))
     return tuple(signature)
 
@@ -137,7 +139,7 @@ def _shape(sources) -> tuple:
     """What of the roughness and metalness sources (``row_signature``'s) decides the nodes of
     the chains reading them: each image (its size too: a resize node), channel and whether an
     offset node shifts it, and whether a metalness value makes the material metal."""
-    rough, metal = sources
+    rough, metal = sources[:2]
 
     def channel(source):
         image, name, _, offset = source
@@ -219,8 +221,9 @@ def mark(scene, depsgraph=None) -> None:
     """Note which of ``scene``'s materials may have changed and start the timer: what the
     ``depsgraph_update_post`` handler calls with its ``depsgraph``; all of them without one. The
     generated tree, the scene (its rows), an image or a texture, or an update the depsgraph lists
-    nothing for (a texture outside it) marks every material; a Blender material its own; anything
-    else (objects, meshes) none. Nothing either while the tree isn't linked."""
+    nothing for (a texture outside it) marks every material; a Blender material, or its shader
+    node tree, its own; anything else (objects, meshes) none. Nothing either while the tree
+    isn't linked."""
     settings = getattr(scene, 'sio_character', None)
     if settings is None or not _linked(settings.tree):
         return
@@ -229,11 +232,14 @@ def mark(scene, depsgraph=None) -> None:
         materials = set()
         for update in depsgraph.updates:
             data = update.id.original
-            if isinstance(data, bpy.types.Material):
-                materials.add(data.as_pointer())
-            elif data == settings.tree or data == scene or isinstance(data, (bpy.types.Image, bpy.types.Texture)):
+            if data == settings.tree or data == scene or isinstance(data, (bpy.types.Image, bpy.types.Texture)):
                 materials = None
                 break
+            if isinstance(data, bpy.types.Material):
+                materials.add(data.as_pointer())
+            elif isinstance(data, bpy.types.NodeTree):
+                materials.update(row.mat.as_pointer() for row in settings.materials
+                                 if row.mat is not None and row.mat.node_tree == data)
         if materials is not None and not materials:
             return
     _note(scene.name, materials)
@@ -262,11 +268,18 @@ def _reshapes(link, row, nodes, changed) -> bool:
     return not held or any(getattr(row, field) != value for field, value in held.items())
 
 
-def _forward(scene, settings, row, before, after):
-    """Run the links of the fields that changed from row signature ``before`` to ``after``: the
-    value links, then the structure links whose nodes don't hold the row's structure; the chains
-    reading the roughness and metalness when their shape changed; the derived values."""
-    changed = _changed(before, after)
+def _forward(scene, settings, row, before, after, held=()):
+    """Run the links of the fields that changed from row signature ``before`` to ``after``, and
+    of ``held`` (fields whose nodes differ from the row): the value links, then the structure
+    links whose nodes don't hold the row's structure; the chains reading the roughness and
+    metalness when their shape changed; the derived values. A new shader is another VMT node:
+    the material is built again (``build.rebuild_material``), its node edits go."""
+    changed = _changed(before, after).union(held)
+    if 'shader' in changed:
+        derive.cancel(row.mat.name)  # of the old shader's row
+        if build.rebuild_material(settings, row) is not None:
+            links.clear_overrides(row)
+        return
     tree = settings.tree
     nodes = material_nodes(tree, row.mat)
     for link in links.links_for_fields(changed):
@@ -309,9 +322,11 @@ def _sync(scene, settings, row) -> bool:
         return True
     panel, graph = now[0] != synced[0], now[1] != synced[1]
     if panel:
-        if graph:
+        held = ()
+        if graph:  # the panel wins, over every field the nodes hold apart from it
             print(f'SourceIO UI: {row.mat.name}: nodes and panel both changed; kept the panel')
-        _forward(scene, settings, row, synced[0], now[0])
+            held = links.differing(row, links.inverses(row, nodes))
+        _forward(scene, settings, row, synced[0], now[0], held)
     elif graph:
         if derive.pending(row.mat.name):  # the nodes don't hold its derived values yet
             return False

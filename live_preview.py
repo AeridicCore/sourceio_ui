@@ -3,8 +3,8 @@ rendered by SFM's shaders through HLMV), with the materials following the Materi
 
 The sync engine (:mod:`sync`) keeps the generated tree's material nodes as the panel has them,
 preview or not; SourceIO's graph sync then updates the compiled model's material, with the
-textures the compiled files don't match made in memory. A timer keeps track of whether the
-preview is on. Meshes, bones, flexes and new materials need a compile.
+textures the compiled files don't match made in memory. Meshes, bones, flexes and new materials
+need a compile.
 
 shortcut: finds the preview in SourceIO's ``compiled_preview._previews``; ask REDxEYE for a public
 lookup when SourceIO changes it."""
@@ -15,11 +15,6 @@ import bpy
 
 from .build import OUTPUT_NODE_NAME, apply_output_settings
 from .sourceio_api import sourceio_module
-
-#: Seconds between looks at the preview while it is on.
-POLL = 0.3
-
-_state = {}
 
 
 def _compiled():
@@ -49,30 +44,6 @@ def preview(settings):
     if compiled is None or settings.tree is None:
         return None
     return getattr(compiled, '_previews', {}).get((settings.tree.name, OUTPUT_NODE_NAME))
-
-
-def tick():
-    """One look at the preview: is it on (see the module docstring); returns the seconds to the
-    next."""
-    scene = getattr(bpy.context, 'scene', None)
-    settings = getattr(scene, 'sio_character', None)
-    current = preview(settings) if settings is not None else None
-    if current is None:
-        _state.clear()
-        return POLL * 2
-    if _state.get('preview') is not current:  # just turned on: SourceIO synced the tree as it is
-        _state.clear()
-        _state['preview'] = current
-    return POLL
-
-
-def _timer():
-    try:
-        return tick()
-    except Exception as exc:  # the preview must not stop for good on one bad state
-        print(f'SourceIO UI: live material preview: {exc}')
-        _state.clear()
-        return POLL * 2
 
 
 class SCB_OT_PreviewMaterials(bpy.types.Operator):
@@ -106,14 +77,3 @@ class SCB_OT_PreviewMaterials(bpy.types.Operator):
 
 
 classes = (SCB_OT_PreviewMaterials,)
-
-
-def register():
-    if not bpy.app.timers.is_registered(_timer):
-        bpy.app.timers.register(_timer, first_interval=1.0, persistent=True)
-
-
-def unregister():
-    if bpy.app.timers.is_registered(_timer):
-        bpy.app.timers.unregister(_timer)
-    _state.clear()
