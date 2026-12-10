@@ -55,10 +55,7 @@ def _studiomdl():
 
 def _shaders(settings):
     """SFM's shader folder next to the game root's mod folder, if its VertexLitGeneric is there."""
-    if not settings.game_root:
-        return None
-    shaders = Path(bpy.path.abspath(settings.game_root)).parent / 'platform' / 'shaders' / 'fxc'
-    return shaders if (shaders / 'vertexlit_and_unlit_generic_vs30.vcs').is_file() else None
+    return shaders_dir(settings.game_root)
 
 
 def _sphere_mesh():
@@ -77,21 +74,24 @@ def _sphere_mesh():
     return normals * RADIUS, normals, triangles, uvs
 
 
-def _viewer(shaders):
-    """The viewer for ``shaders`` (made once), or ``None`` when it can't be made."""
-    if _state.get('shaders') == shaders:
+def _viewer(shaders, game_root=None):
+    """The viewer for ``shaders`` and game folder ``game_root`` (made once), or ``None`` when it
+    can't be made. Without a game folder it gets an empty one: the row swatch's textures all come
+    from memory. A tree's material loads its compiled textures from the model's own folder; an
+    empty one there would also remount SourceIO's shared game filesystem away from the compiled
+    preview's, losing its textures."""
+    if _state.get('key') == (shaders, game_root):
         return _state.get('viewer')
     release()
-    _state['shaders'] = shaders
+    _state['key'], _state['shaders'] = (shaders, game_root), shaders
     studiomdl = _studiomdl()
     if studiomdl is None:
         return None
     try:
         size = phong_preview.SIZE
         viewer = studiomdl.OffscreenViewer(size, size, shader_dir=str(shaders))
-        # Named materials need a game folder; the swatch's comes from memory, so it stays empty.
-        game = Path(tempfile.mkdtemp(prefix='sio_swatch_'))
-        viewer.load_mesh(*_sphere_mesh(), materials=['swatch'], game_dir=str(game))
+        game = None if game_root else Path(tempfile.mkdtemp(prefix='sio_swatch_'))
+        viewer.load_mesh(*_sphere_mesh(), materials=['swatch'], game_dir=game_root or str(game))
     except Exception as exc:  # no OpenGL context, a broken install: no HLMV sphere, the numpy one stays
         print(f'SourceIO UI: no HLMV material sphere: {exc}')
         return None
@@ -211,9 +211,23 @@ def _key(row, settings):
     return 'hlmv' + str(hash((phong_preview.look(row), tuple(row.normal_color), str(_shaders(settings)))))
 
 
-#: Material name → wanted (the newest look to render) and the frame being rendered, if any.
+#: Shown icon name → (cache key, request) of the newest look to render, and the frame being
+#: rendered, if any: ``(key, shown, frame)``.
 _wanted = {}
 _frame = []
+
+
+def _want(shown, key, request):
+    """``icon_id`` of the sphere cached under ``key``; else ``request()`` (a frame, or ``None``)
+    renders it in the background and the last sphere shown as ``shown`` stays meanwhile."""
+    done = phong_preview.ready(key)
+    if done is not None:
+        phong_preview._shown[shown] = done
+        return done
+    _wanted[shown] = (key, request)
+    if not bpy.app.timers.is_registered(_step):
+        bpy.app.timers.register(_step, first_interval=0.02)
+    return phong_preview._shown.get(shown)
 
 
 def icon(row):
@@ -223,35 +237,88 @@ def icon(row):
     settings = bpy.context.scene.sio_character
     if not available(settings):
         return None
-    shown = ('hlmv', row.mat.name)
-    done = phong_preview.ready(_key(row, settings))
-    if done is not None:
-        phong_preview._shown[shown] = done
-        return done
-    _wanted[row.mat.name] = True
-    if not bpy.app.timers.is_registered(_step):
-        bpy.app.timers.register(_step, first_interval=0.02)
-    return phong_preview._shown.get(shown)
+
+    def request(name=row.mat.name):
+        found = next((r for r in bpy.context.scene.sio_character.materials if r.mat and r.mat.name == name), None)
+        return _request(found) if found is not None else None
+
+    return _want(('hlmv', row.mat.name), _key(row, settings), request)
+
+
+def shaders_dir(game_root):
+    """SFM's shader folder next to the mod folder ``game_root``, if its VertexLitGeneric is there."""
+    if not game_root:
+        return None
+    shaders = Path(bpy.path.abspath(game_root)).parent / 'platform' / 'shaders' / 'fxc'
+    return shaders if (shaders / 'vertexlit_and_unlit_generic_vs30.vcs').is_file() else None
+
+
+def vmt_text(vmt):
+    """The VMT SourceIO writes for VMT node ``vmt``, without encoding its textures."""
+    resolver = sourceio_module('source1.export_graph.resolver').GraphResolver()
+    sourceio_module('source1.export_graph.textures').stub_textures(resolver, vmt)  # as graph_vmt_nodes uses it
+    return resolver(vmt.outputs['Material']).vmt_text
+
+
+def _live():
+    return sourceio_module('source1.export_graph.live_textures')
+
+
+def _request_vmt(tree_name, node_name, output_name, shaders, game_root):
+    """Bind VMT node ``node_name``'s material to the swatch and ask for a frame; ``None`` when it or
+    the viewer is gone. Its textures load from ``game_root`` as compiled, except the ones the
+    compiled files don't match (looked at once per tree and viewer, SourceIO's
+    ``texture_baseline`` for model output ``output_name``) or whose nodes changed since, which
+    SourceIO makes in memory, as for its compiled preview."""
+    tree = bpy.data.node_groups.get(tree_name)
+    vmt = tree.nodes.get(node_name) if tree is not None else None
+    viewer = _viewer(shaders, game_root) if vmt is not None else None
+    if viewer is None:
+        return None
+    studiomdl, live = _state['studiomdl'], _live()
+    baseline = _state.setdefault('baselines', {}).get(tree_name)
+    output = tree.nodes.get(output_name)
+    if baseline is None and output is not None:
+        baseline = _state['baselines'][tree_name] = live.texture_baseline(output)
+    baseline = baseline or {}
+    material = studiomdl.Material.from_vmt(vmt_text(vmt), name='swatch')
+    material.update(live.live_textures(vmt, material, studiomdl, _state.setdefault('graph_textures', {}), baseline))
+    _state['material'] = None  # a row's sphere binds its own material again
+    viewer.set_material(0, material)
+    return viewer.request_frame(True)
+
+
+def vmt_icon(vmt, output):
+    """``icon_id`` of VMT node ``vmt``'s material on the HLMV sphere, with SFM's shaders and the
+    compiled textures by ``output``'s game root; ``None`` when HLMV can't render it or before its
+    first frame."""
+    shaders = shaders_dir(output.game_root)
+    game_root = str(Path(bpy.path.abspath(output.game_root)))
+    if shaders is None or _studiomdl() is None or (_state.get('key') == (shaders, game_root)
+                                                    and _state.get('viewer') is None):
+        return None
+    key = 'hlmvvmt' + str(hash((_live().node_signature(vmt), str(shaders), game_root)))
+    tree_name, node_name = vmt.id_data.name, vmt.name
+    return _want(('vmt', tree_name, node_name), key,
+                 lambda: _request_vmt(tree_name, node_name, output.name, shaders, game_root))
 
 
 def _step():
-    """Timer: start a frame for one wanted material (one at a time: one swatch), and cache the
+    """Timer: start a frame for one wanted sphere (one at a time: one swatch), and cache the
     frame once the viewer has it."""
-    settings = bpy.context.scene.sio_character
     if not _frame and _wanted:
-        name, _ = _wanted.popitem()
-        row = next((r for r in settings.materials if r.mat and r.mat.name == name), None)
+        shown, (key, request) = _wanted.popitem()
         try:
-            frame = _request(row) if row is not None else None
-        except Exception as exc:  # a broken install or value: the numpy sphere stays
+            frame = request()
+        except Exception as exc:  # a broken install or value: no new sphere
             print(f'SourceIO UI: HLMV material sphere: {exc}')
             frame = None
         if frame is not None:
-            _frame.append((_key(row, settings), name, frame))
+            _frame.append((key, shown, frame))
     if _frame and _frame[0][2].ready():
-        key, name, frame = _frame.pop()
+        key, shown, frame = _frame.pop()
         pixels = _pixels(frame)
-        phong_preview._shown[('hlmv', name)] = phong_preview._cached(key, phong_preview.SIZE, lambda: pixels)
+        phong_preview._shown[shown] = phong_preview._cached(key, phong_preview.SIZE, lambda: pixels)
         phong_preview.redraw()
     return 0.02 if _frame or _wanted else None
 

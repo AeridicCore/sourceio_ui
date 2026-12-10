@@ -8,10 +8,10 @@ nodes by hand. Requires SourceIO (REDxEYE) to be installed and enabled.
 
 import bpy
 
-from . import bake, build, eyes, live_preview, procedural, properties, scan, ui
+from . import bake, build, eyes, live_preview, material_editor, procedural, properties, scan, ui
 
 classes = (*properties.classes, *scan.classes, *eyes.classes, *bake.classes, *procedural.classes,
-           *build.classes, *live_preview.classes, *ui.classes)
+           *build.classes, *live_preview.classes, *ui.classes, *material_editor.classes)
 
 
 def register():
@@ -23,10 +23,12 @@ def register():
         type=properties.SCB_Settings)
     procedural.register()
     live_preview.register()
+    material_editor.register()
 
 
 def unregister():
     """Unregister everything ``register`` added, in reverse order."""
+    material_editor.unregister()
     live_preview.unregister()
     procedural.unregister()
     ui.unregister()

@@ -315,6 +315,26 @@ def warp_icon(row):
     return _cached('warp' + str(hash(values)), WARP_ICON, make)
 
 
+def graph_warp_icon(warp):
+    """``icon_id`` of SourceIO Phong Warp node ``warp``'s texture as it bakes (sRGB, as the ramp
+    widgets show the colours), keyed by the node and its ramps; 0 when it can't bake yet."""
+    node_signature = sourceio_module('source1.export_graph.live_textures').node_signature
+
+    def make():
+        texture = sourceio_module('source1.export_graph.resolver').GraphResolver()(warp.outputs['texture'])
+        pixels = np.array(texture.bake((WARP_ICON, WARP_ICON)), np.float32)  # bottom row first, as icons run
+        colour = np.clip(pixels[..., :3], 0.0, 1.0)
+        pixels[..., :3] = np.where(colour <= 0.0031308, colour * 12.92, 1.055 * colour ** (1 / 2.4) - 0.055)
+        pixels[..., 3] = 1.0
+        return pixels
+
+    try:
+        return _cached('graphwarp' + str(hash(node_signature(warp))), WARP_ICON, make)
+    except Exception as exc:  # a ramp not connected yet: no strip, the rows still show
+        print(f'SourceIO UI: phong warp strip: {exc}')
+        return 0
+
+
 def unregister():
     """Free the sphere previews and stop the worker."""
     global _previews, _pool

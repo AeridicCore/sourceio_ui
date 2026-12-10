@@ -12,7 +12,10 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-from SourceIO.blender_bindings.ui.export_nodes.build_graph import compile_plan, export_plan, plan_model
+from SourceIO.blender_bindings.ui.export_nodes import compiled_preview
+from SourceIO.blender_bindings.source1.export_graph.compile import compile_plan
+from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
+from SourceIO.blender_bindings.source1.export_graph.write import export_plan
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
 from sourceio_ui import hlmv_preview, live_preview, phong_preview
@@ -565,12 +568,13 @@ class BuildTest(unittest.TestCase):
             self.assertTrue(bpy.ops.sio_character.preview_materials.poll())
             bpy.ops.sio_character.preview_materials()
             self.assertEqual((output.show_compiled_preview, output.compiled_preview_error), (True, ''))
-            live_preview.tick()  # the compiled materials as they are
+            live_preview.tick()  # the panel as it is
             row = self.material_row('body_female')
             row.phong_boost = 33.0
             row.use_lightwarp = True
             live_preview.tick()
-            live_preview.tick()  # applied once the edit has settled
+            live_preview.tick()  # the nodes rebuilt once the edit has settled
+            compiled_preview.poll_graph()  # SourceIO's sync timer, which background Blender doesn't run
             vmt = self.vmt(self.settings.tree, 'body_female')
             self.assertEqual(vmt.phong_boost, 33.0)  # the UI reaches the nodes
             viewer = live_preview.preview(self.settings).viewer
@@ -701,7 +705,7 @@ class BuildTest(unittest.TestCase):
         self.assertEqual(resize.bl_idname, 'SourceIOTextureResizeNode')
         self.assertEqual((resize.inputs['Width'].default_value, resize.inputs['Height'].default_value),
                          (4, 4))
-        split = resize.inputs['channel'].links[0]
+        split = resize.inputs['Input'].links[0]
         self.assertEqual((split.from_node.bl_idname, split.from_socket.name),
                          ('SourceIOTextureSplitChannelsNode', 'G'))
         self.assertIs(split.from_node.inputs['texture'].links[0].from_node.image, packed)

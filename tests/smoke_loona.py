@@ -31,8 +31,9 @@ import sourceio_ui as scb  # noqa: E402
 SourceIO.register()
 scb.register()
 
-from SourceIO.blender_bindings.ui.export_nodes.build_graph import (  # noqa: E402
-    compile_plan, export_plan, plan_model)
+from SourceIO.blender_bindings.source1.export_graph.compile import compile_plan  # noqa: E402
+from SourceIO.blender_bindings.source1.export_graph.plan import plan_model  # noqa: E402
+from SourceIO.blender_bindings.source1.export_graph.write import export_plan  # noqa: E402
 from sourceio_ui.build import (  # noqa: E402
     OUTPUT_NODE_NAME, build_tree, flex_controller_count)
 from sourceio_ui.flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, plan_flex  # noqa: E402

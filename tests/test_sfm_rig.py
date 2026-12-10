@@ -6,7 +6,7 @@ from pathlib import Path
 
 import bpy
 
-from SourceIO.blender_bindings.ui.export_nodes.build_graph import plan_model
+from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
 from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, sfm_rig_name
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.scan import scan_scene

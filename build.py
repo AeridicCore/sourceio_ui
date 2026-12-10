@@ -63,21 +63,15 @@ def _flex_sync_paused(tree):
 
     SourceIO re-syncs a flex graph against every mesh on each new node and
     link, which makes large graphs quadratic. Its own *Generate flex rule
-    graph* operator pauses it the same way, through ``flex_graph._syncing``.
-    shortcut: private SourceIO set, upgrade to a public context manager once
-    SourceIO offers one; without the set the build is only slower.
+    graph* operator pauses it the same way, through ``flex_sync.sync_paused``.
+    A SourceIO without it only builds slower.
     """
-    flex_graph = sourceio_module('ui.export_nodes.flex_graph')
-    paused = getattr(flex_graph, '_syncing', None)
-    if not isinstance(paused, set):
+    paused = getattr(sourceio_module('source1.export_graph.flex_sync'), 'sync_paused', None)
+    if paused is None:
         yield
         return
-    key = tree.as_pointer()
-    paused.add(key)
-    try:
+    with paused(tree):
         yield
-    finally:
-        paused.discard(key)
 
 
 def _updates_paused(tree):
@@ -116,7 +110,7 @@ def _solid(tree, rgba, location, size=None):
     """SourceIO Solid Color texture of ``rgba`` (stored as given); it takes the size of the
     textures it meets, or 8×8 straight into a VTF Output, or ``size`` (width, height) when given."""
     texture = _node(tree, 'SourceIOSolidColorNode', location, color=tuple(rgba)).outputs['texture']
-    return _resized(tree, texture, 'texture', size, (location[0] + 300, location[1])) if size else texture
+    return _resized(tree, texture, size, (location[0] + 300, location[1])) if size else texture
 
 
 def _base_texture(tree, row, location, size=None):
@@ -189,12 +183,12 @@ def _texture_chain(tree, image, vtf_name, target, y, flip_green=False, is_normal
                 is_normal)
 
 
-def _resized(tree, socket, kind, size, location):
+def _resized(tree, socket, size, location):
     """``socket`` (a texture or channel output) resampled to ``size`` (width, height)."""
     resize = _node(tree, 'SourceIOTextureResizeNode', location)
-    tree.links.new(socket, resize.inputs[kind])
+    tree.links.new(socket, resize.inputs['Input'])
     resize.inputs['Width'].default_value, resize.inputs['Height'].default_value = size
-    return resize.outputs[kind]
+    return resize.outputs['Result']
 
 
 #: Pixels per side :func:`mean_f0` samples.
@@ -567,11 +561,11 @@ def _channel(tree, image, channel, size, location, offset=0.0):
     output = split.outputs[channel]
     if offset:
         add = _node(tree, 'SourceIOTextureMathNode', (x + 150, y), operation='ADD', clamp_result=True)
-        tree.links.new(output, add.inputs['A channel'])
-        add.inputs['B channel'].default_value = offset
-        output = add.outputs['channel']
+        tree.links.new(output, add.inputs['A'])
+        add.inputs['B'].default_value = offset
+        output = add.outputs['Result']
     if tuple(image.size) != size:
-        output = _resized(tree, output, 'channel', size, (x + 300, y))
+        output = _resized(tree, output, size, (x + 300, y))
     return output
 
 
@@ -945,7 +939,7 @@ def _plan_sfm_rig(settings):
 def _build_sfm_rig(tree, rig, name, target, y):
     """SourceIO's SFM IK rig node, its bones found by SourceIO's Detect bones, linked to ``target``."""
     node = _node(tree, 'SourceIOSfmIkRigNode', (1200, y), script_name=name)
-    sourceio_module('ui.export_nodes.nodes.sfm_rig_nodes').detect_rig_bones(tree, node, rig)
+    sourceio_module('source1.export_graph.rig_graph').detect_rig_bones(tree, node, rig)
     tree.links.new(node.outputs['SFM rig'], target)
 
 

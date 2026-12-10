@@ -3,20 +3,18 @@ rendered by SFM's shaders through HLMV), with the materials following the Materi
 
 A timer compares each material's settings with the last ones it saw. Once an edit has settled
 (unchanged for one tick) the material's nodes in the generated tree are rebuilt from the panel
-(:func:`build.rebuild_material`), and the compiled model's material slot gets the tree's VMT with
-its textures encoded from the tree in memory (only the ones whose nodes changed), not the files of
-the last compile. Edits made in the tree's VMT nodes reach the viewport through SourceIO's own sync;
-the textures stay the live ones. Meshes, bones, flexes and new materials need a compile.
+(:func:`build.rebuild_material`); SourceIO's graph sync then updates the compiled model's material,
+with the textures the compiled files don't match made in memory. Meshes, bones, flexes and new
+materials need a compile.
 
-shortcut: reads SourceIO's compiled preview internals (``compiled_preview._previews``, a preview's
-``viewer`` and ``graph_vmts``); ask REDxEYE for a public hook when SourceIO changes them."""
+shortcut: finds the preview in SourceIO's ``compiled_preview._previews``; ask REDxEYE for a public
+lookup when SourceIO changes it."""
 
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import bpy
-import numpy as np
 
-from .build import OUTPUT_NODE_NAME, apply_output_settings, material_vmt, rebuild_material
+from .build import OUTPUT_NODE_NAME, apply_output_settings, rebuild_material
 from .scan import phong_sources
 from .sourceio_api import sourceio_module
 
@@ -90,92 +88,6 @@ def _row_signature(row):
     return _rna_values(row), _value(tuple(phong_sources(row).values()))
 
 
-def _node_signature(node):
-    """A node and everything upstream of it: changes when the texture it makes would."""
-    parts = [node.bl_idname]
-    for prop in node.bl_rna.properties:
-        if prop.is_runtime:  # the node class's own settings, not Blender's (location, name…)
-            parts.append((prop.identifier, _value(getattr(node, prop.identifier))))
-    for socket in node.inputs:
-        if socket.is_linked:
-            link = socket.links[0]
-            parts.append((socket.identifier, link.from_socket.identifier, _node_signature(link.from_node)))
-        elif hasattr(socket, 'default_value'):
-            parts.append((socket.identifier, _value(socket.default_value)))
-    return tuple(parts)
-
-
-def _texture(vtf, name, studiomdl):
-    """The texture VTF Output node ``vtf`` makes, in memory. Its pixels as the export has them,
-    left uncompressed (DXT encoding took 2/3 of a 4K normal map's 7.6 s); a VTF Output that
-    converts to sRGB (*Linear space* off) is encoded as the export does."""
-    build_graph = sourceio_module('ui.export_nodes.build_graph')
-    if not vtf.linear_space and not vtf.is_normal:
-        data = build_graph.GraphResolver()(vtf.outputs['VTF']).artifact.data
-        return studiomdl.Texture.from_vtf_bytes(data, name=name)
-    resolver = build_graph.GraphResolver()
-    pixels = resolver(vtf.inputs['Texture'].links[0].from_socket)
-    if hasattr(pixels, 'bake'):  # a generated texture: at its own size, as VTF Output bakes it
-        pixels = pixels.bake()
-    pixels = np.asarray(resolver.pixels_for(pixels), np.float32)
-    if pixels.ndim == 2:
-        pixels = np.repeat(pixels[..., None], 3, axis=2)
-    if pixels.shape[2] == 3:
-        pixels = np.concatenate((pixels, np.ones(pixels.shape[:2] + (1,), np.float32)), axis=2)
-    return studiomdl.Texture.from_pixels(np.ascontiguousarray(pixels[::-1]), name=name, srgb=False,
-                                         normal=vtf.is_normal, clamp_s=vtf.clamp_s, clamp_t=vtf.clamp_t,
-                                         mipmaps=vtf.generate_mipmaps)  # Blender's rows run bottom up
-
-
-def _textures(vmt, material, studiomdl):
-    """``{VMT parameter: Texture}`` made in memory from ``vmt``'s VTF Output nodes, for the
-    parameters ``material`` (the VMT parsed) names them in; unchanged ones from the cache."""
-    named = {str(value).replace('\\', '/').casefold(): key for key, value in material.items()
-             if isinstance(value, str)}
-    textures = {}
-    for socket in vmt.inputs:
-        node = socket.links[0].from_node if socket.is_linked else None
-        if node is None or node.bl_idname != 'SourceIOVTFOutputNode' or not node.inputs['Texture'].is_linked:
-            continue
-        name = node.vtf_name.replace('\\', '/')
-        name = name[:-4] if name.casefold().endswith('.vtf') else name
-        key = named.get(name.casefold())
-        if key is None:
-            continue
-        signature = _node_signature(node)
-        cached = _state['textures'].get(name)
-        if cached is None or cached[0] != signature:
-            cached = _state['textures'][name] = (signature, _texture(node, name, studiomdl))
-        textures[key] = cached[1]
-    return textures
-
-
-def _push(settings, current, vmt):
-    """Give the compiled model's slot of ``vmt``'s material the tree's VMT and live textures."""
-    compiled = _compiled()
-    build_graph = sourceio_module('ui.export_nodes.build_graph')
-    output = settings.tree.nodes[OUTPUT_NODE_NAME]
-    stem = PurePosixPath(vmt.vmt_path).stem.casefold()
-    try:
-        text = build_graph.graph_vmts(output).get(stem)
-        if text is None:
-            return
-        studiomdl = compiled.builtin_studiomdl()
-        for index, slot in enumerate(current.viewer.materials()):
-            if slot['name'].replace('\\', '/').rsplit('/', 1)[-1].casefold() != stem:
-                continue
-            material = studiomdl.Material.from_vmt(text, name=slot['name'], path=slot['vmt'] or None)
-            material.update(_textures(vmt, material, studiomdl))
-            current.viewer.set_material(index, material)
-            current.graph_vmts[index] = text  # SourceIO's sync then leaves it until the tree changes
-            _state['pushed'][index] = (text, vmt.mat.name)
-    except (build_graph.GraphBuildError, ValueError, RuntimeError) as exc:
-        output.compiled_preview_error = f'Live material {vmt.mat.name}: {exc}'
-        return
-    current.revision += 1
-    compiled._redraw()
-
-
 def tick():
     """One look at the panel (see the module docstring); returns the seconds to the next."""
     scene = getattr(bpy.context, 'scene', None)
@@ -185,10 +97,9 @@ def tick():
         _state.clear()
         return POLL * 2
     rows = [row for row in settings.materials if row.mat is not None]
-    if _state.get('preview') is not current:  # just turned on: the compiled materials as they are
+    if _state.get('preview') is not current:  # just turned on: SourceIO synced the tree as it is
         _state.clear()
-        _state.update(preview=current, seen={row.mat.name: _row_signature(row) for row in rows},
-                      pending={}, pushed={}, textures={})
+        _state.update(preview=current, seen={row.mat.name: _row_signature(row) for row in rows}, pending={})
         return POLL
     for row in rows:
         name, signature = row.mat.name, _row_signature(row)
@@ -199,18 +110,7 @@ def tick():
         else:
             _state['seen'][name] = signature
             del _state['pending'][name]
-            vmt = rebuild_material(settings, row)
-            if vmt is not None:
-                _push(settings, current, vmt)
-    # A VMT node edited by hand: SourceIO's sync binds the tree's text with the compiled
-    # textures; put the live ones back on top.
-    for index, (text, name) in list(_state['pushed'].items()):
-        if current.graph_vmts.get(index) != text:
-            vmt = material_vmt(settings.tree, bpy.data.materials.get(name))
-            if vmt is None:
-                del _state['pushed'][index]
-            else:
-                _push(settings, current, vmt)
+            rebuild_material(settings, row)
     return POLL
 
 

@@ -12,8 +12,8 @@ from mathutils import Euler, Matrix
 
 from SourceIO.blender_bindings.source1.model_export.procedural_bones import (
     HelperBoneRecipe, HelperTriggerRecipe, euler_matrix, parse_vrd, render_vrd)
-from SourceIO.blender_bindings.ui.export_nodes.build_graph import plan_model
-from SourceIO.blender_bindings.ui.export_nodes.nodes.procedural_bone_nodes import armature_rest_bones
+from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
+from SourceIO.blender_bindings.source1.export_graph.procedural_graph import armature_rest_bones
 from sourceio_ui import procedural
 from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
 from sourceio_ui.flex_plan import PlanError

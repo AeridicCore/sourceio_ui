@@ -294,6 +294,25 @@ Makes the model.
 | **Export** | Writes the files without compiling. |
 | **Compile** | Writes the files and compiles the model for SFM. This is the one you want. |
 
+### Source Materials (its own tab)
+
+A second sidebar tab, **Source Materials**, edits the materials of a SourceIO
+node tree directly: the one Build made, or any SourceIO model tree you pick in
+**Tree** (one you wired yourself or imported). Pick a material in the list:
+
+| Section | What you can change |
+|---|---|
+| **Textures** | Each linked texture: its image, solid colour or PBR to Phong settings. Textures made from other nodes (math, mixing, …) are only named here: edit them in the node tree. |
+| **Phong** / **Rim light** | The VMT values, with the material on the HLMV sphere when SFM's shaders are next to the game root. |
+| **Light warp** / **Phong warp** | Tick to add the ramps (as nodes in the tree), untick to remove them; edit the ramps, add or remove phong warp ramps. |
+| **Surface** | `$color2`, `$blendtintbybasealpha`, `$halflambert`, transparency and culling. |
+
+Copy and paste (the buttons by the material) carry the values and warp ramps
+to another material. **Preview compiled model** shows the compiled model with
+the edits live, ramps included, without compiling again. The Materials panel
+rebuilds a material's nodes from its own settings when you change those, which
+replaces edits made in this tab.
+
 ## If Build says no
 
 Build changes nothing and tells you why. The usual reasons:

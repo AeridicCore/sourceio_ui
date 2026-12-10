@@ -31,7 +31,7 @@ def _bones_math():
 
 
 def _bone_nodes():
-    return sourceio_module('ui.export_nodes.nodes.procedural_bone_nodes')
+    return sourceio_module('source1.export_graph.procedural_graph')
 
 
 def bone_names(settings):

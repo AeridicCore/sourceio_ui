@@ -14,6 +14,7 @@ from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_con
 from . import hlmv_preview, live_preview, phong_preview
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
+from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
 from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
                    remove_bodygroup, trace_scalar, split_into_own_bodygroup, unique_bodygroup_name)
@@ -578,8 +579,11 @@ def _draw_phong(layout, row):
         panel.active = row.phong
         panel.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
     header, panel = body.panel(f'sio_phongwarp_{row.mat.name}', default_closed=not row.use_phong_warp)
-    header.active = row.phong
-    header.prop(row, 'use_phong_warp')
+    toggle = header.row()
+    toggle.active = row.phong
+    toggle.prop(row, 'use_phong_warp')
+    header.operator_menu_enum('sio_character.phong_warp_preset', 'preset',
+                              text='Presets').material_name = row.mat.name
     if panel is not None and row.use_phong_warp:
         panel.active = row.phong
         strip = panel.box().row()
@@ -721,6 +725,29 @@ class SCB_OT_PasteMaterialSettings(bpy.types.Operator):
             for fresnel, data in warp:
                 _add_warp_row(row, fresnel, data)
             row.use_phong_warp = True
+        return {'FINISHED'}
+
+
+class SCB_OT_PhongWarpPreset(bpy.types.Operator):
+    """Replace this material's Phong warp ramps and Fresnel ranges"""
+    bl_idname = 'sio_character.phong_warp_preset'
+    bl_label = 'Phong Warp Preset'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+    preset: bpy.props.EnumProperty(items=PHONG_WARP_PRESETS)
+
+    def execute(self, context):
+        row = _material_row(context, self.material_name)
+        if row is None:
+            self.report({'ERROR'}, f'{self.material_name}: no such material row')
+            return {'CANCELLED'}
+        ranges, rows = preset_data(self.preset)
+        clear_phong_warp(row)
+        for fresnel, data in rows:
+            _add_warp_row(row, fresnel, data)
+        row.phong = row.use_phong_warp = row.phong_initialized = True
+        row.phong_fresnel_ranges = ranges
         return {'FINISHED'}
 
 
@@ -1069,4 +1096,4 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes, SCB_PT_eyes_advanced,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
-           SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove)
+           SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset)
