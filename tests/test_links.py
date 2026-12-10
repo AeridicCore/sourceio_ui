@@ -326,8 +326,6 @@ class LinksTest(unittest.TestCase):
     def test_no_orphans(self):
         """Every node value Build writes on a tagged node is owned by one link, derived or the
         material's identity."""
-        # SourceIO computes it from phong and the normal link (a getter); Build never sets it.
-        computed = {('vmt', 'normal_alpha_envmap_mask')}
         row = self.material_row('body_female')
         written = set()
         for step in range(3):
@@ -340,7 +338,7 @@ class LinksTest(unittest.TestCase):
             written |= self.written(build_tree(self.scene))
         self.assertIn(('vmt', 'phong_boost'), written)  # the check sees values
         self.assertIn(('normal_vtf', 'vtf_name'), written)
-        linked = written - computed - links.DERIVED_ONLY - links.IDENTITY
+        linked = written - links.COMPUTED - links.DERIVED_ONLY - links.IDENTITY
         owned = {pair: len(links.owners(*pair)) for pair in linked}
         self.assertEqual({pair: count for pair, count in owned.items() if count != 1}, {})
 

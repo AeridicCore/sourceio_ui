@@ -15,6 +15,8 @@ MATERIAL_TAG = 'sio_material'
 ROLE_TAG = 'sio_role'
 #: Custom property set to 1 on a tree whose material nodes are tagged.
 TREE_TAG = 'sio_sync'
+#: Custom property of a tagged node: the links into it Build made (:func:`record_links`).
+LINKS_TAG = 'sio_links'
 
 #: The chains of a material, each built by ``build._chain_<name>``.
 CHAINS = ('base', 'normal', 'exponent', 'lightwarp', 'phongwarp', 'iris')
@@ -57,6 +59,37 @@ def material_nodes(tree, material) -> dict:
     return nodes
 
 
+def incoming_links(tree) -> dict:
+    """``{(node pointer, input identifier): link}`` of ``tree``'s links: one pass, as each
+    ``socket.links`` walks them all."""
+    return {(link.to_node.as_pointer(), link.to_socket.identifier): link for link in tree.links}
+
+
+def record_links(nodes: dict, chains=None):
+    """Store on each of a material's ``nodes`` (``{role: [node]}``) the links into it from the
+    material's tagged nodes, as ``{input identifier: 'role/output identifier'}`` (``LINKS_TAG``):
+    what :func:`links.chain_state` checks the graph against. With ``chains``, only links from
+    those chains' roles are taken again (they were just rebuilt); the others' records stay. Links
+    from Phong Warp ramps aren't kept: its inverse reads whichever there are."""
+    found = next((node for role_nodes in nodes.values() for node in role_nodes), None)
+    if found is None:
+        return
+    incoming = incoming_links(found.id_data)
+    for role_nodes in nodes.values():
+        for node in role_nodes:
+            records = {socket: source for socket, source in node.get(LINKS_TAG, {}).items()
+                       if chains is not None and ROLE_CHAIN.get(source.split('/')[0]) not in chains}
+            for socket in node.inputs:
+                link = incoming.get((node.as_pointer(), socket.identifier))
+                source = None if link is None else link.from_node
+                role = None if source is None else source.get(ROLE_TAG)
+                if (role is None or role == 'phongwarp_ramp' or source.get(MATERIAL_TAG) != node[MATERIAL_TAG]
+                        or chains is not None and ROLE_CHAIN.get(role) not in chains):
+                    continue
+                records[socket.identifier] = f'{role}/{link.from_socket.identifier}'
+            node[LINKS_TAG] = records
+
+
 def rebuild_chain(settings, row, chain: str):
     """Replace ``chain``'s tagged nodes of ``row``'s material (and its dependents') with ones
     built from the row now, linked to the same VMT input under the same file name; returns the
@@ -81,5 +114,6 @@ def rebuild_chain(settings, row, chain: str):
                     tree.nodes.remove(node)
         for each in rebuilt:
             getattr(build, f'_chain_{each}')(tree, row, vmt, name, settings.material_dir, y, sources, values)
+        record_links(material_nodes(tree, row.mat), rebuilt)
     build._drop_unused_ramps()
     return vmt

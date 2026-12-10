@@ -193,6 +193,13 @@ class SCB_PhongWarpRow(bpy.types.PropertyGroup):
                     'centre; the color multiplies the highlight (above 1 is cut to 1 when written)')
 
 
+class SCB_NodeOverride(bpy.types.PropertyGroup):
+    """A node value set in the generated tree that no panel field holds: the node's role
+    (``chains.ROLE_TAG``) and the property."""
+    role: StringProperty()
+    prop: StringProperty()
+
+
 class SCB_MaterialRow(bpy.types.PropertyGroup):
     """One Blender material and the VMT built for it."""
     mat: PointerProperty(name='Material', type=bpy.types.Material)
@@ -314,6 +321,9 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                     'until you drag it. Only the export changes, never the Blender material; a '
                     'texture is shifted as a whole, every texel by the same amount. Phong from '
                     'material (the refresh button) reads it with this applied')
+    # Node values edited in the generated tree that no panel field holds (``links.read_back``):
+    # forward sync leaves them as they are until Reset to Panel or Build Nodes.
+    node_overrides: CollectionProperty(type=SCB_NodeOverride, options={'HIDDEN'})
 
 
 class SCB_BodygroupChoice(bpy.types.PropertyGroup):
@@ -505,5 +515,5 @@ class SCB_Settings(bpy.types.PropertyGroup):
                     'is left to you, so a helper can be posed by hand and recorded')
 
 
-classes = (SCB_MeshRow, SCB_PhongWarpRow, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup, SCB_HelperTrigger,
-           SCB_Helper, SCB_Settings)
+classes = (SCB_MeshRow, SCB_PhongWarpRow, SCB_NodeOverride, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup,
+           SCB_HelperTrigger, SCB_Helper, SCB_Settings)

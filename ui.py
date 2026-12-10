@@ -11,7 +11,8 @@ from .bake import is_baked, layered_rows
 from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
                     new_warp_ramp, sourceio_available, sourceio_current)
-from . import hlmv_preview, live_preview, phong_preview
+from . import hlmv_preview, links, live_preview, phong_preview
+from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
@@ -455,19 +456,20 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
         row = settings.materials[settings.material_index]
         if row.mat not in exported:  # selected, then its mesh was skipped: hidden from the list
             return
+        custom, greyed = _node_state(settings, row)
         if row.shader in ('EYES', 'EYEREFRACT'):
-            _draw_eye_material(layout, settings, row)
+            _draw_eye_material(layout, settings, row, custom, greyed)
             return
         col = layout.column()
         col.use_property_split = True
-        col.prop(row, 'base_image')
+        _field(col, row, 'base_image', greyed)
         if row.base_image is None:
-            col.prop(row, 'base_color', text='Solid Color')
-        col.prop(row, 'normal_image')
+            _field(col, row, 'base_color', greyed, text='Solid Color')
+        _field(col, row, 'normal_image', greyed)
         if row.normal_image is not None:
-            col.prop(row, 'flip_green')
+            _field(col, row, 'flip_green', greyed)
         elif row.shader == 'VERTEXLIT' and row.phong:  # only phong writes a normal map
-            col.prop(row, 'normal_color')
+            _field(col, row, 'normal_color', greyed)
         if row.needs_check:
             baked = is_baked(row)
             if baked:
@@ -477,17 +479,51 @@ class SCB_PT_materials(_Panel, bpy.types.Panel):
                                'first image is exported', icon='ERROR')
             col.operator('sio_character.bake_material', text='Bake Again' if baked else 'Bake Textures',
                          icon='RENDER_STILL').material_name = row.mat.name
+        _draw_node_state(layout, row, custom)
         if row.shader == 'VERTEXLIT':
             # Roughness sets the phong mask (and the exponent at 0); Metallic the metal base alpha.
             # The sliders show what the export reads (offset included) and move only the export.
             info = layout.column(align=True)
             for name, prop, baked in (('Roughness', 'roughness', row.roughness_image),
                                       ('Metallic', 'metallic', row.metallic_image)):
-                info.prop(row, prop, slider=True)
+                _field(info, row, prop, greyed, field=f'{prop}_offset', slider=True)
                 text, icon = _phong_source(row, name, baked)
                 if text:
                     info.label(text=text, icon=icon)
-            _draw_phong(layout, row)
+            _draw_phong(layout, row, greyed)
+
+
+def _node_state(settings, row):
+    """``(chains, fields)``: the chains of ``row``'s material built from nodes in the generated
+    tree (``links.chain_state``) and the fields they hold; empty without a linked tree."""
+    tree = settings.tree
+    if tree is None or not tree.get(TREE_TAG) or row.mat is None:
+        return set(), set()
+    custom = links.custom_chains(row, material_nodes(tree, row.mat))
+    return custom, links.chain_fields(custom)
+
+
+def _field(layout, row, name, greyed, field=None, **kwargs):
+    """``layout.prop`` of ``row``'s ``name``, greyed while a chain built from nodes holds it
+    (its ``field``, when that's another property)."""
+    if (field or name) in greyed:
+        layout = layout.column()
+        layout.active = False
+    layout.prop(row, name, **kwargs)
+
+
+def _draw_node_state(layout, row, custom):
+    """A line per part of ``row``'s nodes set in the graph, with Reset to Panel, and per chain
+    in ``custom`` (built from nodes)."""
+    for role in dict.fromkeys(override.role for override in row.node_overrides):
+        line = layout.row()
+        line.label(text=f'{links.part_label(role)}: Set in Nodes', icon='NODETREE')
+        reset = line.operator('sio_character.reset_node_override')
+        reset.material_name, reset.role = row.mat.name, role
+    for chain in CHAINS:
+        if chain in custom:
+            layout.label(text=f'{links.CHAIN_LABELS[chain]}: Built from Nodes, Edit It in the Graph',
+                         icon='NODETREE')
 
 
 def _draw_preview_button(layout, settings):
@@ -523,10 +559,11 @@ def _split(panel):
     return col
 
 
-def _draw_phong(layout, row):
+def _draw_phong(layout, row, greyed):
     """Source Material Settings: the VMT values written, by the part of the look they set:
     Phong (with a sphere showing them), rim light, ambient occlusion, light warp, phong warp.
-    Rim light and the warps need Phong, so they grey out without it."""
+    Rim light and the warps need Phong, so they grey out without it; the warps also while their
+    chain is built from nodes (their fields in ``greyed``)."""
     header, body = layout.panel(f'sio_source_material_{row.mat.name}', default_closed=False)
     header.label(text='Source Material Settings')
     header.operator('sio_character.copy_material_settings', text='', icon='COPYDOWN',
@@ -572,20 +609,22 @@ def _draw_phong(layout, row):
         col = _split(panel)
         col.prop(row, 'ambient_occlusion', slider=True)
         col.prop(row, 'ambient_occlusion_tint')
+    lightwarp = row.phong and 'use_lightwarp' not in greyed
     header, panel = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
-    header.active = row.phong
+    header.active = lightwarp
     header.prop(row, 'use_lightwarp')
     if panel is not None and row.lightwarp is not None:
-        panel.active = row.phong
+        panel.active = lightwarp
         panel.template_color_ramp(row.lightwarp, 'color_ramp', expand=True)
+    phongwarp = row.phong and 'use_phong_warp' not in greyed
     header, panel = body.panel(f'sio_phongwarp_{row.mat.name}', default_closed=not row.use_phong_warp)
     toggle = header.row()
-    toggle.active = row.phong
+    toggle.active = phongwarp
     toggle.prop(row, 'use_phong_warp')
     header.operator_menu_enum('sio_character.phong_warp_preset', 'preset',
                               text='Presets').material_name = row.mat.name
     if panel is not None and row.use_phong_warp:
-        panel.active = row.phong
+        panel.active = phongwarp
         strip = panel.box().row()
         strip.alignment = 'CENTER'
         strip.template_icon(icon_value=phong_preview.warp_icon(row), scale=6.0)
@@ -623,6 +662,24 @@ class SCB_OT_PhongFromMaterial(bpy.types.Operator):
             self.report({'ERROR'}, f'{self.material_name}: no such material row')
             return {'CANCELLED'}
         init_phong(row)
+        return {'FINISHED'}
+
+
+class SCB_OT_ResetNodeOverride(bpy.types.Operator):
+    """Drop the edit made in the nodes and set this part from the panel again"""
+    bl_idname = 'sio_character.reset_node_override'
+    bl_label = 'Reset to Panel'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    material_name: bpy.props.StringProperty()
+    role: bpy.props.StringProperty()
+
+    def execute(self, context):
+        row = _material_row(context, self.material_name)
+        if row is None:
+            self.report({'ERROR'}, f'{self.material_name}: no such material row')
+            return {'CANCELLED'}
+        links.reset_to_panel(row, self.role)
         return {'FINISHED'}
 
 
@@ -857,9 +914,10 @@ class SCB_PT_eyes(_Panel, bpy.types.Panel):
                          icon='ERROR')
 
 
-def _draw_eye_material(layout, settings, row):
+def _draw_eye_material(layout, settings, row, custom, greyed):
     """An eye material: the bone of the eye mesh using it, the iris (picked, baked from that
-    mesh, or split from a picture with the eyeball in it) and, for Eyes, the eyeball."""
+    mesh, or split from a picture with the eyeball in it) and, for Eyes, the eyeball; chains
+    built from nodes (``custom``, the fields they hold ``greyed``) and parts set in the nodes."""
     eye = next((r for r in settings.meshes if r.obj is not None and r.role == 'EYE'
                 and any(slot.material == row.mat for slot in r.obj.material_slots)), None)
     col = layout.column()
@@ -869,7 +927,7 @@ def _draw_eye_material(layout, settings, row):
             col.prop_search(eye, 'eye_bone', settings.rig.data, 'bones', text='Eye Bone')
         else:
             col.prop(eye, 'eye_bone', text='Eye Bone')
-    col.prop(row, 'iris_image')
+    _field(col, row, 'iris_image', greyed)
     if eye is not None:
         col.operator('sio_character.bake_iris', icon='RENDER_STILL').object_name = eye.obj.name
     if row.iris_image is not None:
@@ -878,9 +936,10 @@ def _draw_eye_material(layout, settings, row):
         col.label(text='No iris texture: pick one' + (', or bake it' if eye is not None else
                                                        ', or choose another shader'), icon='ERROR')
     if row.shader == 'EYES':  # EyeRefract has no base texture
-        col.prop(row, 'base_image', text='Eyeball Texture')
+        _field(col, row, 'base_image', greyed, text='Eyeball Texture')
         if row.base_image is None:
-            col.prop(row, 'base_color', text='Eyeball Color')
+            _field(col, row, 'base_color', greyed, text='Eyeball Color')
+    _draw_node_state(layout, row, custom)
 
 
 class SCB_PT_flexes(_Panel, bpy.types.Panel):
@@ -1091,4 +1150,4 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
-           SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset)
+           SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset, SCB_OT_ResetNodeOverride)

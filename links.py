@@ -2,17 +2,27 @@
 
 A :class:`Link` owns ``fields`` of the row and the nodes of ``roles`` (see :mod:`chains`).
 ``forward`` writes the row's values into the nodes; ``inverse`` reads them back as
-``{field: value}`` (``None``: the nodes hold no panel value, an override). ``nodes`` is
+``{field: value}`` (``{}`` when its nodes aren't there). ``nodes`` is
 ``chains.material_nodes(tree, row.mat)``. A ``value`` link writes node values in place; a
 ``structure`` link's field decides which nodes exist: its forward rebuilds the chains
 (:func:`chains.rebuild_chain`) and its inverse reads which nodes are there.
+
+"Set in Nodes": :func:`read_back` records a node value no field holds (a derived one, or one
+no link writes) that was edited in the graph as an override of the row (``node_overrides``),
+which forward sync never overwrites until :func:`reset_to_panel`. A chain rewired in the
+graph so the table can't read it is ``custom`` (:func:`chain_state`): forward sync leaves it
+as it is and its structure isn't read back.
 """
 
+import dataclasses
 from dataclasses import dataclass
 from typing import Callable
 
-from . import build
-from .chains import ROLE_CHAIN, rebuild_chain
+import bpy
+
+from . import build, derive
+from .chains import (DEPENDENTS, LINKS_TAG, MATERIAL_TAG, ROLE_CHAIN, ROLE_TAG, TREE_TAG, incoming_links,
+                     material_nodes, rebuild_chain)
 from .scan import phong_sources, shifted
 
 #: (role, property) node values only :func:`derive.apply` writes: no field has them.
@@ -26,6 +36,17 @@ DERIVED_ONLY = frozenset({
 #: (role, property) of the material's place: Build sets them, :func:`chains.rebuild_chain` keeps
 #: them, no link writes them.
 IDENTITY = frozenset({('vmt', 'vmt_path'), ('vmt', 'mat')})
+#: (role, property) SourceIO computes (a getter) unless set: nobody writes them.
+COMPUTED = frozenset({('vmt', 'normal_alpha_envmap_mask')})
+#: (role, property) of material nodes :func:`build.apply_output_settings` writes (the model's
+#: eye settings), not a material row.
+OUTPUT_SETTINGS = frozenset({('vmt', 'eyeball_radius')})
+
+#: Panel names of the parts whose values can be set in the nodes, by role (others: the role).
+PART_LABELS = {'vmt': 'VMT', 'pbr_to_phong': 'PBR to Phong'}
+#: Panel names of the chains.
+CHAIN_LABELS = {'base': 'Base Texture', 'normal': 'Normal Map', 'exponent': 'Phong Exponent Texture',
+                'lightwarp': 'Light Warp', 'phongwarp': 'Phong Warp', 'iris': 'Iris Texture'}
 
 
 @dataclass(frozen=True)
@@ -195,8 +216,28 @@ def _chain_roles(*names):
 
 
 def _rebuild(row, *names):
+    """Rebuild chains ``names`` (with their dependents) of ``row``'s material from the row, but
+    a custom one (:func:`chain_state`). Values set in the nodes go onto the new nodes, or go
+    with their node when the chain has none of that role now."""
+    settings = row.id_data.sio_character
     for name in names:
-        rebuild_chain(row.id_data.sio_character, row, name)
+        if settings.tree is None or row.mat is None:
+            return
+        nodes = material_nodes(settings.tree, row.mat)
+        rebuilt = {name, *DEPENDENTS.get(name, ())}
+        if rebuilt & custom_chains(row, nodes):
+            continue
+        kept = {(o.role, o.prop): _plain(getattr(nodes[o.role][0], o.prop)) for o in row.node_overrides
+                if ROLE_CHAIN.get(o.role) in rebuilt and o.role in nodes}
+        if rebuild_chain(settings, row, name) is None:
+            continue
+        nodes = material_nodes(settings.tree, row.mat)
+        with _paused(row):
+            for (role, prop), value in kept.items():
+                if role in nodes:
+                    setattr(nodes[role][0], prop, value)
+                else:
+                    _drop_override(row, role, prop)
 
 
 def _structure(fields, chains, inverse, forward=None):
@@ -270,13 +311,8 @@ def _warp_inverse(row, nodes):
         return {'use_phong_warp': False} if row.use_phong_warp and 'phongwarp_solid' not in nodes else {}
     if not row.use_phong_warp and build._exponent_textured(row):
         return {}
-    rows = []
-    for index in range(1, warp.ramp_count + 1):
-        socket = warp.inputs[f'Ramp {index}']
-        source = socket.links[0].from_node if socket.is_linked else None
-        if source is not None and source.bl_idname == 'SourceIOColorRampNode' and source.ramp is not None:
-            rows.append((warp.inputs[f'Fresnel {index}'].default_value, source.ramp))
-    return {'phong_warp_rows': tuple(rows), 'use_phong_warp': True}
+    return {'phong_warp_rows': tuple((fresnel, node.ramp) for fresnel, node in _warp_ramps(warp)),
+            'use_phong_warp': True}
 
 
 def _iris_inverse(row, nodes):
@@ -284,9 +320,16 @@ def _iris_inverse(row, nodes):
     return {} if image is None else {'iris_image': image.image}
 
 
+def _guarded(link):
+    """``link`` with a forward that leaves custom chains (:func:`chain_state`) as they are."""
+    def forward(row, nodes):
+        link.forward(row, _without(nodes, custom_chains(row, nodes)))
+    return dataclasses.replace(link, forward=forward)
+
+
 # Structure links come after the value links: a merge of their inverses keeps the structure's
 # ``phong_warp_rows`` (rows and Fresnels) over the Fresnels alone.
-MATERIAL_LINKS = (
+MATERIAL_LINKS = tuple(_guarded(link) for link in (
     *(_vmt_copy(field) for field in ('phong_boost', 'phong_exponent', 'phong_tint', 'phong_fresnel_ranges',
                                      'rimlight', 'rimlight_boost', 'rimlight_exponent')),
     Link(('use_ambient_occlusion', 'ambient_occlusion', 'ambient_occlusion_tint'), ('vmt',), 'value',
@@ -309,7 +352,7 @@ MATERIAL_LINKS = (
     _structure(('use_lightwarp', 'lightwarp'), ('lightwarp',), _lightwarp_inverse),
     _structure(('use_phong_warp', 'phong_warp_rows'), ('phongwarp',), _warp_inverse),
     _structure(('iris_image',), ('iris',), _iris_inverse),
-)
+))
 
 
 def owners(role: str, prop: str) -> list:
@@ -332,6 +375,222 @@ def links_for_roles(roles: set) -> list:
     return [link for link in MATERIAL_LINKS if roles.intersection(link.roles)]
 
 
+# "Set in Nodes": overrides.
+
+def is_overridden(row, role: str, prop: str) -> bool:
+    """Whether node property ``prop`` of ``row``'s ``role`` nodes was set in the nodes."""
+    return any(o.role == role and o.prop == prop for o in row.node_overrides)
+
+
+def add_override(row, role: str, prop: str) -> None:
+    """Record node property ``prop`` of ``role`` as set in the nodes: forward sync leaves it."""
+    if not is_overridden(row, role, prop):
+        override = row.node_overrides.add()
+        override.role, override.prop = role, prop
+
+
+def clear_overrides(row, role: str | None = None) -> None:
+    """Forget ``row``'s overrides of ``role`` (every role when ``None``); the nodes keep their
+    values until the next forward sync."""
+    for index in reversed(range(len(row.node_overrides))):
+        if role is None or row.node_overrides[index].role == role:
+            row.node_overrides.remove(index)
+
+
+def _drop_override(row, role, prop):
+    for index, override in enumerate(row.node_overrides):
+        if override.role == role and override.prop == prop:
+            row.node_overrides.remove(index)
+            return
+
+
+def part_label(role: str) -> str:
+    """The panel's name of the part ``role`` nodes are."""
+    return PART_LABELS.get(role, role.replace('_', ' ').title())
+
+
+def _plain(value):
+    """A node property's value as plain data (arrays as tuples)."""
+    return tuple(value) if hasattr(value, '__len__') and not isinstance(value, str) else value
+
+
+def _same(value, want) -> bool:
+    """Node value ``value`` equals ``want`` (floats within their float32 precision)."""
+    if isinstance(want, tuple):
+        value = _plain(value)
+        return len(value) == len(want) and all(_same(a, b) for a, b in zip(value, want))
+    if isinstance(want, float) or isinstance(value, float):
+        return abs(value - want) <= 1e-5 * max(1.0, abs(want))
+    return value == want
+
+
+def _default(prop):
+    """The value of RNA property ``prop`` on a new node (SourceIO's nodes set none in ``init``)."""
+    if prop.type == 'POINTER':
+        return None
+    if prop.type == 'ENUM':
+        return set(prop.default_flag) if prop.is_enum_flag else prop.default
+    if getattr(prop, 'is_array', False):
+        return tuple(prop.default_array)
+    return prop.default
+
+
+def _unowned(role, prop) -> bool:
+    """Whether no link, derived value or Build's own setting writes ``prop`` of ``role``'s nodes
+    (the node's own panel toggles, ``show_*``, aren't values)."""
+    pair = (role, prop.identifier)
+    return (prop.is_runtime and not prop.is_readonly and prop.type != 'COLLECTION'
+            and not prop.identifier.startswith('show_')
+            and pair not in DERIVED_ONLY | IDENTITY | COMPUTED | OUTPUT_SETTINGS and not owners(*pair))
+
+
+def _record_overrides(row, nodes, values):
+    """Record as overrides the derived values the nodes hold apart from ``values`` (the row's
+    :class:`derive.Values`, ``None`` without phong) and the values no one writes that differ
+    from a new node's."""
+    for (role, prop), want in derive.node_values(values).items():
+        if any(not _same(getattr(node, prop), want) for node in nodes.get(role, ())):
+            add_override(row, role, prop)
+    for role, role_nodes in nodes.items():
+        for node in role_nodes:
+            for prop in node.bl_rna.properties:
+                if not _unowned(role, prop):
+                    continue
+                value = getattr(node, prop.identifier)
+                if prop.type == 'POINTER' and value is not None and not isinstance(value, bpy.types.ID):
+                    continue  # a property group, not a value
+                if not _same(value, _default(prop)):
+                    add_override(row, role, prop.identifier)
+
+
+def _warp_ramps(warp) -> list:
+    """``[(fresnel, Color Ramp node)]`` of Phong Warp ``warp``'s inputs fed by a Color Ramp."""
+    ramps = []
+    for index in range(1, warp.ramp_count + 1):
+        socket = warp.inputs[f'Ramp {index}']
+        source = socket.links[0].from_node if socket.is_linked else None
+        if source is not None and source.bl_idname == 'SourceIOColorRampNode' and source.ramp is not None:
+            ramps.append((warp.inputs[f'Fresnel {index}'].default_value, source))
+    return ramps
+
+
+def _is_default_ramp(fresnel, node, default) -> bool:
+    """Color Ramp ``node`` at ``fresnel`` is the default warp row ``default`` (``(fresnel,
+    positions, values)``, as ``build._fill_ramp`` writes it)."""
+    want_fresnel, positions, values = default
+    ramp = node.ramp.color_ramp
+    have = sorted((e.position, *e.color) for e in ramp.elements)
+    want = sorted((p, v, v, v, 1.0) for p, v in zip(positions, values))
+    return (abs(fresnel - want_fresnel) < 1e-4 and ramp.interpolation == 'B_SPLINE' and len(have) == len(want)
+            and all(abs(a - b) < 1e-4 for h, w in zip(have, want) for a, b in zip(h, w)))
+
+
+def _edited_default_warp(row, nodes, values) -> dict:
+    """Unticked at ``$phongexponent`` 0 the Phong Warp node holds Build's default warp
+    (``values.default_warp_rows``). Edited in the nodes (a ramp, a view angle, a ramp added or
+    taken out), its ramps become the rows and Phong Warp ticks; as Build made it, ``{}``."""
+    warp = _first(nodes, 'phongwarp')
+    defaults = None if values is None else values.default_warp_rows
+    if warp is None or row.use_phong_warp or defaults is None:
+        return {}
+    ramps = _warp_ramps(warp)
+    if warp.ramp_count == len(ramps) == len(defaults) and all(
+            _is_default_ramp(fresnel, node, default) for (fresnel, node), default in zip(ramps, defaults)):
+        return {}
+    return {'phong_warp_rows': tuple((fresnel, node.ramp) for fresnel, node in ramps), 'use_phong_warp': True}
+
+
+# Chains rewired in the graph.
+
+def custom_chains(row, nodes) -> set:
+    """The chains of ``row``'s material ``nodes`` that are ``custom`` (:func:`chain_state`)."""
+    found = next((node for role_nodes in nodes.values() for node in role_nodes), None)
+    if found is None:
+        return set()
+    incoming = incoming_links(found.id_data)
+    present = {ROLE_CHAIN[role] for role in nodes if role in ROLE_CHAIN}
+    custom = set()
+    for role, role_nodes in nodes.items():
+        for node in role_nodes:
+            pointer = node.as_pointer()
+            for socket, source in node.get(LINKS_TAG, {}).items():
+                source_role, source_socket = source.split('/', 1)
+                chain, link = ROLE_CHAIN.get(source_role), incoming.get((pointer, socket))
+                if link is None:
+                    if chain in present:  # a node of the chain is gone; the whole chain may go
+                        custom.add(chain)
+                elif (link.from_node.get(MATERIAL_TAG) != node[MATERIAL_TAG]
+                      or link.from_node.get(ROLE_TAG) != source_role
+                      or link.from_socket.identifier != source_socket):
+                    custom.add(chain)
+            if role in ROLE_CHAIN:
+                for socket in node.inputs:
+                    link = incoming.get((pointer, socket.identifier))
+                    if link is not None and link.from_node.get(MATERIAL_TAG) != node[MATERIAL_TAG]:
+                        custom.add(ROLE_CHAIN[role])  # fed by a node made in the graph
+    custom.discard(None)
+    return custom
+
+
+def chain_state(row, nodes, chain: str) -> str:
+    """``'custom'`` when ``chain`` of ``row``'s material ``nodes`` was rewired in the graph so
+    the table can't read it: a node Build made is missing while others of the chain are there,
+    an untagged node sits in a link Build made, or a node not of the material feeds one of the
+    chain's. Else ``'linked'`` (a chain wholly gone too: its link reads that it's off)."""
+    return 'custom' if chain in custom_chains(row, nodes) else 'linked'
+
+
+def chain_fields(chains: set) -> set:
+    """The fields of the links with nodes in ``chains``: greyed in the panel while custom."""
+    return {field for link in MATERIAL_LINKS if chains.intersection(ROLE_CHAIN.get(role) for role in link.roles)
+            for field in link.fields}
+
+
+def _without(nodes, chains):
+    """``nodes`` but those of ``chains``."""
+    return {role: found for role, found in nodes.items() if ROLE_CHAIN.get(role) not in chains} if chains else nodes
+
+
+def read_back(row, nodes) -> dict:
+    """The row fields ``row``'s material ``nodes`` hold, ``{field: value}`` for
+    :func:`apply_inverse`: the value links' inverses, then the structure links' (their
+    ``phong_warp_rows`` win). Custom chains aren't read: their structure links are skipped, the
+    others don't see their nodes. Records as overrides the node values set in the nodes that no
+    field holds (see :func:`_record_overrides`, against the derived values of the row as it is),
+    and adopts an edited default warp (:func:`_edited_default_warp`)."""
+    custom = custom_chains(row, nodes)
+    readable = _without(nodes, custom)
+    values = {}
+    for link in MATERIAL_LINKS:
+        if link.kind == 'structure' and custom.intersection(ROLE_CHAIN.get(role) for role in link.roles):
+            continue
+        values.update(link.inverse(row, readable))
+    derived = derive.compute(derive.gather(row)) if _phong(row) else None
+    _record_overrides(row, readable, derived)
+    values.update(_edited_default_warp(row, readable, derived))
+    return values
+
+
+def reset_to_panel(row, role: str) -> None:
+    """Drop ``row``'s overrides of ``role`` and set those node values from the panel again: the
+    derived ones as the row gives them (:func:`derive.apply`), the ones no link writes as a new
+    node has them (:func:`read_back` records no other)."""
+    pairs = [(o.role, o.prop) for o in row.node_overrides if o.role == role]
+    clear_overrides(row, role)
+    tree = row.id_data.sio_character.tree
+    if tree is None or not tree.get(TREE_TAG) or row.mat is None:
+        return
+    nodes = material_nodes(tree, row.mat)
+    readable = _without(nodes, custom_chains(row, nodes))
+    with _paused(row):
+        if DERIVED_ONLY.intersection(pairs):
+            derive.apply(row, readable, derive.compute(derive.gather(row)) if _phong(row) else None)
+        for each, prop in pairs:
+            if (each, prop) not in DERIVED_ONLY:
+                for node in readable.get(each, ()):
+                    setattr(node, prop, _default(node.bl_rna.properties[prop]))
+
+
 def _set_warp_rows(row, rows):
     """The rows Build links (:func:`_warp_rows`) become ``rows``, ``[(fresnel, ramp)]``: extra
     ones go, missing ones are added at the end; rows without a ramp stay."""
@@ -349,15 +608,16 @@ def _set_warp_rows(row, rows):
 
 
 def apply_inverse(row, values: dict) -> None:
-    """Write an inverse's ``{field: value}`` into ``row`` in order. ``phong_warp_rows``: the
-    Fresnel of each row Build linked (value link), or ``(fresnel, ramp)`` pairs the linked rows
-    become (structure link)."""
+    """Write an inverse's ``{field: value}`` into ``row`` in order; a field already at its value
+    isn't set (its update would run: ticking Phong Warp with no rows makes the default ones).
+    ``phong_warp_rows``: the Fresnel of each row Build linked (value link), or ``(fresnel,
+    ramp)`` pairs the linked rows become (structure link; none clears them)."""
     for field, value in values.items():
         if field == 'phong_warp_rows':
-            if value and isinstance(value[0], tuple):
+            if all(isinstance(item, tuple) for item in value):  # () too: no linked row is left
                 _set_warp_rows(row, value)
             else:
                 for warp_row, fresnel in zip(_warp_rows(row), value):
                     warp_row.fresnel = fresnel
-        else:
+        elif not _same(getattr(row, field), value):
             setattr(row, field, value)

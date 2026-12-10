@@ -74,6 +74,10 @@ FULL_METAL = 1.0 - 0.5 / 255
 METAL_DIFFUSE = 0.3
 #: ``$color2`` of everything else: SourceIO writes no ``$color2`` line for white.
 NO_COLOR2 = (1.0, 1.0, 1.0)
+#: The VMT's derived values without phong: what a new VMT node holds (no ``$color2``, no metal
+#: in the base alpha, no albedo tint).
+PLAIN = {('vmt', 'color'): NO_COLOR2, ('vmt', 'blend_tint_by_base_alpha'): False,
+         ('vmt', 'phong_albedo_tint'): False}
 
 
 def full_metal(metalness):
@@ -296,8 +300,11 @@ def compute(inputs: Inputs) -> Values:
                   default_warp_rows=rows)
 
 
-def node_values(values: Values) -> dict:
-    """``{(role, property): value}`` of ``values`` but the default warp's ramp stops."""
+def node_values(values) -> dict:
+    """``{(role, property): value}`` of ``values`` (:class:`Values`, or ``None`` without phong:
+    :data:`PLAIN`) but the default warp's ramp stops."""
+    if values is None:
+        return dict(PLAIN)
     return {('vmt', 'color'): values.metal_color2,
             ('vmt', 'blend_tint_by_base_alpha'): values.blend_tint_by_base_alpha,
             ('vmt', 'phong_albedo_tint'): values.phong_albedo_tint,
@@ -306,16 +313,20 @@ def node_values(values: Values) -> dict:
             **{('pbr_to_phong', prop): value for prop, value in values.mask_settings.items()}}
 
 
-def apply(row, nodes, values: Values) -> None:
-    """Write ``values`` into ``nodes`` (``{role: [node]}``: ``chains.material_nodes`` of
-    ``row``'s material, or a chain's own): each of :func:`node_values` into the nodes of its
-    role, and with Phong Warp unticked the default warp's stops into the ``phongwarp_ramp``
-    nodes, when there is one for each row (main thread)."""
+def apply(row, nodes, values) -> None:
+    """Write ``values`` (:class:`Values`, or ``None`` without phong) into ``nodes`` (``{role:
+    [node]}``: ``chains.material_nodes`` of ``row``'s material, or a chain's own): each of
+    :func:`node_values` into the nodes of its role, and with Phong Warp unticked the default
+    warp's stops into the ``phongwarp_ramp`` nodes, when there is one for each row (main thread).
+    Values set in the nodes (``links.is_overridden``) stay."""
     from .build import _fill_ramp  # build imports this module
+    from .links import is_overridden  # links imports build
     for (role, prop), value in node_values(values).items():
+        if is_overridden(row, role, prop):
+            continue
         for node in nodes.get(role, ()):
             setattr(node, prop, value)
-    ramps, rows = nodes.get('phongwarp_ramp', ()), values.default_warp_rows
+    ramps, rows = nodes.get('phongwarp_ramp', ()), None if values is None else values.default_warp_rows
     if rows is not None and not row.use_phong_warp and len(ramps) == len(rows):
         for node, (_, positions, stops) in zip(ramps, rows):
             _fill_ramp(node.ramp.color_ramp, positions, stops, 'B_SPLINE')

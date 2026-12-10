@@ -513,8 +513,8 @@ def _phong_input(tree, row, sources, phong, label, index, y, tag, roles):
 
 def _chain_base(tree, row, vmt, name, material_dir, y, sources, values):
     """``<name>.vtf`` into Base texture: the base image or color. Phong metal (any metalness)
-    goes into its alpha with ``$blendtintbybasealpha`` and ``$color2`` (``derive.compute``).
-    EYEREFRACT has no base texture."""
+    goes into its alpha with ``$blendtintbybasealpha`` and ``$color2`` (``derive.compute``);
+    without phong the VMT gets neither (``derive.PLAIN``). EYEREFRACT has no base texture."""
     if row.shader == 'EYEREFRACT':
         return
     tag = _tagger(row)
@@ -523,8 +523,7 @@ def _chain_base(tree, row, vmt, name, material_dir, y, sources, values):
         _metal_base(tree, row, sources['Metalness'], vtf_name, target, y, tag)
     else:
         _vtf_output(tree, _base_texture(tree, row, (0, y), tag), vtf_name, target, y, tag, 'base_vtf')
-    if values is not None:
-        derive.apply(row, {'vmt': [vmt]}, values)
+    derive.apply(row, {'vmt': [vmt]}, values)
 
 
 def _chain_normal(tree, row, vmt, name, material_dir, y, sources, values):
@@ -636,6 +635,7 @@ def _build_material(tree, row, name, material_dir, y):
     write_phong(vmt, row, sources is not None)
     for chain in (_chain_iris, _chain_base, _chain_normal, _chain_exponent, _chain_phongwarp, _chain_lightwarp):
         chain(tree, row, vmt, name, material_dir, y, sources, values)
+    chains.record_links(chains.material_nodes(tree, row.mat))
     return vmt
 
 
