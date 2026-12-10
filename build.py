@@ -14,6 +14,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+from . import chains
 from .eyes import (eye_centre, eye_side, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
                    temporal_axis)
 from .flex_plan import (CorrectiveRule, PlanError, ShapeRule, SidedRule,
@@ -106,20 +107,32 @@ def _node(tree, bl_idname, location, **props):
     return node
 
 
-def _solid(tree, rgba, location, size=None):
+def _untagged(node, _role):
+    """The ``tag`` of nodes made outside Build (the material editor's)."""
+    return node
+
+
+def _tagger(row):
+    """``tag(node, role)`` marking ``row``'s material's nodes (:func:`chains.tag`)."""
+    material_name = row.mat.name
+    return lambda node, role: chains.tag(node, material_name, role)
+
+
+def _solid(tree, rgba, location, tag, role):
     """SourceIO Solid Color texture of ``rgba`` (stored as given); it takes the size of the
-    textures it meets, or 8×8 straight into a VTF Output, or ``size`` (width, height) when given."""
-    texture = _node(tree, 'SourceIOSolidColorNode', location, color=tuple(rgba)).outputs['texture']
-    return _resized(tree, texture, size, (location[0] + 300, location[1])) if size else texture
+    textures it meets, or 8×8 straight into a VTF Output."""
+    return tag(_node(tree, 'SourceIOSolidColorNode', location, color=tuple(rgba)), role).outputs['texture']
 
 
-def _base_texture(tree, row, location, size=None):
+def _base_texture(tree, row, location, tag, size=None):
     """The row's base image, or a Solid Color of its base color (sRGB, as an 8-bit image holds
     it) at ``size`` when given."""
     if row.base_image is not None:
-        return _image_texture(tree, row.base_image, location)
+        return _image_texture(tree, row.base_image, location, tag, 'base_image')
     r, g, b, a = row.base_color
-    return _solid(tree, (linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), a), location, size)
+    texture = _solid(tree, (linear_to_srgb(r), linear_to_srgb(g), linear_to_srgb(b), a), location, tag,
+                     'base_solid')
+    return _resized(tree, texture, size, (location[0] + 300, location[1]), tag, 'base_resize') if size else texture
 
 
 def _color_ramp(tree, ramp, size, location, scale=1.0):
@@ -157,35 +170,36 @@ def _drop_unused_ramps():
         bpy.data.textures.remove(texture)
 
 
-def _image_texture(tree, image, location, flip_green=False):
+def _image_texture(tree, image, location, tag, role, flip_green=False):
     """Image Source (→ flip green) for ``image``; returns the texture output."""
     x, y = location
-    texture = _node(tree, 'SourceIOImageSourceNode', (x, y), image=image).outputs['Texture']
+    texture = tag(_node(tree, 'SourceIOImageSourceNode', (x, y), image=image), role).outputs['Texture']
     if flip_green:
-        ops = _node(tree, 'SourceIONormalOpsNode', (x + 300, y), flip_green=True)
+        ops = tag(_node(tree, 'SourceIONormalOpsNode', (x + 300, y), flip_green=True), 'flip_green')
         tree.links.new(texture, ops.inputs['texture'])
         texture = ops.outputs['texture']
     return texture
 
 
-def _vtf_output(tree, texture, vtf_name, target, y, is_normal=False, **settings):
+def _vtf_output(tree, texture, vtf_name, target, y, tag, role, is_normal=False, **settings):
     """VTF output for ``texture`` linked to the ``target`` VMT input; ``settings`` are extra VTF
     Output properties (format, mipmaps)."""
-    vtf = _node(tree, 'SourceIOVTFOutputNode', (600, y), vtf_name=vtf_name, is_normal=is_normal,
-                **settings)
+    vtf = tag(_node(tree, 'SourceIOVTFOutputNode', (600, y), vtf_name=vtf_name, is_normal=is_normal,
+                    **settings), role)
     tree.links.new(texture, vtf.inputs['Texture'])
     tree.links.new(vtf.outputs['VTF'], target)
 
 
-def _texture_chain(tree, image, vtf_name, target, y, flip_green=False, is_normal=False):
-    """Image → (flip green) → VTF output → the ``target`` VMT input."""
-    _vtf_output(tree, _image_texture(tree, image, (0, y), flip_green), vtf_name, target, y,
-                is_normal)
+def _texture_chain(tree, image, vtf_name, target, y, tag, prefix, flip_green=False, is_normal=False):
+    """Image → (flip green) → VTF output → the ``target`` VMT input, as roles ``<prefix>_image``
+    and ``<prefix>_vtf``."""
+    _vtf_output(tree, _image_texture(tree, image, (0, y), tag, f'{prefix}_image', flip_green), vtf_name,
+                target, y, tag, f'{prefix}_vtf', is_normal)
 
 
-def _resized(tree, socket, size, location):
+def _resized(tree, socket, size, location, tag, role):
     """``socket`` (a texture or channel output) resampled to ``size`` (width, height)."""
-    resize = _node(tree, 'SourceIOTextureResizeNode', location)
+    resize = tag(_node(tree, 'SourceIOTextureResizeNode', location), role)
     tree.links.new(socket, resize.inputs['Input'])
     resize.inputs['Width'].default_value, resize.inputs['Height'].default_value = size
     return resize.outputs['Result']
@@ -552,53 +566,59 @@ def phong_warp_texels(row, ranges, tail, full):
     return np.clip(warp_at(*layers, u, v), 0.0, 1.0)
 
 
-def _channel(tree, image, channel, size, location, offset=0.0):
+def _channel(tree, image, channel, size, location, tag, roles, offset=0.0):
     """``channel`` of ``image`` through Split Channels, plus the row's ``offset`` (clamped to
-    0..1, through a Math node) when it has one, resized to ``size`` when it differs."""
+    0..1, through a Math node) when it has one, resized to ``size`` when it differs. ``roles``
+    are those of its (image, split, offset, resize) nodes."""
+    image_role, split_role, offset_role, resize_role = roles
     x, y = location
-    split = _node(tree, 'SourceIOTextureSplitChannelsNode', (x, y))
-    tree.links.new(_image_texture(tree, image, (x - 300, y)), split.inputs['texture'])
+    split = tag(_node(tree, 'SourceIOTextureSplitChannelsNode', (x, y)), split_role)
+    tree.links.new(_image_texture(tree, image, (x - 300, y), tag, image_role), split.inputs['texture'])
     output = split.outputs[channel]
     if offset:
-        add = _node(tree, 'SourceIOTextureMathNode', (x + 150, y), operation='ADD', clamp_result=True)
+        add = tag(_node(tree, 'SourceIOTextureMathNode', (x + 150, y), operation='ADD', clamp_result=True),
+                  offset_role)
         tree.links.new(output, add.inputs['A'])
         add.inputs['B'].default_value = offset
         output = add.outputs['Result']
     if tuple(image.size) != size:
-        output = _resized(tree, output, size, (x + 300, y))
+        output = _resized(tree, output, size, (x + 300, y), tag, resize_role)
     return output
 
 
-def _metal_base(tree, row, metal, vtf_name, target, y):
+def _metal_base(tree, row, metal, vtf_name, target, y, tag):
     """The base texture with the metalness in its alpha (for ``$blendtintbybasealpha``). A solid
     base color renders at the metalness image's size."""
     image, channel, value, offset = metal
     base = row.base_image
     size = tuple(base.size) if base is not None else (tuple(image.size) if image is not None else None)
-    split = _node(tree, 'SourceIOTextureSplitChannelsNode', (-300, y))
-    tree.links.new(_base_texture(tree, row, (-900, y), size), split.inputs['texture'])
-    combine = _node(tree, 'SourceIOTextureCombineChannelsNode', (300, y))
+    split = tag(_node(tree, 'SourceIOTextureSplitChannelsNode', (-300, y)), 'base_split')
+    tree.links.new(_base_texture(tree, row, (-900, y), tag, size), split.inputs['texture'])
+    combine = tag(_node(tree, 'SourceIOTextureCombineChannelsNode', (300, y)), 'metal_combine')
     for name in 'RGB':
         tree.links.new(split.outputs[name], combine.inputs[name])
     if image is None:
         combine.inputs['A'].default_value = float(shifted(value, offset))
     else:
-        tree.links.new(_channel(tree, image, channel, size, (-300, y + 250), offset), combine.inputs['A'])
-    _vtf_output(tree, combine.outputs['texture'], vtf_name, target, y)
+        tree.links.new(_channel(tree, image, channel, size, (-300, y + 250), tag,
+                                ('metal_image', 'metal_split', 'metal_offset', 'metal_resize'), offset),
+                       combine.inputs['A'])
+    _vtf_output(tree, combine.outputs['texture'], vtf_name, target, y, tag, 'base_vtf')
 
 
-def _phong_warp(tree, ramps, location):
+def _phong_warp(tree, ramps, location, tag=_untagged):
     """SourceIO Phong Warp of ``ramps``, ``[(fresnel, ramp)]``, through Color Ramp nodes: ``ramp``
     a Blend texture (a row's own) or ``(positions, values)`` grey B-spline stops; white
     without ramps."""
     if not ramps:
-        return _solid(tree, (1.0, 1.0, 1.0, 1.0), location)
+        return _solid(tree, (1.0, 1.0, 1.0, 1.0), location, tag, 'phongwarp_solid')
     x, y = location
-    warp = _node(tree, 'SourceIOPhongWarpNode', location, ramp_count=len(ramps),
-                 texture_width=PHONG_WARP_SIZE[0], texture_height=PHONG_WARP_SIZE[1])
+    warp = tag(_node(tree, 'SourceIOPhongWarpNode', location, ramp_count=len(ramps),
+                     texture_width=PHONG_WARP_SIZE[0], texture_height=PHONG_WARP_SIZE[1]), 'phongwarp')
     for index, (fresnel, ramp) in enumerate(ramps, 1):
         texture = ramp if isinstance(ramp, bpy.types.Texture) else None
-        node = _color_ramp(tree, texture, (PHONG_WARP_SIZE[0], 1), (x - 300, y - 260 * (index - 1)))
+        node = tag(_color_ramp(tree, texture, (PHONG_WARP_SIZE[0], 1), (x - 300, y - 260 * (index - 1))),
+                   'phongwarp_ramp')
         if texture is None:
             _fill_ramp(node.ramp.color_ramp, *ramp, 'B_SPLINE')
         tree.links.new(node.outputs['texture'], warp.inputs[f'Ramp {index}'])
@@ -611,124 +631,189 @@ def _phong_warp(tree, ramps, location):
 METAL_DIFFUSE = 0.3
 
 
-def _build_phong(tree, row, name, material_dir, vmt, base, y):
-    """The VMT's phong from the row's values (set from the material by
-    :func:`scan.init_phong`) and SourceIO's PBR to Phong, whose normal output (phong mask in
-    alpha) becomes ``<name>_n.vtf``. Without a normal map a flat one is used.
-
-    Metal (any metalness) goes into the base alpha with ``$blendtintbybasealpha`` and
-    ``$color2`` :data:`METAL_DIFFUSE`, so only its diffuse darkens.
-
-    ``$phongexponent`` above 0 is written as is; the mask follows the roughness
-    (:func:`roughness_mask`). At 0 the exponent comes from the
-    roughness: ``<name>_phong.vtf`` holds it lowered for a SPREAD-times wider lobe, the mask
-    is energy-scaled against the reference gold, and ``<name>_phongwarp.vtf`` shapes the lobe
-    back and carries the material's Schlick Fresnel curve (full metal: the reference gold's warp,
-    :func:`warp_ranges`); white ``$phongtint`` then means ``$phongalbedotint`` on metal. Channels
-    are resized to the normal map, or to the largest channel image.
-
-    Generated textures are SourceIO nodes: Solid Color for a base without an image and the flat
-    normal (its own color), Color Ramp for the light warp (``<name>_lightwarp.vtf``) and Phong
-    Warp over Color Ramps for the phong warp: the ticked rows' ramps, else at exponent 0 the
-    default ones (:func:`default_warp`) the rows would start as."""
-    if not row.phong_initialized:  # built before a rescan set its values
-        init_phong(row)
-    sources = phong_sources(row)
-    base_vtf = vtf_path(material_dir, name)
-    metal = sources['Metalness']
-    is_metal = metal.image is not None or float(shifted(metal.value, metal.offset)) > 0.0
-    if is_metal:
-        _metal_base(tree, row, metal, base_vtf, vmt.inputs['Base texture'], y)
-        vmt.blend_tint_by_base_alpha = True
-        vmt.color = (METAL_DIFFUSE,) * 3
-    else:
-        _vtf_output(tree, _base_texture(tree, row, (0, y)), base_vtf, vmt.inputs['Base texture'], y)
-    textured = row.phong_exponent <= 0.0
-    linked = ('Roughness', 'Metalness') if textured else ('Roughness',)
-    images = [sources[label][0] for label in linked if sources[label][0] is not None]
-    size = (tuple(row.normal_image.size) if row.normal_image is not None
-            else max((tuple(i.size) for i in images), key=lambda s: s[0] * s[1], default=None))
-    if row.normal_image is not None:
-        normal = _image_texture(tree, row.normal_image, (-600, y - 220), row.flip_green)
-    else:  # PBR to Phong renders it at the channels' size, else 8×8
-        normal = _solid(tree, (*row.normal_color, 1.0), (-600, y - 220))
-    if textured:
-        mask = {'dielectric_mask': dielectric_mask(row), 'mask_gloss_power': 0.0,
-                'energy_peak': REFERENCE_PEAK}
-    else:  # roughness_mask, as the node computes it
-        mask = {'dielectric_mask': 1.0, 'mask_gloss_power': MASK_POWER,
-                'mask_gloss_reference': 1.0 - MASK_FULL_ROUGHNESS}
-    phong = _node(tree, 'SourceIOPBRToPhongNode', (300, y - 330), **mask)
-    tree.links.new(normal, phong.inputs['Normal'])
-    for index, label in enumerate(linked):
-        image, channel, value, offset = sources[label]
-        phong.inputs[label].default_value = float(shifted(value, offset))
-        if image is not None:
-            tree.links.new(_channel(tree, image, channel, size, (-300, y - 450 - index * 200), offset),
-                           phong.inputs[label])
-    _vtf_output(tree, phong.outputs['Normal'], vtf_path(material_dir, name, '_n'),
-                vmt.inputs['Normal texture'], y - 220, is_normal=True)
-    vmt.phong = vmt.phong_fresnel_enabled = True
-    vmt.phong_boost, vmt.phong_exponent = row.phong_boost, row.phong_exponent
-    vmt.phong_fresnel_ranges = row.phong_fresnel_ranges
-    vmt.phong_tint = row.phong_tint
-    vmt.rimlight, vmt.rimlight_boost = row.rimlight, row.rimlight_boost
-    vmt.rimlight_exponent = row.rimlight_exponent
-    if textured:
-        tail = soft_tail(sources)
-        phong.exponent_scale = 1.0 / (tail * SPREAD ** 2)
-        _vtf_output(tree, phong.outputs['Phong exponent'], vtf_path(material_dir, name, '_phong'),
-                    vmt.inputs['Phong exponent texture'], y - 440,
-                    # Lowered exponents sit in R 0..6/255 on smooth metal: DXT's 5-bit red rounds them away.
-                    img_format='RGBA8888')
-        # The exponent texture's G is the metalness; $phongtint, when set, overrides it.
-        vmt.phong_albedo_tint = is_metal and tuple(row.phong_tint) == (1.0, 1.0, 1.0)
-    if row.use_phong_warp:
-        warp = _phong_warp(tree, [(r.fresnel, r.ramp) for r in row.phong_warp_rows if r.ramp is not None],
-                           (0, y - 880))
-    elif textured:
-        rows = default_warp(warp_ranges(row, base, sources), tail, full_metal(sources))
-        warp = _phong_warp(tree, [(fresnel, (positions, values)) for fresnel, positions, values in rows],
-                           (0, y - 880))
-    else:
-        warp = None
-    if warp is not None:
-        _vtf_output(tree, warp, vtf_path(material_dir, name, '_phongwarp'), vmt.inputs['Phong warp texture'],
-                    y - 880, img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
-    if row.lightwarp is not None:
-        _vtf_output(tree, _color_ramp(tree, row.lightwarp, LIGHTWARP_SIZE, (0, y - 660), scale=0.5).outputs['texture'],
-                    vtf_path(material_dir, name, '_lightwarp'), vmt.inputs['Light warp texture'],
-                    y - 660, img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
-
-
 EYE_SHADERS = ('EYES', 'EYEREFRACT')
 #: File names of the eye materials, whatever the Blender materials are called: SFM models use these.
 EYE_FILE_NAMES = {'lefteye': 'eyeball_l', 'righteye': 'eyeball_r'}
 
 
-def _build_material(tree, row, name, material_dir, y):
-    """The VMT node for ``row`` and its VTF chains, exported as ``<material_dir>/<name>``."""
-    vmt = _node(tree, SHADER_NODE[row.shader], (900, y), vmt_path=vmt_path(material_dir, name))
-    vmt.mat = row.mat
+def material_sources(row):
+    """What the chain functions take as ``sources``: :func:`scan.phong_sources` of a phong
+    material (its phong values set from the material first, if a rescan hasn't), else ``None``."""
+    if row.shader != 'VERTEXLIT' or not row.phong:
+        return None
+    if not row.phong_initialized:  # built before a rescan set its values
+        init_phong(row)
+    return phong_sources(row)
+
+
+def _is_metal(sources):
+    """Any metalness: an image, or a value above 0."""
+    metal = sources['Metalness']
+    return metal.image is not None or float(shifted(metal.value, metal.offset)) > 0.0
+
+
+def _exponent_textured(row):
+    """``$phongexponent`` 0: the exponent comes from the roughness, through the exponent texture."""
+    return row.phong_exponent <= 0.0
+
+
+def _channel_size(row, sources):
+    """Size PBR to Phong's channels are resized to: the normal map's, or the largest channel
+    image's (Metalness too with the exponent texture)."""
+    if row.normal_image is not None:
+        return tuple(row.normal_image.size)
+    linked = ('Roughness', 'Metalness') if _exponent_textured(row) else ('Roughness',)
+    images = [sources[label].image for label in linked if sources[label].image is not None]
+    return max((tuple(i.size) for i in images), key=lambda s: s[0] * s[1], default=None)
+
+
+def _phong_input(tree, row, sources, phong, label, index, y, tag, roles):
+    """PBR to Phong's ``label`` input: the source's value, or its image channel (``roles``, see
+    :func:`_channel`) at row ``index`` below the node."""
+    image, channel, value, offset = sources[label]
+    phong.inputs[label].default_value = float(shifted(value, offset))
+    if image is not None:
+        tree.links.new(_channel(tree, image, channel, _channel_size(row, sources),
+                                (-300, y - 450 - index * 200), tag, roles, offset), phong.inputs[label])
+
+
+# The chains of a material (chains.CHAINS): each makes and tags its nodes for the row as it is
+# now, linked into ``vmt``, and does nothing when the row has no such chain. ``sources`` is
+# material_sources(row). Generated textures are SourceIO nodes: Solid Color for a base without
+# an image and the flat normal, Color Ramp for the light warp, Phong Warp over Color Ramps for
+# the phong warp.
+
+def _chain_base(tree, row, vmt, name, material_dir, y, sources):
+    """``<name>.vtf`` into Base texture: the base image or color. Phong metal (any metalness)
+    goes into its alpha with ``$blendtintbybasealpha`` and ``$color2`` :data:`METAL_DIFFUSE`, so
+    only its diffuse darkens. EYEREFRACT has no base texture."""
+    if row.shader == 'EYEREFRACT':
+        return
+    tag = _tagger(row)
+    target, vtf_name = vmt.inputs['Base texture'], vtf_path(material_dir, name)
+    if sources is not None and _is_metal(sources):
+        _metal_base(tree, row, sources['Metalness'], vtf_name, target, y, tag)
+        vmt.blend_tint_by_base_alpha = True
+        vmt.color = (METAL_DIFFUSE,) * 3
+    else:
+        _vtf_output(tree, _base_texture(tree, row, (0, y), tag), vtf_name, target, y, tag, 'base_vtf')
+
+
+def _chain_normal(tree, row, vmt, name, material_dir, y, sources):
+    """``<name>_n.vtf`` into Normal texture. Phong: SourceIO's PBR to Phong over the normal map
+    (without one, a flat Solid Color of the row's normal color) and the roughness; its normal
+    output carries the phong mask in alpha. Otherwise the normal map, when the shader takes one."""
+    if row.shader == 'EYEREFRACT':
+        return
+    tag = _tagger(row)
+    target, vtf_name = vmt.inputs.get('Normal texture'), vtf_path(material_dir, name, '_n')
+    if sources is None:
+        if row.normal_image is not None and target is not None:
+            _texture_chain(tree, row.normal_image, vtf_name, target, y - 220, tag, 'normal',
+                           flip_green=row.flip_green, is_normal=True)
+        return
+    if row.normal_image is not None:
+        normal = _image_texture(tree, row.normal_image, (-600, y - 220), tag, 'normal_image', row.flip_green)
+    else:  # PBR to Phong renders it at the channels' size, else 8×8
+        normal = _solid(tree, (*row.normal_color, 1.0), (-600, y - 220), tag, 'flat_normal')
+    phong = tag(_node(tree, 'SourceIOPBRToPhongNode', (300, y - 330)), 'pbr_to_phong')
+    tree.links.new(normal, phong.inputs['Normal'])
+    _phong_input(tree, row, sources, phong, 'Roughness', 0, y, tag,
+                 ('roughness_image', 'roughness_split', 'roughness_offset', 'roughness_resize'))
+    _vtf_output(tree, phong.outputs['Normal'], vtf_name, target, y - 220, tag, 'normal_vtf', is_normal=True)
+
+
+def _chain_exponent(tree, row, vmt, name, material_dir, y, sources):
+    """The phong mask settings on the normal chain's PBR to Phong. ``$phongexponent`` above 0 is
+    written as is and the mask follows the roughness (:func:`roughness_mask`). At 0 the exponent
+    comes from the roughness: the metalness goes into PBR to Phong too, ``<name>_phong.vtf``
+    (Phong exponent texture) holds the exponent lowered for a SPREAD-times wider lobe, the mask
+    is energy-scaled against the reference gold, and white ``$phongtint`` means
+    ``$phongalbedotint`` on metal."""
+    if sources is None:
+        return
+    tag = _tagger(row)
+    phong = chains.material_nodes(tree, row.mat)['pbr_to_phong'][0]
+    textured = _exponent_textured(row)
+    if textured:
+        mask = {'dielectric_mask': dielectric_mask(row), 'mask_gloss_power': 0.0,
+                'energy_peak': REFERENCE_PEAK, 'exponent_scale': 1.0 / (soft_tail(sources) * SPREAD ** 2)}
+    else:  # roughness_mask, as the node computes it
+        mask = {'dielectric_mask': 1.0, 'mask_gloss_power': MASK_POWER,
+                'mask_gloss_reference': 1.0 - MASK_FULL_ROUGHNESS}
+    for prop, value in mask.items():
+        setattr(phong, prop, value)
+    if not textured:
+        return
+    _phong_input(tree, row, sources, phong, 'Metalness', 1, y, tag,
+                 ('metal_image_exp', 'metal_split_exp', 'metal_offset_exp', 'metal_resize_exp'))
+    _vtf_output(tree, phong.outputs['Phong exponent'], vtf_path(material_dir, name, '_phong'),
+                vmt.inputs['Phong exponent texture'], y - 440, tag, 'exponent_vtf',
+                # Lowered exponents sit in R 0..6/255 on smooth metal: DXT's 5-bit red rounds them away.
+                img_format='RGBA8888')
+    # The exponent texture's G is the metalness; $phongtint, when set, overrides it.
+    vmt.phong_albedo_tint = _is_metal(sources) and tuple(row.phong_tint) == (1.0, 1.0, 1.0)
+
+
+def _chain_lightwarp(tree, row, vmt, name, material_dir, y, sources):
+    """``<name>_lightwarp.vtf`` into Light warp texture: a Color Ramp on the row's light warp."""
+    if sources is None or row.lightwarp is None:
+        return
+    tag = _tagger(row)
+    ramp = tag(_color_ramp(tree, row.lightwarp, LIGHTWARP_SIZE, (0, y - 660), scale=0.5), 'lightwarp_ramp')
+    _vtf_output(tree, ramp.outputs['texture'], vtf_path(material_dir, name, '_lightwarp'),
+                vmt.inputs['Light warp texture'], y - 660, tag, 'lightwarp_vtf',
+                img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
+
+
+def _chain_phongwarp(tree, row, vmt, name, material_dir, y, sources):
+    """``<name>_phongwarp.vtf`` into Phong warp texture: the ticked rows' ramps, else at
+    ``$phongexponent`` 0 the default ones (:func:`default_warp`) the rows would start as, which
+    shape the lobe back and carry the material's Schlick Fresnel curve (full metal: the
+    reference gold's warp, :func:`warp_ranges`)."""
+    if sources is None:
+        return
+    if row.use_phong_warp:
+        ramps = [(r.fresnel, r.ramp) for r in row.phong_warp_rows if r.ramp is not None]
+    elif _exponent_textured(row):
+        rows = default_warp(warp_ranges(row, row.base_image, sources), soft_tail(sources), full_metal(sources))
+        ramps = [(fresnel, (positions, values)) for fresnel, positions, values in rows]
+    else:
+        return
+    tag = _tagger(row)
+    _vtf_output(tree, _phong_warp(tree, ramps, (0, y - 880), tag), vtf_path(material_dir, name, '_phongwarp'),
+                vmt.inputs['Phong warp texture'], y - 880, tag, 'phongwarp_vtf',
+                img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
+
+
+def _chain_iris(tree, row, vmt, name, material_dir, y, sources):
+    """``<name>_iris.vtf`` into Iris texture, on eye shaders."""
     if row.shader in EYE_SHADERS:
         _texture_chain(tree, row.iris_image, vtf_path(material_dir, name, '_iris'),
-                       vmt.inputs['Iris texture'], y - 220)
-    if row.shader == 'EYEREFRACT':
-        return vmt  # iris, cornea and occlusion maps only; there is no base texture
+                       vmt.inputs['Iris texture'], y - 220, _tagger(row), 'iris')
+
+
+def _build_material(tree, row, name, material_dir, y):
+    """The VMT node for ``row`` and its chains, exported as ``<material_dir>/<name>``. Phong
+    takes the row's values (set from the material by :func:`scan.init_phong`)."""
+    vmt = _tagger(row)(_node(tree, SHADER_NODE[row.shader], (900, y), vmt_path=vmt_path(material_dir, name)),
+                       'vmt')
+    vmt.mat = row.mat
     if row.shader == 'VERTEXLIT':  # SFM's screen space AO works with or without phong
         if row.use_ambient_occlusion:
             vmt.ambient_occlusion, vmt.ambient_occlusion_tint = row.ambient_occlusion, row.ambient_occlusion_tint
         else:
             vmt.ambient_occlusion = 0.0
-    if row.shader == 'VERTEXLIT' and row.phong:
-        _build_phong(tree, row, name, material_dir, vmt, row.base_image, y)
-        return vmt
-    _vtf_output(tree, _base_texture(tree, row, (0, y)), vtf_path(material_dir, name),
-                vmt.inputs['Base texture'], y)
-    normal_input = vmt.inputs.get('Normal texture')
-    if row.normal_image is not None and normal_input is not None:
-        _texture_chain(tree, row.normal_image, vtf_path(material_dir, name, '_n'),
-                       normal_input, y - 220, flip_green=row.flip_green, is_normal=True)
+    sources = material_sources(row)
+    if sources is not None:
+        vmt.phong = vmt.phong_fresnel_enabled = True
+        vmt.phong_boost, vmt.phong_exponent = row.phong_boost, row.phong_exponent
+        vmt.phong_fresnel_ranges = row.phong_fresnel_ranges
+        vmt.phong_tint = row.phong_tint
+        vmt.rimlight, vmt.rimlight_boost = row.rimlight, row.rimlight_boost
+        vmt.rimlight_exponent = row.rimlight_exponent
+    for chain in (_chain_iris, _chain_base, _chain_normal, _chain_exponent, _chain_phongwarp, _chain_lightwarp):
+        chain(tree, row, vmt, name, material_dir, y, sources)
     return vmt
 
 
@@ -1009,6 +1094,7 @@ def build_tree(scene):
     tree = bpy.data.node_groups.new(TREE_PREFIX + scene.name, TREE_TYPE)
     settings.tree = tree
     with _updates_paused(tree):
+        tree[chains.TREE_TAG] = 1  # its material nodes are tagged
         output = _node(tree, 'SourceIOPropModelNode', (1500, 0),
                        name=OUTPUT_NODE_NAME, geometry_format='DMX')
         if settings.bone_table is not None:
