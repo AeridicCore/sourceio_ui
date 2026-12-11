@@ -15,23 +15,24 @@ Option A (SourceIO's HLMV simulating, Blender reading the jiggled bones back) im
 
 import time
 from dataclasses import dataclass, field
-from math import acos, atan2, ceil, cos, pi, sin
+from math import acos, atan2, cos, pi, sin
 from typing import Protocol
 
 import bpy
 import numpy as np
 from bpy.app.handlers import persistent
-from mathutils import Matrix
+from mathutils import Matrix, Vector
 
 from .jiggle import chain_problem, chain_recipes
 from .sourceio_api import sourceio_module
 
-#: Longest simulated step, in seconds: the engine running at 60 fps.
+#: The simulated step, in seconds: the engine running at 60 fps.
 SUBSTEP = 1 / 60
 #: A step longer than this re-initialises every bone at its goal, as the engine does.
 REINIT_GAP = 0.5
-#: Shortest step the engine integrates.
-_MIN_STEP = 0.001
+#: Most steps simulated at once: a viewport slower than the simulation gets slow motion, not a
+#: spiral of ever longer catch-up steps.
+MAX_STEPS = 4
 
 _FLEXIBLE, _RIGID, _YAW, _PITCH, _ANGLE, _LENGTH, _BASE = 1, 2, 4, 8, 16, 32, 64
 
@@ -74,6 +75,11 @@ def _axes(goal):
     return rotation[:, 0], rotation[:, 1], rotation[:, 2], goal[:3, 3].copy(), scales
 
 
+def _cross(a, b):
+    """Cross product of two 3-vectors (``np.cross`` costs ten times as much on one pair)."""
+    return np.array((a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]))
+
+
 def _normalized(vector):
     length = np.linalg.norm(vector)
     return vector / length if length > 1e-12 else vector
@@ -85,6 +91,8 @@ class PythonSimulator:
     def __init__(self):
         self.rules: dict[str, dict] = {}
         self.states: dict[str, _State] = {}
+        self.carry = 0.0  # time not simulated yet (less than a step)
+        self.last = None  # (names, worlds) of the last step
 
     def reset(self, rules):
         self.rules = dict(rules)
@@ -93,11 +101,21 @@ class PythonSimulator:
     def step(self, dt, frame):
         if dt > REINIT_GAP:
             self.states.clear()
-            return self._advance(frame, None)
-        count = max(1, ceil(dt / SUBSTEP - 1e-9))
-        sub = max(dt / count, _MIN_STEP)
-        for _ in range(count):
-            worlds = self._advance(frame, sub)
+            self.carry = 0.0
+            worlds = self._advance(frame, None)
+        else:
+            self.carry += dt
+            count = int((self.carry + 1e-9) // SUBSTEP)
+            self.carry = max(0.0, self.carry - count * SUBSTEP)
+            if count > MAX_STEPS:
+                count, self.carry = MAX_STEPS, 0.0
+            if count == 0:
+                if self.last is not None and self.last[0] == frame.names:
+                    return self.last[1]
+                count = 1
+            for _ in range(count):
+                worlds = self._advance(frame, SUBSTEP)
+        self.last = frame.names, worlds
         return worlds
 
     def _advance(self, frame, dt):
@@ -149,8 +167,8 @@ class PythonSimulator:
             if flags & _LENGTH:
                 state.tip_pos = base + length * tip_forward
                 state.tip_vel = state.tip_vel - (state.tip_vel @ tip_forward) * tip_forward
-            bone_left = _normalized(np.cross(up, tip_forward))
-            bone_up = np.cross(tip_forward, bone_left)
+            bone_left = _normalized(_cross(up, tip_forward))
+            bone_up = _cross(tip_forward, bone_left)
             bone[:3, :3] = np.column_stack((bone_left, bone_up, tip_forward)) * scales
             bone[:3, 3] = base
         if flags & _BASE:
@@ -211,8 +229,10 @@ SIMULATOR = PythonSimulator
 
 # The driver: the chains of a scene's Jiggle Bones panel simulated on its rig. Before a bone is
 # first written, its own pose (``matrix_basis``) is stored on it (:data:`BASIS_PROP`), so turning
-# Simulate off, or loading a file saved while simulating, puts it back. A basis that isn't the one
-# last written was posed by hand or keyed: it becomes the bone's goal (and what is put back).
+# Simulate off, undoing to before Simulate, or loading a file saved while simulating puts it back.
+# A pose channel (location, rotation, scale) that isn't what the simulation last wrote was changed
+# by the animation (the frame moved: taken as it is) or by hand (the change is applied to the goal,
+# so the jiggle offset on screen doesn't become part of the bone's own pose).
 
 #: Pose bone custom property: the bone's own ``matrix_basis`` (16 floats, row by row).
 BASIS_PROP = 'sio_jiggle_basis'
@@ -220,15 +240,19 @@ BASIS_PROP = 'sio_jiggle_basis'
 MAX_TICK = 0.25
 #: Tolerance when comparing a basis with the one last written (stored as 32-bit floats).
 _WRITTEN_TOLERANCE = 1e-5
+#: Chain row properties that don't change the simulation.
+_IGNORED_FIELDS = frozenset({'rna_type', 'name', 'preset', 'node_edited'})
 
 
 @dataclass
 class _Run:
-    """A scene's simulation: its rig, simulator, bones and what was written to them."""
-    rig: object
+    """A scene's simulation. The rig is kept by name: undo frees Blender's Python objects."""
+    rig_name: str
     simulator: object
     hlmv: object = None  # the compiled preview's jiggle flag before Simulate, None when there is none
     clock: float = 0.0
+    frame: float = 0.0  # scene frame at the last step: a change means the animation moved
+    key: object = None  # what the bones and rules were made from (:func:`_signature`)
     bones: list = field(default_factory=list)  # simulated, parents first
     goals: dict = field(default_factory=dict)  # bone -> goal basis (Matrix)
     written: dict = field(default_factory=dict)  # bone -> basis last written (Matrix)
@@ -236,6 +260,11 @@ class _Run:
 
 
 _runs: dict[str, _Run] = {}
+
+
+def _rig(run):
+    rig = bpy.data.objects.get(run.rig_name)
+    return rig if rig is not None and rig.type == 'ARMATURE' else None
 
 
 def _output(settings):
@@ -259,26 +288,52 @@ def _restore(pose_bone):
     del pose_bone[BASIS_PROP]
 
 
-def _restore_rig(rig, names=None):
+def _stored(pose_bone):
+    """The stored own pose of a bone, or None."""
+    stored = pose_bone.get(BASIS_PROP)
+    if stored is None:
+        return None
+    values = list(stored)
+    return Matrix([values[row * 4:row * 4 + 4] for row in range(4)])
+
+
+def _restore_rig(rig, keep=()):
+    """Put back the stored pose of every bone of ``rig`` but those in ``keep``."""
     for pose_bone in rig.pose.bones:
-        if (names is None or pose_bone.name in names) and BASIS_PROP in pose_bone:
+        if pose_bone.name not in keep and BASIS_PROP in pose_bone:
             _restore(pose_bone)
 
 
-def _rules(settings, run) -> dict:
+def _plain(value):
+    return value if isinstance(value, (str, int, float, bool)) else tuple(value)
+
+
+def _signature(settings, rig) -> tuple:
+    """What the simulated bones and their rules are made from: the chain rows, Scale, the rig's
+    bones (names, lengths) and which pose bones constraints drive."""
+    rows = tuple(tuple(_plain(getattr(row, prop.identifier)) for prop in row.bl_rna.properties
+                       if prop.identifier not in _IGNORED_FIELDS)
+                 for row in settings.jiggle_chains)
+    bones = tuple((bone.name, bone.length) for bone in rig.data.bones)
+    driven = tuple(pose_bone.name for pose_bone in rig.pose.bones
+                   if any(constraint.enabled and constraint.influence > 0 for constraint in pose_bone.constraints))
+    return rows, settings.model_scale, bones, driven
+
+
+def _rules(settings, run, rig) -> dict:
     """Bone -> engine rule of every chain bone the rig can simulate; counts the ones skipped
     because enabled constraints drive them."""
     rule_values = sourceio_module('source1.model_export.procedural_bones').jiggle_rule_values
     rules, run.skipped = {}, 0
     for row in settings.jiggle_chains:
-        if chain_problem(row, run.rig) is not None:
+        if chain_problem(row, rig) is not None:
             continue
         try:
-            recipes = chain_recipes(row, run.rig, settings.model_scale)
+            recipes = chain_recipes(row, rig, settings.model_scale)
         except ValueError:
             continue
         for recipe in recipes:
-            pose_bone = run.rig.pose.bones[recipe.bone]
+            pose_bone = rig.pose.bones[recipe.bone]
             if any(constraint.enabled and constraint.influence > 0 for constraint in pose_bone.constraints):
                 run.skipped += 1
             else:
@@ -286,22 +341,20 @@ def _rules(settings, run) -> dict:
     return rules
 
 
-def _update_bones(settings, run):
-    """Follow the panel: new bones get their pose stored, bones no longer simulated get it back."""
-    rules = _rules(settings, run)
-    bones = run.rig.data.bones
-    for name in [name for name in run.bones if name not in rules]:
-        pose_bone = run.rig.pose.bones.get(name)
-        if pose_bone is not None:
-            _restore(pose_bone)
-        run.goals.pop(name, None)
+def _update_bones(settings, run, rig):
+    """Follow the panel: new bones get their pose stored, every other bone of the rig carrying a
+    stored pose (dropped from a chain, renamed) gets it back."""
+    rules = _rules(settings, run, rig)
+    _restore_rig(rig, keep=rules)
+    for name in [name for name in run.goals if name not in rules]:
+        del run.goals[name]
         run.written.pop(name, None)
     for name in rules:
         if name not in run.goals:
-            pose_bone = run.rig.pose.bones[name]
+            pose_bone = rig.pose.bones[name]
             _store(pose_bone)
             run.goals[name] = pose_bone.matrix_basis.copy()
-    run.bones = sorted(rules, key=lambda name: len(bones[name].parent_recursive))
+    run.bones = sorted(rules, key=lambda name: len(rig.data.bones[name].parent_recursive))
     run.simulator.reset(rules)
 
 
@@ -310,12 +363,12 @@ def start(scene) -> None:
     settings = scene.sio_character
     if scene.name in _runs or settings.rig is None:
         return
-    run = _runs[scene.name] = _Run(settings.rig, SIMULATOR(), clock=time.monotonic())
+    run = _runs[scene.name] = _Run(settings.rig.name, SIMULATOR(), clock=time.monotonic(),
+                                   frame=scene.frame_current)
     output = _output(settings)
     if output is not None:
         run.hlmv = output.compiled_preview_jiggle
         output.compiled_preview_jiggle = False
-    _update_bones(settings, run)
     if not bpy.app.timers.is_registered(tick):
         bpy.app.timers.register(tick, first_interval=SUBSTEP)
 
@@ -324,8 +377,9 @@ def stop(scene) -> None:
     """Stop simulating: the bones get their own pose back, HLMV's jiggle flag its value."""
     run = _runs.pop(scene.name, None)
     if run is not None:
-        if run.rig.name in bpy.data.objects:
-            _restore_rig(run.rig, set(run.goals))
+        rig = _rig(run)
+        if rig is not None:
+            _restore_rig(rig)
         output = _output(scene.sio_character)
         if output is not None and run.hlmv is not None:
             output.compiled_preview_jiggle = run.hlmv
@@ -363,25 +417,45 @@ def _from_source(matrix, scale):
     return Matrix(result.tolist())
 
 
+def _follow(goal, written, basis, animated):
+    """The goal after the pose channels of ``basis`` that differ from ``written`` changed:
+    animated, as they are; by hand, by the same change."""
+    written_loc, written_rot, written_scale = written.decompose()
+    loc, rot, scale = basis.decompose()
+    goal_loc, goal_rot, goal_scale = goal.decompose()
+    if (loc - written_loc).length > _WRITTEN_TOLERANCE:
+        goal_loc = loc if animated else goal_loc + (loc - written_loc)
+    if rot.rotation_difference(written_rot).angle > _WRITTEN_TOLERANCE:
+        goal_rot = rot if animated else (rot @ written_rot.inverted()) @ goal_rot
+    if (scale - written_scale).length > _WRITTEN_TOLERANCE:
+        goal_scale = scale if animated else Vector(
+            g * (s / w if w else 1.0) for g, s, w in zip(goal_scale, scale, written_scale))
+    return Matrix.LocRotScale(goal_loc, goal_rot, goal_scale)
+
+
 def advance(scene, dt: float) -> None:
-    """One driver step of ``dt`` seconds: follow the panel, take hand-posed bones as goals,
-    simulate, write each bone's pose relative to its simulated parent."""
+    """One driver step of ``dt`` seconds: follow the panel and the rig, take posed or keyed
+    channels into the goals, simulate, write each bone's pose relative to its simulated parent."""
     run = _runs.get(scene.name)
     settings = scene.sio_character
     if run is None:
         return
-    if settings.rig is not run.rig:  # the rig changed in Model Setup
+    rig = _rig(run)
+    if rig is None or settings.rig is None or settings.rig.name != run.rig_name:  # the rig changed or went
         stop(scene)
         start(scene)
         return
-    rig = run.rig
     if rig.mode == 'EDIT':
         return
     output = _output(settings)
     if output is not None and output.compiled_preview_jiggle:
         run.hlmv = True  # turned on meanwhile: what to restore
         output.compiled_preview_jiggle = False
-    _update_bones(settings, run)
+    key = _signature(settings, rig)
+    if key != run.key:
+        _update_bones(settings, run, rig)
+        run.key = key
+    animated, run.frame = scene.frame_current != run.frame, scene.frame_current
     if not run.bones:
         return
     scale = settings.model_scale
@@ -392,7 +466,7 @@ def advance(scene, dt: float) -> None:
         pose_bone, bone = pose[name], rig.data.bones[name]
         written = run.written.get(name)
         if written is not None and not _close(pose_bone.matrix_basis, written):
-            run.goals[name] = pose_bone.matrix_basis.copy()  # posed by hand or keyed
+            run.goals[name] = _follow(run.goals[name], written, pose_bone.matrix_basis, animated)
             pose_bone[BASIS_PROP] = [value for row in run.goals[name] for value in row]
         parent = bone.parent
         rest = parent.matrix_local.inverted() @ bone.matrix_local if parent else bone.matrix_local
@@ -423,7 +497,8 @@ def tick():
         if scene is None:
             _runs.pop(name)
             continue
-        dt, run.clock = min(now - run.clock, MAX_TICK), now
+        gap, run.clock = now - run.clock, now
+        dt = gap if gap > REINIT_GAP else min(gap, MAX_TICK)  # a long stall re-initialises the bones
         try:
             advance(scene, dt)
         except Exception as exc:  # stop this scene rather than fail every tick
@@ -448,6 +523,29 @@ def load_pre(*_args):
 
 
 @persistent
+def undo_post(*_args):
+    """After undo or redo: Blender's Python objects were replaced, and the restored scene may have
+    Simulate off (its bones get their pose back) or on (the simulation picks the rig up again)."""
+    for name, run in list(_runs.items()):
+        scene, rig = bpy.data.scenes.get(name), _rig(run)
+        if scene is None or rig is None:
+            del _runs[name]
+        elif not scene.sio_character.jiggle_simulate:
+            _restore_rig(rig)
+            del _runs[name]
+        else:
+            run.goals = {bone: _stored(rig.pose.bones[bone]) or rig.pose.bones[bone].matrix_basis.copy()
+                         for bone in run.goals if bone in rig.pose.bones}
+            run.written = {bone: rig.pose.bones[bone].matrix_basis.copy() for bone in run.goals}
+            run.key = None
+    for scene in bpy.data.scenes:
+        if scene.sio_character.jiggle_simulate and scene.name not in _runs:
+            start(scene)  # redone back to Simulate on
+    if not _runs and bpy.app.timers.is_registered(tick):
+        bpy.app.timers.unregister(tick)
+
+
+@persistent
 def load_post(*_args):
     """After a file loads: a file saved while simulating gets its stored poses back."""
     for scene in bpy.data.scenes:
@@ -459,13 +557,17 @@ def load_post(*_args):
             _restore_rig(obj)
 
 
+_HANDLERS = ((bpy.app.handlers.load_pre, load_pre), (bpy.app.handlers.load_post, load_post),
+             (bpy.app.handlers.undo_post, undo_post), (bpy.app.handlers.redo_post, undo_post))
+
+
 def register():
-    bpy.app.handlers.load_pre.append(load_pre)
-    bpy.app.handlers.load_post.append(load_post)
+    for handlers, handler in _HANDLERS:
+        handlers.append(handler)
 
 
 def unregister():
     stop_all()
-    for handlers, handler in ((bpy.app.handlers.load_pre, load_pre), (bpy.app.handlers.load_post, load_post)):
+    for handlers, handler in _HANDLERS:
         if handler in handlers:
             handlers.remove(handler)

@@ -1,6 +1,7 @@
 """Jiggle simulation: the Python port of Source's jiggle bones, and the driver on the rig."""
 
 import math
+import time
 import unittest
 
 import bpy
@@ -146,6 +147,17 @@ class DriverTest(unittest.TestCase):
         for _ in range(round(seconds / STEP)):
             jiggle_sim.advance(self.scene, STEP)
 
+    def swing(self):
+        """Step once, jerk the rig sideways and step on: the chain is mid-swing afterwards."""
+        resting = self.bases()
+        self.advance(STEP)
+        self.rig.location.x += 0.5
+        bpy.context.view_layer.update()
+        self.advance(5 * STEP)
+        moved = max(np.abs(np.array(self.bone(name).matrix_basis) - np.array(basis)).max()
+                    for name, basis in resting.items())
+        self.assertGreater(moved, 1e-3, 'the chain should be swinging')
+
     def assert_bases(self, expected):
         for name, basis in expected.items():
             np.testing.assert_allclose(np.array(self.bone(name).matrix_basis), np.array(basis), atol=1e-5,
@@ -190,9 +202,7 @@ class DriverTest(unittest.TestCase):
     def test_removed_chain_restores_its_bones(self):
         before = self.bases()
         jiggle_sim.start(self.scene)
-        self.rig.location.x += 0.5
-        bpy.context.view_layer.update()
-        self.advance(5 * STEP)
+        self.swing()
         self.settings.jiggle_chains.remove(0)
         self.advance(STEP)
         self.assert_bases(before)
@@ -203,18 +213,14 @@ class DriverTest(unittest.TestCase):
         self.bone('hair.3').constraints.new('COPY_LOCATION').target = target
         before = self.bases()
         jiggle_sim.start(self.scene)
-        self.rig.location.x += 0.5
-        bpy.context.view_layer.update()
-        self.advance(5 * STEP)
+        self.swing()
         self.assertEqual(jiggle_sim.skipped(self.scene), 1)
         self.assert_bases({'hair.3': before['hair.3']})
 
     def test_load_restores_pose(self):
         before = self.bases()
         self.settings.jiggle_simulate = True
-        self.rig.location.x += 0.5
-        bpy.context.view_layer.update()
-        self.advance(5 * STEP)
+        self.swing()
         jiggle_sim.load_pre(None)
         self.assert_bases(before)
         self.assertFalse(self.settings.jiggle_simulate)
@@ -223,13 +229,104 @@ class DriverTest(unittest.TestCase):
         """A file saved mid-simulation holds jiggled poses and the stored ones: load_post restores them."""
         before = self.bases()
         jiggle_sim.start(self.scene)
-        self.rig.location.x += 0.5
-        bpy.context.view_layer.update()
-        self.advance(5 * STEP)
+        self.swing()
         jiggle_sim._runs.clear()  # what a reload leaves: the data, not the run
         jiggle_sim.load_post(None)
         self.assert_bases(before)
         self.assertFalse(any(jiggle_sim.BASIS_PROP in self.bone(name) for name in before))
+
+    def test_undo_while_simulating_keeps_running(self):
+        """Ctrl+Z frees the rig's Python object: the simulation finds it again and keeps going."""
+        before = self.bases()
+        self.settings.jiggle_simulate = True
+        self.advance(STEP)
+        bpy.ops.ed.undo_push(message='simulating')
+        self.row.side_stiffness = 40.0
+        bpy.ops.ed.undo_push(message='stiffness')
+        bpy.ops.ed.undo()
+        self.scene, self.rig = bpy.context.scene, bpy.data.objects['rig']
+        self.settings = self.scene.sio_character
+        self.assertTrue(self.settings.jiggle_simulate)
+        self.swing()  # no exception, still simulating
+        self.assertIn(self.scene.name, jiggle_sim._runs)
+        self.settings.jiggle_simulate = False
+        self.assert_bases(before)
+
+    def test_undo_back_to_before_simulate_restores(self):
+        before = self.bases()
+        bpy.ops.ed.undo_push(message='before')
+        self.settings.jiggle_simulate = True
+        self.swing()
+        bpy.ops.ed.undo_push(message='simulating')
+        bpy.ops.ed.undo()  # back to Simulate off
+        self.scene, self.rig = bpy.context.scene, bpy.data.objects['rig']
+        self.assertFalse(self.scene.sio_character.jiggle_simulate)
+        self.assertNotIn(self.scene.name, jiggle_sim._runs)
+        self.assert_bases(before)
+
+    def test_hand_rotation_moves_the_goal_by_the_users_change(self):
+        """With gravity sagging the chain, a 5 degree turn by hand turns the stored pose by 5 degrees."""
+        jiggle_presets.apply_preset(self.row, 'hair')  # weight 20: the chain sags
+        before = self.bases()
+        jiggle_sim.start(self.scene)
+        self.advance(3.0)
+        turn = Matrix.Rotation(math.radians(5), 4, 'X')
+        hair = self.bone('hair.1')
+        hair.matrix_basis = turn @ hair.matrix_basis
+        self.advance(STEP)
+        jiggle_sim.stop(self.scene)
+        np.testing.assert_allclose(np.array(hair.matrix_basis), np.array(turn @ before['hair.1']), atol=1e-4)
+
+    def test_keyed_rotation_leaves_location_alone(self):
+        """Keys on rotation only: the bounce moves the location, which mustn't become the bone's own."""
+        breast = test_jiggle.JiggleTest.add(self, 'breast.L')
+        jiggle_presets.apply_preset(breast, 'breasts')
+        bone = self.bone('breast.L')
+        bone.rotation_mode = 'XYZ'
+        for frame, degrees in ((1, 0.0), (20, 30.0)):
+            bone.rotation_euler = (math.radians(degrees), 0.0, 0.0)
+            bone.keyframe_insert('rotation_euler', frame=frame)
+        self.scene.frame_set(1)
+        jiggle_sim.start(self.scene)
+        for frame in range(1, 21):
+            self.rig.location.z += 0.05  # the rig keeps rising: the base lags below
+            self.scene.frame_set(frame)
+            self.advance(2 * STEP)
+        jiggle_sim.stop(self.scene)
+        np.testing.assert_allclose(tuple(bone.location), (0.0, 0.0, 0.0), atol=1e-5)
+        self.assertAlmostEqual(math.degrees(bone.rotation_euler.x), 30.0, places=3)
+
+    def test_renamed_start_bone_gets_its_pose_back(self):
+        before = self.bases()
+        jiggle_sim.start(self.scene)
+        self.swing()
+        bpy.context.view_layer.objects.active = self.rig
+        bpy.ops.object.mode_set(mode='EDIT')
+        self.rig.data.edit_bones['hair.1'].name = 'strand'
+        bpy.ops.object.mode_set(mode='OBJECT')
+        self.advance(STEP)  # the row's start bone is gone: its bones aren't simulated any more
+        strand = self.bone('strand')
+        np.testing.assert_allclose(np.array(strand.matrix_basis), np.array(before['hair.1']), atol=1e-5)
+        self.assertNotIn(jiggle_sim.BASIS_PROP, strand)
+
+    def test_stall_reinitialises(self):
+        """After a long hitch the chain restarts at its pose instead of carrying on its swing."""
+        before = self.bases()
+        self.settings.jiggle_simulate = True
+        self.swing()
+        jiggle_sim._runs[self.scene.name].clock = time.monotonic() - 1.0
+        jiggle_sim.tick()
+        self.assert_bases(before)
+
+    def test_slow_steps_do_not_spiral(self):
+        """One tick never simulates more than MAX_STEPS sub-steps, however late it is."""
+        jiggle_sim.start(self.scene)
+        simulator = jiggle_sim._runs[self.scene.name].simulator
+        calls = []
+        original = simulator._advance
+        simulator._advance = lambda frame, dt: calls.append(dt) or original(frame, dt)
+        jiggle_sim.advance(self.scene, 0.4)  # under the re-initialise gap, far over the budget
+        self.assertLessEqual(len(calls), jiggle_sim.MAX_STEPS)
 
     def test_toggle_property_starts_and_stops(self):
         self.settings.jiggle_simulate = True
