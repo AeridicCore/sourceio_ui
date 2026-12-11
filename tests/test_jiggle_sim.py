@@ -334,6 +334,19 @@ class DriverTest(unittest.TestCase):
         jiggle_sim.tick()
         self.assert_bases(before)
 
+    def test_chain_droops_along_its_length(self):
+        """The tail lies along world -Y with its bones' Z up: jiggling along the bone, its weight pulls the bone's
+        length (+Y) down; jiggling along Z (Source's axis, unturned) it would stand still."""
+        row = test_jiggle.JiggleTest.add(self, 'tail.1')
+        row.motion, row.weight, row.use_bend_limit = 'SPRING', 200.0, False
+        row.side_stiffness = row.updown_stiffness = 0.0
+        row.side_damping = row.updown_damping = 5.0
+        jiggle_sim.start(self.scene)
+        self.advance(1.0)
+        bpy.context.view_layer.update()
+        length_axis = (self.rig.matrix_world @ self.bone('tail.1').matrix).col[1]
+        self.assertLess(length_axis.z, -0.3)
+
     def test_toggle_property_starts_and_stops(self):
         self.settings.jiggle_simulate = True
         self.assertTrue(bpy.app.timers.is_registered(jiggle_sim.tick))

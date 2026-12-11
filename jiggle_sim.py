@@ -318,6 +318,9 @@ def advance(scene, dt: float) -> None:
     scale = settings.model_scale
     pose = rig.pose.bones
     index = {name: i for i, name in enumerate(run.bones)}
+    # Chains are exported along the bone: every simulated bone jiggles in its turned frame, as in the model
+    turn = sourceio_module('source1.model_export.procedural_bones').JIGGLE_ALONG_BONE
+    unturn = np.linalg.inv(turn)
     parents, local, anchor = [], [], []
     for name in run.bones:
         pose_bone, bone = pose[name], rig.data.bones[name]
@@ -328,11 +331,11 @@ def advance(scene, dt: float) -> None:
         parent = bone.parent
         rest = parent.matrix_local.inverted() @ bone.matrix_local if parent else bone.matrix_local
         parents.append(index.get(parent.name, -1) if parent else -1)
-        local.append(_to_source(rest @ run.goals[name], scale))
+        local.append((unturn if parents[-1] >= 0 else np.eye(4)) @ _to_source(rest @ run.goals[name], scale) @ turn)
         world = rig.matrix_world @ pose[parent.name].matrix if parent else rig.matrix_world
         anchor.append(_to_source(world, scale))
     frame = Frame(tuple(run.bones), tuple(parents), np.stack(local), np.stack(anchor))
-    worlds = run.simulator.step(dt, frame)
+    worlds = run.simulator.step(dt, frame) @ unturn  # back to the Blender bones' frames
     for i, name in enumerate(run.bones):
         bone = rig.data.bones[name]
         parent_world = worlds[parents[i]] if parents[i] >= 0 else frame.anchor[i]

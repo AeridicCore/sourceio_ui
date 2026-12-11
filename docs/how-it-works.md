@@ -578,11 +578,12 @@ the one exception is up/down bounce at 30 fps or lower in a chain flipping past
 - A bone pointing almost straight away from its target (cl_jiggle_bone_sanity)
   and any gap over 0.5 s restart it at its pose.
 
-As in the engine, the bone's local Z is its forward axis (the tip is at base +
-length · Z), and gravity pulls along world −Z. SourceIO exports joints with
-Blender's rest frames, so a chain swings around its bones' Z axes in SFM too. A
-slider edit reaches the running simulation (the swing carries on); adding or
-removing bones restarts the chains at their pose.
+The solver jiggles a bone along its frame's +Z (the tip at base + length · Z),
+with gravity along world −Z. Simulate gives it each chain bone's turned frame
+(`rest @ JIGGLE_ALONG_BONE`, as exported), so the tip runs along the Blender
+bone, and turns the results back before writing the pose. A slider edit reaches
+the running simulation (the swing carries on); adding or removing bones restarts
+the chains at their pose.
 
 Each bone's own pose is stored on it (`sio_jiggle_basis`) before it's first
 written, as the target it springs toward. When a bone's simulation ends (Simulate
