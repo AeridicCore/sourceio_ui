@@ -41,11 +41,14 @@ def sourceio_available() -> bool:
 def sourceio_current() -> bool:
     """The installed SourceIO has what Build relies on: the eye position patch (86b0440,
     ``ModelRecipe.eye_range``, with 9b9a0ac's eyeballs and eye controllers and 44e2cf0's muted
-    shape keys) and the generated-texture nodes (87bdbc42: Solid Color, Color Ramp, Phong Warp)."""
+    shape keys), the generated-texture nodes (87bdbc42: Solid Color, Color Ramp, Phong Warp) and
+    the previews' ambient occlusion toggle (55450520)."""
     module = sourceio_module('source1.model_export.prop_qc')
     recipe = getattr(module, 'ModelRecipe', None)
+    output = bpy.types.Node.bl_rna_get_subclass_py('SourceIOPropModelNode')
     return ('eye_range' in getattr(recipe, '__dataclass_fields__', {})
-            and bpy.types.Node.bl_rna_get_subclass_py('SourceIOPhongWarpNode') is not None)
+            and bpy.types.Node.bl_rna_get_subclass_py('SourceIOPhongWarpNode') is not None
+            and output is not None and 'compiled_preview_ambient_occlusion' in output.bl_rna.properties)
 
 
 def flex_controller_count(settings, plan) -> int:
@@ -897,8 +900,9 @@ def build_tree(scene):
     settings.tree = tree
     with _updates_paused(tree):
         tree[chains.TREE_TAG] = 1  # its material nodes are tagged
-        output = _node(tree, 'SourceIOPropModelNode', (1500, 0),
-                       name=OUTPUT_NODE_NAME, geometry_format='DMX')
+        # SFM's SSAO on in the compiled previews; weights fitted on 128 sampled poses (SourceIO: 24).
+        output = _node(tree, 'SourceIOPropModelNode', (1500, 0), name=OUTPUT_NODE_NAME, geometry_format='DMX',
+                       compiled_preview_ambient_occlusion=True, fit_weight_poses=128)
         if settings.bone_table is not None:
             renames = _node(tree, 'SourceIOBoneRenameNode', (1200, -500), table=settings.bone_table)
             tree.links.new(renames.outputs['Bone names'], output.inputs['Bone names'])

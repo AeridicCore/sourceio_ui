@@ -90,6 +90,11 @@ class BuildTest(unittest.TestCase):
         with self.assertRaisesRegex(PlanError, 'body_female and Body.female|Body.female and body_female'):
             build_tree(self.scene)
 
+    def test_output_previews_ambient_occlusion_and_fits_weights_on_128_poses(self):
+        output = build_tree(self.scene).nodes[OUTPUT_NODE_NAME]
+        self.assertTrue(output.compiled_preview_ambient_occlusion)  # SFM's SSAO in the HLMV/GPU previews
+        self.assertEqual(output.fit_weight_poses, 128)
+
     def test_solid_texture(self):
         tree = build_tree(self.scene)
         vmt = next(n for n in tree.nodes if getattr(n, 'mat', None)

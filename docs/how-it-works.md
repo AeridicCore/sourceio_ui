@@ -508,7 +508,10 @@ bone rename table, e.g. ReVAmped's `bip_ify.qci` (`DEF-forearm.R.001` →
 
 ### Build
 
-- **Build Nodes** creates (or replaces) the generated node tree.
+- **Build Nodes** creates (or replaces) the generated node tree. Its model output
+  starts with *Ambient occlusion* on (SFM's SSAO in SourceIO's HLMV and GPU previews of
+  the compiled model; needs SourceIO master ≥ 55450520) and *Fit weight poses* 128
+  (SourceIO's default is 24). Neither has a panel field: change them on the node.
 - **Open Node Tree** shows it in a node editor.
 - **Preview**, **Export** and **Compile** run SourceIO on it with the current
   settings.
