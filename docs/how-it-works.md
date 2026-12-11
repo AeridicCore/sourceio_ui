@@ -572,7 +572,7 @@ return the jiggled bones.
 
 - **Build Nodes** creates (or replaces) the generated node tree. Its model output
   starts with *Ambient occlusion* on (SFM's SSAO in SourceIO's HLMV and GPU previews of
-  the compiled model; needs SourceIO master ≥ 55450520) and *Fit weight poses* 128
+  the compiled model) and *Fit weight poses* 128
   (SourceIO's default is 24). Neither has a panel field: change them on the node.
 - Exported meshes parented to or deformed by an armature other than Model Setup's Rig
   (`build.other_armatures`: a Rigify control rig whose game copy is the Rig) export with

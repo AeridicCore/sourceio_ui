@@ -251,7 +251,7 @@ class _Run:
     """A scene's simulation. The rig is kept by name: undo frees Blender's Python objects."""
     rig_name: str
     simulator: object
-    hlmv: object = None  # the compiled preview's jiggle flag before Simulate, None when there is none
+    native: object = None  # SourceIO's "Jiggle the rig" before Simulate, None when there is no output
     clock: float = 0.0
     frame: float = 0.0  # scene frame at the last step: a change means the animation moved
     key: object = None  # what the bones and rules were made from (:func:`_signature`)
@@ -360,23 +360,23 @@ def start(scene) -> None:
     run = _runs[scene.name] = _Run(settings.rig.name, SIMULATOR(), clock=time.monotonic(),
                                    frame=scene.frame_current)
     output = _output(settings)
-    if output is not None:
-        run.hlmv = output.compiled_preview_jiggle
-        output.compiled_preview_jiggle = False
+    if output is not None:  # SourceIO's own rig jiggle would write the same bones
+        run.native = output.simulate_rig_jiggle
+        output.simulate_rig_jiggle = False
     if not bpy.app.timers.is_registered(tick):
         bpy.app.timers.register(tick, first_interval=SUBSTEP)
 
 
 def stop(scene) -> None:
-    """Stop simulating: the bones go to the rest pose, HLMV's jiggle flag gets its value back."""
+    """Stop simulating: the bones go to the rest pose, SourceIO's "Jiggle the rig" gets its value back."""
     run = _runs.pop(scene.name, None)
     if run is not None:
         rig = _rig(run)
         if rig is not None:
             _rest_rig(rig, also=run.goals)
         output = _output(scene.sio_character)
-        if output is not None and run.hlmv is not None:
-            output.compiled_preview_jiggle = run.hlmv
+        if output is not None and run.native is not None:
+            output.simulate_rig_jiggle = run.native
     if not _runs and bpy.app.timers.is_registered(tick):
         bpy.app.timers.unregister(tick)
 
@@ -442,9 +442,9 @@ def advance(scene, dt: float) -> None:
     if rig.mode == 'EDIT':
         return
     output = _output(settings)
-    if output is not None and output.compiled_preview_jiggle:
-        run.hlmv = True  # turned on meanwhile: what to restore
-        output.compiled_preview_jiggle = False
+    if output is not None and output.simulate_rig_jiggle:
+        run.native = True  # turned on meanwhile: what to restore
+        output.simulate_rig_jiggle = False
     key = _signature(settings, rig)
     if key != run.key:
         _update_bones(settings, run, rig)

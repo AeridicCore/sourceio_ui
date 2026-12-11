@@ -338,8 +338,8 @@ class DriverTest(unittest.TestCase):
         self.assertFalse(bpy.app.timers.is_registered(jiggle_sim.tick))
 
 
-class DriverHlmvTest(unittest.TestCase):
-    """HLMV's own jiggle on SourceIO's compiled preview stays off while the rig simulates."""
+class DriverNativeTest(unittest.TestCase):
+    """SourceIO's own "Jiggle the rig" on the model output stays off while Simulate runs."""
     add = test_jiggle.JiggleTest.add
 
     def setUp(self):
@@ -350,15 +350,15 @@ class DriverHlmvTest(unittest.TestCase):
         jiggle_sim.stop_all()
         test_build.BuildTest.tearDown(self)
 
-    def test_hlmv_flag_off_while_simulating(self):
-        self.output.compiled_preview_jiggle = True
+    def test_native_rig_jiggle_off_while_simulating(self):
+        self.output.simulate_rig_jiggle = True
         jiggle_sim.start(self.scene)
-        self.assertFalse(self.output.compiled_preview_jiggle)
-        self.output.compiled_preview_jiggle = True
+        self.assertFalse(self.output.simulate_rig_jiggle)
+        self.output.simulate_rig_jiggle = True
         jiggle_sim.advance(self.scene, STEP)
-        self.assertFalse(self.output.compiled_preview_jiggle)
+        self.assertFalse(self.output.simulate_rig_jiggle)
         jiggle_sim.stop(self.scene)
-        self.assertTrue(self.output.compiled_preview_jiggle)
+        self.assertTrue(self.output.simulate_rig_jiggle)
 
 
 if __name__ == '__main__':
