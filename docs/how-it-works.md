@@ -179,7 +179,7 @@ written only when changed from 1 and black; with its checkbox off (on by default
 the VMT gets `$ambientocclusion 0` and no tint. They're SFM VertexLitGeneric's own
 (stdshader_dx9: "Amount of screen space ambient occlusion to use (0..1
 range)", "Ambient occlusion tint"); `$AmbientOcclColor` is EyeRefract's. Needs
-SourceIO's VertexLitGeneric node with both (`Code\sourceio_ambient_occlusion.diff`,
+SourceIO's VertexLitGeneric node with both (`Code\sourceio_fingerprint_ambient_occlusion.diff`,
 not upstream yet); the HLMV and numpy spheres don't show SSAO. The panel holds the VMT values
 themselves. They are set from the material once, when the row is first scanned
 (or built, for rows from before), and stay the user's afterwards; the refresh
