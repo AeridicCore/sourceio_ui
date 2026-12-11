@@ -1099,11 +1099,11 @@ class SCB_PT_procedural(_Panel, bpy.types.Panel):
 
 
 def _pair(layout, row, label, names):
-    """``label`` and two values side by side (Side, Up/Down)."""
+    """``label`` and two values side by side: about the bone's Z (sideways), about its X (up/down)."""
     split = layout.split(factor=0.35)
     split.label(text=label)
     pair = split.row(align=True)
-    for name, text in zip(names, ('Side', 'Up/Down')):
+    for name, text in zip(names, ('Around Z', 'Around X')):
         pair.prop(row, name, text=text)
 
 
@@ -1186,8 +1186,8 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         if panel is not None:
             panel.active = swings
             _limit(panel, row, 'bend_limit', 'Bend Limit')
-            _limit(panel, row, 'side_limit', 'Side')
-            _limit(panel, row, 'updown_limit', 'Up/Down')
+            _limit(panel, row, 'side_limit', 'Around Z')
+            _limit(panel, row, 'updown_limit', 'Around X')
             _pair(panel, row, 'Friction', ('side_friction', 'updown_friction'))
             _pair(panel, row, 'Bounciness', ('side_bounciness', 'updown_bounciness'))
         header, panel = layout.panel('sio_jiggle_stretch', default_closed=True)
@@ -1205,7 +1205,7 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
             for name, text in (('bounce_stiffness', 'Stiffness'), ('bounce_damping', 'Damping'),
                                ('bounce_mass', 'Mass')):
                 panel.prop(row, name, text=text)
-            for side in ('left', 'up', 'forward'):
+            for side in ('left', 'forward', 'up'):  # the bone's X, Y (along it) and Z
                 line = panel.split(factor=0.65, align=True)
                 line.prop(row, f'bounce_range_{side}')
                 line.prop(row, f'bounce_friction_{side}', text='Friction')
@@ -1410,7 +1410,7 @@ class SCB_PT_build(_Panel, bpy.types.Panel):
             layout.label(text='Enable the SourceIO add-on first', icon='ERROR')
             return
         if not sourceio_current():
-            layout.label(text='Update SourceIO (needs master 8f1afa5e or newer)', icon='ERROR')
+            layout.label(text='Update SourceIO (needs jiggle bones along the bone)', icon='ERROR')
             return
         layout.operator('sio_character.build', icon='NODETREE')
         text, icon = build_note(settings)

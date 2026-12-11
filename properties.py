@@ -422,11 +422,16 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
                ('OFF', 'Off', 'The bone itself doesn\'t swing; Bounce moves its root (start bone only)')))
     bounce: BoolProperty(name='Bounce', description='The root of the start bone moves on a spring '
                          'of its own (has_base_spring)')
-    side_stiffness: _spring('Side Stiffness', 'How hard the bone springs back sideways (yaw_stiffness)')
-    updown_stiffness: _spring('Up/Down Stiffness', 'How hard the bone springs back up and down '
-                              '(pitch_stiffness)')
-    side_damping: _spring('Side Damping', 'How fast sideways swinging dies down (yaw_damping)', 0.0)
-    updown_damping: _spring('Up/Down Damping', 'How fast up and down swinging dies down (pitch_damping)', 0.0)
+    # The swing about the bone's Z (sideways, toward its X) is the engine's yaw, about its X (toward its Z) the
+    # pitch: chains are exported along the bone (jiggle.py _bone_settings has the signs).
+    side_stiffness: _spring('Stiffness Around Z', "How hard the bone springs back from swinging around its Z "
+                            "axis, toward its X (yaw_stiffness)")
+    updown_stiffness: _spring('Stiffness Around X', "How hard the bone springs back from swinging around its X "
+                              "axis, toward its Z (pitch_stiffness)")
+    side_damping: _spring('Damping Around Z', "How fast swinging around the bone's Z axis dies down "
+                          '(yaw_damping)', 0.0)
+    updown_damping: _spring('Damping Around X', "How fast swinging around the bone's X axis dies down "
+                            '(pitch_damping)', 0.0)
     weight: FloatProperty(name='Weight', min=0.0, soft_max=200.0,
                           description='How much gravity pulls the tip down. Spring only: SFM ignores it '
                                       'on Swing bones (tip_mass)')
@@ -436,22 +441,23 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     use_bend_limit: BoolProperty(name='Bend Limit', description='Limit how far the bone may bend')
     bend_limit: FloatProperty(name='Bend Limit', default=45.0, min=0.0, max=180.0,
                               description='Largest bend from the animated pose, in degrees (angle_constraint)')
-    use_side_limit: BoolProperty(name='Side Limit', description='Limit the sideways swing')
-    side_limit: _range('Side Limit', 'Sideways swing range in degrees (yaw_constraint)', (-30.0, 30.0))
-    use_updown_limit: BoolProperty(name='Up/Down Limit', description='Limit the up and down swing')
-    updown_limit: _range('Up/Down Limit', 'Up and down swing range in degrees (pitch_constraint)',
-                         (-30.0, 30.0))
-    side_friction: FloatProperty(name='Side Friction', min=0.0,
-                                 description='Slows a Spring bone sliding along the side limits; no effect '
+    use_side_limit: BoolProperty(name='Limit Around Z', description="Limit the swing around the bone's Z axis")
+    side_limit: _range('Limit Around Z', "How far the bone may turn around its Z axis, in degrees, as Blender "
+                       "rotates it (yaw_constraint)", (-30.0, 30.0))
+    use_updown_limit: BoolProperty(name='Limit Around X', description="Limit the swing around the bone's X axis")
+    updown_limit: _range('Limit Around X', "How far the bone may turn around its X axis, in degrees, as Blender "
+                         "rotates it (pitch_constraint)", (-30.0, 30.0))
+    side_friction: FloatProperty(name='Friction Around Z', min=0.0,
+                                 description='Slows a Spring bone sliding along its Around Z limits; no effect '
                                              'on Swing bones (yaw_friction)')
-    updown_friction: FloatProperty(name='Up/Down Friction', min=0.0,
-                                   description='At the up/down limits SFM only slows stretching along the '
+    updown_friction: FloatProperty(name='Friction Around X', min=0.0,
+                                   description='At the Around X limits SFM only slows stretching along the '
                                                'bone (needs Stretch; pitch_friction)')
-    side_bounciness: FloatProperty(name='Side Bounciness', min=0.0,
+    side_bounciness: FloatProperty(name='Bounciness Around Z', min=0.0,
                                    description='No effect in SFM: its engine multiplies it by zero '
                                                '(yaw_bounce)')
-    updown_bounciness: FloatProperty(name='Up/Down Bounciness', min=0.0,
-                                     description='How much a Spring bone bounces off the up/down limits '
+    updown_bounciness: FloatProperty(name='Bounciness Around X', min=0.0,
+                                     description='How much a Spring bone bounces off its Around X limits '
                                                  '(pitch_bounce)')
     allow_stretch: BoolProperty(name='Allow Stretch', description='The bone may stretch and squash along '
                                 'its length (allow_length_flex)')
@@ -462,19 +468,18 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     bounce_damping: _spring('Bounce Damping', 'How fast the bounce dies down (has_base_spring damping)', 0.0)
     bounce_mass: FloatProperty(name='Bounce Mass', min=0.0, soft_max=200.0,
                                description='How much gravity pulls the root down (base_mass)')
-    bounce_range_left: _range('Left Range', 'How far the root may move left and right, in Source '
+    bounce_range_left: _range('X Range', "How far the root may move along the bone's X axis, in Source "
                               'units (left_constraint)', (-100.0, 100.0))
-    bounce_range_up: _range('Up Range', 'How far the root may move up and down, in Source units '
+    bounce_range_up: _range('Z Range', "How far the root may move along the bone's Z axis, in Source units "
                             '(up_constraint)', (-100.0, 100.0))
-    bounce_range_forward: _range('Forward Range', 'How far the root may move forward and back, in '
-                                 'Source units (forward_constraint)', (-100.0, 100.0))
-    bounce_friction_left: FloatProperty(name='Left Friction', min=0.0,
-                                        description='Slows the root at the left/right range (left_friction)')
-    bounce_friction_up: FloatProperty(name='Up Friction', min=0.0,
-                                      description='Slows the root at the up/down range (up_friction)')
-    bounce_friction_forward: FloatProperty(name='Forward Friction', min=0.0,
-                                           description='Slows the root at the forward/back range '
-                                                       '(forward_friction)')
+    bounce_range_forward: _range('Y Range', "How far the root may move along the bone's Y axis (its length), "
+                                 'in Source units (forward_constraint)', (-100.0, 100.0))
+    bounce_friction_left: FloatProperty(name='X Friction', min=0.0,
+                                        description='Slows the root at the X range (left_friction)')
+    bounce_friction_up: FloatProperty(name='Z Friction', min=0.0,
+                                      description='Slows the root at the Z range (up_friction)')
+    bounce_friction_forward: FloatProperty(name='Y Friction', min=0.0,
+                                           description='Slows the root at the Y range (forward_friction)')
     # Its nodes were edited in the graph: the sync leaves them until Reset to Panel or Build Nodes.
     node_edited: BoolProperty(options={'HIDDEN'})
 

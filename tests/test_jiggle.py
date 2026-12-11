@@ -109,11 +109,29 @@ class JiggleTest(unittest.TestCase):
         row.side_limit = (30.0, -30.0)
         self.assertIsNone(jiggle.chain_problem(row, self.rig))  # not ticked: not written
         row.use_side_limit = True
-        self.assertIn('Side Limit', jiggle.chain_problem(row, self.rig))
+        self.assertIn('Around Z Limit', jiggle.chain_problem(row, self.rig))
         row.motion, row.bounce = 'OFF', True
         self.assertIsNone(jiggle.chain_problem(row, self.rig))  # limits aren't written without motion
         row.bounce_range_up = (2.0, -2.0)
-        self.assertIn('Up Range', jiggle.chain_problem(row, self.rig))
+        self.assertIn('Z Range', jiggle.chain_problem(row, self.rig))
+
+    def test_recipes_are_along_the_bone(self):
+        self.assertTrue(all(recipe.along_bone for recipe in self.recipes(self.add('hair.1'))))
+
+    def test_limits_convert_to_engine_signs(self):
+        """The panel's ranges are Blender bone rotations (about Z, about X) and offsets (X, Y, Z); along the bone
+        the engine's yaw is minus the turn about Z, its pitch minus the turn about X, its up minus Z."""
+        row = self.add('breast.L')
+        row.use_side_limit, row.side_limit = True, (-10.0, 30.0)
+        row.use_updown_limit, row.updown_limit = True, (-5.0, 20.0)
+        row.bounce = True
+        row.bounce_range_left, row.bounce_range_up, row.bounce_range_forward = (-1.0, 2.0), (-1.0, 3.0), (-4.0, 5.0)
+        recipe = self.recipes(row)[0]
+        self.assertEqual(recipe.yaw_constraint, (-30.0, 10.0))
+        self.assertEqual(recipe.pitch_constraint, (-20.0, 5.0))
+        self.assertEqual(recipe.base_left_constraint, (-1.0, 2.0))
+        self.assertEqual(recipe.base_up_constraint, (-3.0, 1.0))
+        self.assertEqual(recipe.base_forward_constraint, (-4.0, 5.0))
 
     def test_every_preset_makes_valid_recipes(self):
         for key in jiggle_presets.PRESETS:
@@ -164,6 +182,11 @@ class JiggleBuildTest(unittest.TestCase):
         expected = [*jiggle.chain_recipes(self.hair, self.rig, self.settings.model_scale),
                     *jiggle.chain_recipes(self.breast, self.rig, self.settings.model_scale)]
         self.assertEqual(sorted(map(key, graph_jiggles(tree.nodes[OUTPUT_NODE_NAME]))), sorted(map(key, expected)))
+
+    def test_build_marks_nodes_along_the_bone(self):
+        nodes = self.jiggle_nodes(build_tree(self.scene))
+        self.assertTrue(nodes)
+        self.assertTrue(all(node.along_bone for node in nodes))
 
     def test_build_refuses_off_without_bounce(self):
         self.breast.bounce = False

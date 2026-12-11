@@ -297,23 +297,28 @@ means it's in use).
 Optional. Makes hair, ears, tails, cloth or breasts swing and bounce in SFM on
 their own. Pick the first bone of a chain and a preset; every bone below it
 jiggles too, down to the first bone with more than one child (a split). The
-panel starts closed; click its title to open it.
+panel starts closed; click its title to open it. The bones jiggle along their
+length as Blender draws them: SourceIO exports them turned so Source's jiggle
+axis runs along the bone (needs the SourceIO build with "Along the bone" on
+its Jiggle bone node), and nothing else in the skeleton changes. A Procedural
+Bones helper can't use a jiggle bone (or a bone under one) as its control or
+parent.
 
 | Control | What it does |
 |---|---|
 | **Simulate** | Jiggles the chains on the rig live with SFM's own jiggle code, while you pose, play the animation or move the rig. It reads the panel directly, so every change shows at once, with no Build or compile. Turning it off puts the simulated bones in their rest pose. Bones driven by constraints aren't simulated (the panel says how many). |
 | **+** / **−** | Add a chain starting at the bone selected in Pose Mode (with the Hair preset) / remove the selected chain. |
-| **Auto-Mirror** (mirror icon under **+** / **−**) | On by default. Every change to a chain on a `.L` or `.R` bone (values, presets, pastes) is copied onto the opposite side's chain, which is added if it doesn't exist yet. Side-to-side limits and the bounce's left range are mirrored; the rest is copied as is. |
+| **Auto-Mirror** (mirror icon under **+** / **−**) | On by default. Every change to a chain on a `.L` or `.R` bone (values, presets, pastes) is copied onto the opposite side's chain, which is added if it doesn't exist yet. The Around Z limit and the bounce's X range are mirrored; the rest is copied as is. |
 | Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
 | Copy / Paste (beside **Preset**) | Copy the selected chain's values, then select another chain and paste them (its start bone stays). In Pose Mode, Paste also reaches every chain with a selected bone. |
 | Reset to Preset (under the list, right) | Put every value of the selected chain back to the preset it last had. |
 | The line below | Which bones jiggle, and where the chain stopped at a split. Selecting a chain's bone in the viewport selects its chain here. |
 | **Spring / Swing / Off** | Spring: the bone swings and springs back to its pose. Swing: the tip stays where it is and the bone turns to follow it, held only by its limits (SFM gives it no weight and no swing). Off: only Bounce moves it. |
 | **Bounce** | The root of the chain's first bone bounces on a spring of its own (breasts, bellies). |
-| **Stiffness**, **Damping** | How hard the bone springs back, and how fast the swinging dies down, sideways and up/down. |
+| **Stiffness**, **Damping** | How hard the bone springs back, and how fast the swinging dies down: Around Z swings it toward its X axis, Around X toward its Z axis (the bone's own axes, as Blender shows them). |
 | **Weight** | How much gravity pulls the tip down (Spring only; SFM ignores it on Swing). |
 | **Looser Tip** | The chain gets softer toward its end (0: every bone alike). |
-| **Limits**, **Stretch**, **Bounce** (drop-downs) | How far it may bend or swing, whether it may stretch, and the bounce settings. |
+| **Limits**, **Stretch**, **Bounce** (drop-downs) | How far it may bend or turn around its Z and X axes (in degrees, as Blender rotates the bone), whether it may stretch, and the bounce settings (how far its root may move along its X, Y and Z). |
 
 Each control's tooltip names the QC setting it writes. With **Preview
 Compiled Model** on in SourceIO, changes show on the compiled model as you

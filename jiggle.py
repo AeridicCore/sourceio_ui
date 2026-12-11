@@ -60,19 +60,28 @@ def chain_problem(row, rig) -> str | None:
         return 'Motion Off needs Bounce, or nothing jiggles'
     ranges = []  # the ones written: the limits need motion, the bounce ranges Bounce
     if row.motion != 'OFF':
-        ranges += [('Side Limit', row.use_side_limit, row.side_limit),
-                   ('Up/Down Limit', row.use_updown_limit, row.updown_limit)]
+        ranges += [('Around Z Limit', row.use_side_limit, row.side_limit),
+                   ('Around X Limit', row.use_updown_limit, row.updown_limit)]
     if row.bounce:
-        ranges += [(f'{side.title()} Range', True, getattr(row, f'bounce_range_{side}'))
-                   for side in ('left', 'up', 'forward')]
+        ranges += [(f'{axis} Range', True, getattr(row, f'bounce_range_{side}'))
+                   for axis, side in (('X', 'left'), ('Y', 'forward'), ('Z', 'up'))]
     for label, used, (low, high) in ranges:
         if used and low > high:
             return f'{label}: its minimum is above its maximum'
     return None
 
 
+def _turned_range(values) -> tuple:
+    """A Blender-axis range ``(a, b)`` whose engine axis is the opposite one: ``(-b, -a)``."""
+    low, high = values
+    return -high, -low
+
+
 def _bone_settings(row, index: int, count: int) -> dict:
-    """The recipe fields of bone ``index`` of ``count`` (start bone: 0), besides the bone and length."""
+    """The recipe fields of bone ``index`` of ``count`` (start bone: 0), besides the bone and length.
+    The chain is exported along the bone (SourceIO's JIGGLE_ALONG_BONE: engine left = bone +X, up = bone -Z,
+    forward = bone +Y), and the panel's ranges are in the Blender bone's axes: a turn about Z (Side) toward +X is
+    the engine's yaw toward -X, a turn about X (Up/Down) toward +Z its pitch toward -Z, a Z offset minus its up."""
     fields = {}
     if row.motion != 'OFF':
         fields.update(flexible=row.motion == 'SPRING', rigid=row.motion == 'SWING', tip_mass=row.weight,
@@ -81,9 +90,9 @@ def _bone_settings(row, index: int, count: int) -> dict:
         if row.use_bend_limit:
             fields['angle_constraint'] = row.bend_limit
         if row.use_side_limit:
-            fields['yaw_constraint'] = tuple(row.side_limit)
+            fields['yaw_constraint'] = _turned_range(row.side_limit)
         if row.use_updown_limit:
-            fields['pitch_constraint'] = tuple(row.updown_limit)
+            fields['pitch_constraint'] = _turned_range(row.updown_limit)
     if row.motion == 'SPRING':
         falloff = 1.0 - row.looser_tip * index / (count - 1) if count > 1 else 1.0
         fields.update(yaw_stiffness=row.side_stiffness * falloff, pitch_stiffness=row.updown_stiffness * falloff,
@@ -95,7 +104,8 @@ def _bone_settings(row, index: int, count: int) -> dict:
         fields.update(base_spring=True, base_stiffness=row.bounce_stiffness, base_damping=row.bounce_damping,
                       base_mass=row.bounce_mass, base_left_friction=row.bounce_friction_left,
                       base_up_friction=row.bounce_friction_up, base_forward_friction=row.bounce_friction_forward,
-                      base_left_constraint=tuple(row.bounce_range_left), base_up_constraint=tuple(row.bounce_range_up),
+                      base_left_constraint=tuple(row.bounce_range_left),
+                      base_up_constraint=_turned_range(row.bounce_range_up),
                       base_forward_constraint=tuple(row.bounce_range_forward))
     return fields
 
@@ -111,13 +121,14 @@ def chain_recipes(row, rig, scale: float) -> tuple:
     if row.motion == 'OFF':
         names = names[:1]
     recipe = _bones_math().JiggleBoneRecipe
-    return tuple(recipe(name, length=rig.data.bones[name].length * scale, **_bone_settings(row, index, len(names)))
+    return tuple(recipe(name, length=rig.data.bones[name].length * scale, along_bone=True,
+                        **_bone_settings(row, index, len(names)))
                  for index, name in enumerate(names))
 
 
 # Mirror: the rig is taken as symmetric across X, as for the helper bones (procedural.mirror_helper):
-# the opposite bone's frame is the mirror image with its X axis flipped, so sideways (yaw, about Y)
-# and the base's left direction turn over; up/down and forward stay.
+# the opposite bone's frame is the mirror image with its X axis flipped, so turns about the bone's Z
+# (Side) and X offsets (the bounce's X range) turn over; turns about X, Y and Z offsets stay.
 
 #: Fields mirrored as a ``(min, max)`` range turned over: ``(-max, -min)``.
 _MIRRORED_RANGES = ('side_limit', 'bounce_range_left')

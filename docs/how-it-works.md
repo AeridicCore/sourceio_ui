@@ -515,14 +515,30 @@ per bone, tagged with the chain (`sio_jiggle`), into *Procedural bones* after
 the helper nodes. Values are Source units and degrees, as in the QC; `length`
 is the bone's rest length × Scale.
 
+Every chain bone is exported **along the bone** (the node's *Along the bone*,
+SourceIO's `JiggleBoneRecipe.along_bone`). Source jiggles a bone along its
+local +Z, and SourceIO exports Blender's rest frames, where a bone runs along
+its +Y. So SourceIO turns these bones' exported frames by `JIGGLE_ALONG_BONE`
+(columns X, −Z, Y; the basis of studiomdl_v2's `ReorientMdlJiggle`). Engine
+forward is then the bone's +Y, left its +X and up its −Z. Only those bones
+turn: every other bone keeps its frame and world place. Attachments and
+hitboxes on them are re-expressed to stay put, and the compiled preview and
+SourceIO's Jiggle the rig turn them the same way. A helper bone, axis
+interpolation or aim constraint that uses one (or a bone under one) is
+refused at export, as studiomdl_v2 refuses it. The panel's axes are the
+Blender bone's: a turn about Z (toward its X) is the engine's yaw, a turn
+about X (toward its Z) its pitch, with signs turned over
+(`jiggle._bone_settings`: limit `(a, b)` → `(−b, −a)`, and the same for the
+Z range → `up_constraint`).
+
 | Control | QC |
 |---|---|
 | Motion Spring / Swing / Off | `is_flexible` / `is_rigid` / neither (Bounce only, start bone only). Flexible + rigid is never written: it behaves as flexible. |
-| Bounce | `has_base_spring`, on the start bone only, with Bounce Stiffness, Damping, Mass (`stiffness`, `damping`, `base_mass`), Left/Up/Forward Range (`left/up/forward_constraint`) and Friction (`left/up/forward_friction`). |
-| Stiffness, Damping (Side, Up/Down) | `yaw_stiffness`, `pitch_stiffness`, `yaw_damping`, `pitch_damping` (Spring). |
+| Bounce | `has_base_spring`, on the start bone only, with Bounce Stiffness, Damping, Mass (`stiffness`, `damping`, `base_mass`), X/Y/Z Range (`left/forward/up_constraint`, Z turned over) and Friction (`left/forward/up_friction`). |
+| Stiffness, Damping (Around Z, Around X) | `yaw_stiffness`, `pitch_stiffness`, `yaw_damping`, `pitch_damping` (Spring). |
 | Weight | `tip_mass` (Spring, Swing). |
 | Looser Tip `t` | Bone `i` of `n` gets yaw, pitch and along stiffness × (1 − t·i/(n−1)). |
-| Bend Limit, Side, Up/Down | `angle_constraint`, `yaw_constraint`, `pitch_constraint`, each written only when ticked; Friction and Bounciness: `yaw/pitch_friction`, `yaw/pitch_bounce`. |
+| Bend Limit, Around Z, Around X | `angle_constraint`, `yaw_constraint`, `pitch_constraint` (turned over), each written only when ticked; Friction and Bounciness: `yaw/pitch_friction`, `yaw/pitch_bounce`. |
 | Allow Stretch | `allow_length_flex` with `along_stiffness`, `along_damping` (Spring). |
 
 A setting whose section is off isn't written (studiomdl's default stays). A
@@ -536,7 +552,7 @@ start bone has an opposite (`bpy.utils.flip_name`: `.L`/`.R`, `Left`/`Right`, �
 copies every value onto the opposite start bone's row, adding that row when
 there's none (Add adds both). As for the helper bones, the rig is taken as
 symmetric across X: the opposite bone's frame is mirrored with its X axis
-flipped, so Side Limit and the bounce Left Range turn over (`(min, max)` →
+flipped, so the Around Z limit and the bounce X Range turn over (`(min, max)` →
 `(−max, −min)`), and the rest is copied unchanged.
 
 **Simulate** (`jiggle_sim.py`) runs SourceIO's native jiggle bone solver
