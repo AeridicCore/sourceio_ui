@@ -412,6 +412,18 @@ class JiggleUiTest(unittest.TestCase):
         bpy.ops.sio_character.jiggle_preset(preset='ears')
         self.assertEqual(row.preset, 'ears')
 
+    def test_reset_to_preset(self):
+        row = self.add('hair.1')
+        bpy.ops.sio_character.jiggle_preset(preset='ears')
+        row.side_stiffness, row.bend_limit, row.bounce = 5.0, 80.0, True
+        bpy.ops.sio_character.jiggle_preset_reset()
+        self.assertEqual(row.preset, 'ears')
+        self.assertEqual((row.side_stiffness, row.bend_limit, row.bounce), (150.0, 20.0, False))
+
+    def test_reset_to_preset_needs_a_preset(self):
+        self.add('hair.1').preset = ''
+        self.assertFalse(bpy.ops.sio_character.jiggle_preset_reset.poll())
+
     def test_bone_line(self):
         self.settings.rig = self.rig
         self.assertEqual(ui.jiggle_line(self.add('hair.1'), self.rig), ('hair.1 → hair.3 (3 bones)', 'BONE_DATA'))

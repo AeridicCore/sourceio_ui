@@ -1131,7 +1131,6 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
             return
         line = layout.row(align=True)
         line.prop(settings, 'jiggle_simulate', toggle=True, icon='FORCE_HARMONIC')
-        line.prop(settings, 'jiggle_mirror', toggle=True, icon='MOD_MIRROR')
         skipped = jiggle_sim.skipped(context.scene) if settings.jiggle_simulate else 0
         if skipped:
             layout.label(text=f'{skipped} bones not simulated: constraints drive them', icon='INFO')
@@ -1140,6 +1139,8 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         col = line.column(align=True)
         col.operator('sio_character.jiggle_edit', text='', icon='ADD').action = 'ADD'
         col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
+        col.separator()
+        col.prop(settings, 'jiggle_mirror', text='', toggle=True, icon='MOD_MIRROR')
         if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
             return
         row = settings.jiggle_chains[settings.jiggle_index]
@@ -1149,6 +1150,7 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         line.operator_menu_enum('sio_character.jiggle_preset', 'preset', text=label, icon='PRESET')
         line.operator('sio_character.jiggle_copy', text='', icon='COPYDOWN')
         line.operator('sio_character.jiggle_paste', text='', icon='PASTEDOWN')
+        line.operator('sio_character.jiggle_preset_reset', text='', icon='LOOP_BACK')
         text, icon = jiggle_line(row, rig)
         note = layout.row()
         note.alert = icon == 'ERROR'
@@ -1214,7 +1216,7 @@ class SCB_OT_JiggleEdit(bpy.types.Operator):
 
     action: bpy.props.EnumProperty(items=(
         ('ADD', 'Add', 'Add a Hair chain starting at the active bone of the rig (Pose or Edit Mode), and '
-                       'its opposite side with Mirror on'),
+                       'its opposite side with Auto-Mirror on'),
         ('REMOVE', 'Remove', 'Remove the selected chain'),
     ))
 
@@ -1268,6 +1270,31 @@ class SCB_OT_JigglePreset(bpy.types.Operator):
 
     def execute(self, context):
         apply_preset(_active_chain(context), self.preset)
+        sync.mark(context.scene)
+        return {'FINISHED'}
+
+
+class SCB_OT_JigglePresetReset(bpy.types.Operator):
+    """Put every value of the selected chain back to its preset's"""
+    bl_idname = 'sio_character.jiggle_preset_reset'
+    bl_label = 'Reset to Preset'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        row = _active_chain(context)
+        return row is not None and row.preset in JIGGLE_PRESET_DATA
+
+    @classmethod
+    def description(cls, context, properties):
+        row = _active_chain(context)
+        if row is None or row.preset not in JIGGLE_PRESET_DATA:
+            return 'Pick a preset first'
+        return f"Put every value of the selected chain back to the {JIGGLE_PRESET_DATA[row.preset][0]} preset's"
+
+    def execute(self, context):
+        row = _active_chain(context)
+        apply_preset(row, row.preset)
         sync.mark(context.scene)
         return {'FINISHED'}
 
@@ -1478,4 +1505,5 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_jiggle, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
            SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset, SCB_OT_ResetNodeOverride,
-           SCB_OT_JiggleEdit, SCB_OT_JigglePreset, SCB_OT_JiggleCopy, SCB_OT_JigglePaste, SCB_OT_JiggleReset)
+           SCB_OT_JiggleEdit, SCB_OT_JigglePreset, SCB_OT_JigglePresetReset, SCB_OT_JiggleCopy, SCB_OT_JigglePaste,
+           SCB_OT_JiggleReset)

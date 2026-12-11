@@ -161,7 +161,7 @@ def mirror_chain(settings, row) -> str | None:
 
 
 def auto_mirror(row) -> None:
-    """Mirror an edited chain row, when Mirror is on and not inside :func:`no_mirroring`."""
+    """Mirror an edited chain row, when Auto-Mirror is on and not inside :func:`no_mirroring`."""
     settings = row.id_data.sio_character
     if settings.jiggle_mirror and not _mirroring:
         mirror_chain(settings, row)

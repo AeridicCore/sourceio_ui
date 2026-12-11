@@ -479,7 +479,7 @@ def _chain_changed(row, _context):
     auto_mirror(row)
 
 
-# Every value and the start bone reach the opposite side's chain (Mirror); not which chain it is.
+# Every value and the start bone reach the opposite side's chain (Auto-Mirror); not which chain it is.
 for _name, _prop in SCB_JiggleChain.__annotations__.items():
     if _name not in ('uid', 'node_edited'):
         _prop.keywords['update'] = _chain_changed
@@ -612,7 +612,7 @@ class SCB_Settings(bpy.types.PropertyGroup):
     jiggle_chains: CollectionProperty(type=SCB_JiggleChain)
     jiggle_index: IntProperty()
     jiggle_mirror: BoolProperty(
-        name='Mirror', default=True, options=set(),
+        name='Auto-Mirror', default=True, options=set(),
         description='Copy every change to a .L or .R chain onto the opposite side, adding its chain when '
                     'there is none (sideways limits and the bounce left range are mirrored)')
     jiggle_simulate: BoolProperty(

@@ -531,7 +531,7 @@ preset sets every value; those it doesn't list go back to the defaults.
 **Build refuses** a chain whose start bone is missing, Motion Off without
 Bounce, a bone in two chains, or a bone that is also a Procedural Bones helper.
 
-**Mirror** (`jiggle.mirror_chain`, on by default): an edit to a chain row whose
+**Auto-Mirror** (`jiggle.mirror_chain`, on by default): an edit to a chain row whose
 start bone has an opposite (`bpy.utils.flip_name`: `.L`/`.R`, `Left`/`Right`, …)
 copies every value onto the opposite start bone's row, adding that row when
 there's none (Add adds both). As for the helper bones, the rig is taken as
