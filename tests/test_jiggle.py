@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import unittest
 from concurrent.futures import wait
 from types import SimpleNamespace
@@ -99,6 +100,17 @@ class JiggleTest(unittest.TestCase):
         row.bounce = True
         self.assertEqual(len(self.recipes(row)), 1)
 
+    def test_reversed_limit_is_a_problem(self):
+        row = self.add('hair.1')
+        row.side_limit = (30.0, -30.0)
+        self.assertIsNone(jiggle.chain_problem(row, self.rig))  # not ticked: not written
+        row.use_side_limit = True
+        self.assertIn('Side Limit', jiggle.chain_problem(row, self.rig))
+        row.motion, row.bounce = 'OFF', True
+        self.assertIsNone(jiggle.chain_problem(row, self.rig))  # limits aren't written without motion
+        row.bounce_range_up = (2.0, -2.0)
+        self.assertIn('Up Range', jiggle.chain_problem(row, self.rig))
+
     def test_every_preset_makes_valid_recipes(self):
         for key in jiggle_presets.PRESETS:
             row = self.add('hair.1')
@@ -151,13 +163,35 @@ class JiggleBuildTest(unittest.TestCase):
 
     def test_build_refuses_off_without_bounce(self):
         self.breast.bounce = False
-        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: breast\.L: Motion Off needs Bounce'):
+        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: chain 2 \(breast\.L\): Motion Off needs Bounce'):
+            build_tree(self.scene)
+
+    def test_build_names_a_chain_without_start_bone(self):
+        self.add('')
+        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: chain 3: pick its start bone'):
             build_tree(self.scene)
 
     def test_build_refuses_overlap(self):
         self.add('hair.2')
-        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: hair\.2 is in the chains of hair\.1 and hair\.2'):
+        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: hair\.2 is in chain 1 \(hair\.1\) and chain 3 '
+                                               r'\(hair\.2\)'):
             build_tree(self.scene)
+
+    def test_build_refuses_two_chains_on_one_start_bone(self):
+        self.add('hair.1')
+        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: hair\.1 is in chain 1 \(hair\.1\) and chain 3 '
+                                               r'\(hair\.1\)'):
+            build_tree(self.scene)
+
+    def test_tree_built_before_jiggle_bones_has_no_warning(self):
+        self.settings.jiggle_chains.clear()
+        tree = build_tree(self.scene)
+        built = json.loads(tree[stale.STALE_TAG])
+        del built['Jiggle Bones']  # what a tree built before this panel existed stores
+        tree[stale.STALE_TAG] = json.dumps(built)
+        self.assertEqual(stale.changed_parts(self.settings), [])
+        self.add('hair.1')
+        self.assertEqual(stale.changed_parts(self.settings), ['Jiggle Bones'])
 
     def test_build_refuses_helper_overlap(self):
         helper = self.settings.helpers.add()
@@ -310,6 +344,8 @@ class JiggleUiTest(unittest.TestCase):
         self.assertEqual(ui.jiggle_line(off, self.rig)[1], 'ERROR')
         off.bounce = True
         self.assertEqual(ui.jiggle_line(off, self.rig), ('Bounce only: start bone', 'BONE_DATA'))
+        off.bounce_range_left = (1.0, -1.0)
+        self.assertEqual(ui.jiggle_line(off, self.rig)[1], 'ERROR')
 
     def test_panel_draws_every_section(self):
         """Draw the panel with every section open into a layout that checks each property exists."""

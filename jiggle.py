@@ -54,6 +54,16 @@ def chain_problem(row, rig) -> str | None:
         return f'{row.start_bone}: no such bone in {rig.name}'
     if row.motion == 'OFF' and not row.bounce:
         return 'Motion Off needs Bounce, or nothing jiggles'
+    ranges = []  # the ones written: the limits need motion, the bounce ranges Bounce
+    if row.motion != 'OFF':
+        ranges += [('Side Limit', row.use_side_limit, row.side_limit),
+                   ('Up/Down Limit', row.use_updown_limit, row.updown_limit)]
+    if row.bounce:
+        ranges += [(f'{side.title()} Range', True, getattr(row, f'bounce_range_{side}'))
+                   for side in ('left', 'up', 'forward')]
+    for label, used, (low, high) in ranges:
+        if used and low > high:
+            return f'{label}: its minimum is above its maximum'
     return None
 
 

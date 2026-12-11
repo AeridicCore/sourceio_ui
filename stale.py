@@ -67,11 +67,14 @@ _PARTS = {'Models': _models, 'Bodygroups': _bodygroups, 'Flexes': _flexes,
           'Procedural Bones': _procedural_bones, 'Jiggle Bones': _jiggle_bones}
 
 
+def _signature(values) -> str:
+    return hashlib.blake2b(repr(values).encode(), digest_size=8).hexdigest()
+
+
 def part_signatures(settings) -> dict[str, str]:
     """``{panel name: hash}`` of what each part of the tree is built from (no pixels read: the
     Build panel takes them as it draws)."""
-    return {part: hashlib.blake2b(repr(values(settings)).encode(), digest_size=8).hexdigest()
-            for part, values in _PARTS.items()}
+    return {part: _signature(values(settings)) for part, values in _PARTS.items()}
 
 
 def changed_parts(settings) -> list[str]:
@@ -82,4 +85,5 @@ def changed_parts(settings) -> list[str]:
     if built is None:
         return []
     built = json.loads(built)
-    return [part for part, signature in part_signatures(settings).items() if built.get(part) != signature]
+    empty = _signature(())  # a part added after the tree was built (Jiggle Bones) was empty then
+    return [part for part, signature in part_signatures(settings).items() if built.get(part, empty) != signature]

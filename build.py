@@ -846,15 +846,16 @@ def _plan_jiggles(settings):
     that makes none, a bone in two chains or one that is also a Procedural Bones helper."""
     planned, owners = [], {}
     helpers = {row.bone for row in settings.helpers}
-    for row in settings.jiggle_chains:
+    for index, row in enumerate(settings.jiggle_chains):
+        chain = f'chain {index + 1} ({row.start_bone})' if row.start_bone else f'chain {index + 1}'
         try:
             recipes = jiggle.chain_recipes(row, settings.rig, settings.model_scale)
         except ValueError as exc:
-            raise PlanError(f'Jiggle Bones: {row.start_bone}: {exc}') from exc
+            raise PlanError(f'Jiggle Bones: {chain}: {exc}') from exc
         for recipe in recipes:
-            other = owners.setdefault(recipe.bone, row.start_bone)
-            if other != row.start_bone:
-                raise PlanError(f'Jiggle Bones: {recipe.bone} is in the chains of {other} and {row.start_bone}')
+            other = owners.setdefault(recipe.bone, chain)
+            if other != chain:
+                raise PlanError(f'Jiggle Bones: {recipe.bone} is in {other} and {chain}')
             if recipe.bone in helpers:
                 raise PlanError(f'Jiggle Bones: {recipe.bone} is also a Procedural Bones helper')
         planned.append((row, recipes))
