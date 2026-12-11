@@ -980,7 +980,11 @@ class SCB_OT_Build(bpy.types.Operator):
         return sourceio_available() and sourceio_current()
 
     def invoke(self, context, event):
-        edited = sum(1 for row in context.scene.sio_character.materials if row.node_overrides)
+        from . import links  # it imports this module
+        settings = context.scene.sio_character
+        tree = settings.tree if settings.tree is not None and settings.tree.get(chains.TREE_TAG) else None
+        edited = sum(1 for row in settings.materials if row.node_overrides or tree is not None and row.mat is not None
+                     and links.custom_chains(row, chains.material_nodes(tree, row.mat)))
         if edited:
             return context.window_manager.invoke_confirm(
                 self, event, message=f'{edited} materials have edits made in the nodes; Build Nodes replaces them')

@@ -29,6 +29,15 @@ has `$opaque` / `$mostlyopaque` (VDC `$ambientocclusion`, tested in SFM). Hair
 cards and eyelashes are the usual victims. Options to weigh then: `$ambientocclusion 0`
 on those materials by default, and writing `$mostlyopaque` in the QC.
 
+## Phong Warp: removing every default-warp ramp in the nodes
+
+**Status:** open, minor (final review of the panel ⇄ node sync, 2026-12-11).
+
+Removing every ramp of a material's default warp in the node editor reads back
+as Phong Warp ticked with no rows, and ticking it with no rows makes the default
+ones again (`set_default_warp`): the panel gets new ramps the nodes don't have,
+and the two stay apart until the next warp edit or Build Nodes.
+
 ## viewTarget: check in SFM (owner)
 
 **Status:** the eye position patch is merged upstream (SourceIO `master` `271303c`; the

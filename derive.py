@@ -395,10 +395,11 @@ def cancel(material_name: str | None = None) -> None:
 
 
 def unregister():
-    """Stop the worker and forget its jobs."""
+    """Stop the worker and forget its jobs: a running compute isn't waited for (its result would
+    be dropped)."""
     global _pool
     if _pool is not None:
-        _pool.shutdown(wait=True, cancel_futures=True)
+        _pool.shutdown(wait=False, cancel_futures=True)
         _pool = None
     _jobs.clear()
     _generations.clear()

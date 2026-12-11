@@ -6,6 +6,7 @@ import contextlib
 import dataclasses
 import io
 import threading
+import time
 import unittest
 from concurrent.futures import wait
 from pathlib import PurePosixPath
@@ -16,7 +17,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from sourceio_ui import build, chains, derive, links, sync, ui
+from sourceio_ui import build, chains, derive, links, phong_preview, sync, ui
 from sourceio_ui.build import build_tree, material_vmt
 from sourceio_ui.chains import MATERIAL_TAG, TREE_TAG, material_nodes
 from sourceio_ui.tests import fixtures, test_build
@@ -121,6 +122,16 @@ class SyncTest(unittest.TestCase):
         self.settle()
         self.assertAlmostEqual(self.material_row('body_female').rimlight_exponent, 6.0, places=5)
 
+    def test_node_edit_reuses_the_applied_derived_values(self):
+        row = self.material_row('body_female')
+        row.phong_tint = (0.5, 0.4, 0.3)  # feeds the derived values
+        self.settle_with_worker()
+        self.vmt().rimlight_exponent = 6.0
+        with mock.patch.object(derive, 'compute', wraps=derive.compute) as compute:
+            self.settle()
+        self.assertEqual(compute.call_count, 0)
+        self.assertAlmostEqual(row.rimlight_exponent, 6.0, places=5)
+
     def test_depsgraph_marks_node_edits_not_object_moves(self):
         view_layer = bpy.context.view_layer
         view_layer.update()  # the first evaluation lists everything
@@ -153,7 +164,7 @@ class SyncTest(unittest.TestCase):
         self.assertAlmostEqual(self.vmt().rimlight_exponent, row.rimlight_exponent, places=5)
         self.assertNotAlmostEqual(row.rimlight_exponent, 6.0, places=5)
 
-    def test_undo_does_not_sync(self):
+    def test_undo_of_a_consistent_step_writes_nothing(self):
         row = self.material_row('body_female')
         before = row.phong_boost
         row.phong_boost = 3.3
@@ -166,6 +177,35 @@ class SyncTest(unittest.TestCase):
             printed = self.settle()
         self.assertEqual((calls, printed), ([], ''))
         self.assertAlmostEqual(row.phong_boost, before, places=5)
+
+    def test_undo_to_a_half_synced_step_brings_the_nodes_to_the_panel(self):
+        row = self.material_row('body_female')
+        # Blender saves the step at the panel edit, before the timer writes the node: undo or
+        # redo to it restores the panel's new value beside the node's old one.
+        row.phong_boost = 3.3
+        for name in ('undo_post', 'redo_post'):
+            self.vmt().phong_boost = 1.0
+            self.handler(name)(self.scene, None)
+            self.assertAlmostEqual(self.vmt().phong_boost, 3.3, places=5)
+            self.assertEqual(self.settle(), '')  # what it wrote is the synced state
+
+    def test_undo_sends_the_derived_values_again(self):
+        row = self.material_row('body_female')
+        pbr = self.nodes()['pbr_to_phong'][0]
+        want = derive.compute(derive.gather(row)).exponent_scale
+        pbr.exponent_scale = want + 1.0  # derived from an older panel state
+        self.handler('undo_post')(self.scene, None)
+        self.assertTrue(derive.pending(row.mat.name))
+        self.finish_worker()
+        self.assertEqual(self.settle(), '')
+        self.assertAlmostEqual(pbr.exponent_scale, want, places=5)
+        self.assertEqual(list(row.node_overrides), [])
+
+    def test_load_takes_the_file_as_synced(self):
+        self.material_row('body_female').phong_boost = 3.3
+        self.vmt().phong_boost = 1.0
+        self.handler('load_post')(None)
+        self.assertAlmostEqual(self.vmt().phong_boost, 1.0, places=5)
 
     def test_untagged_tree_never_syncs(self):
         del self.settings.tree[TREE_TAG]
@@ -184,6 +224,45 @@ class SyncTest(unittest.TestCase):
         self.assertAlmostEqual(material_vmt(tree, row.mat).phong_boost, 3.3, places=5)
         self.assertIn('vmt', material_nodes(tree, row.mat))
         self.assertEqual([n.name for n in tree.nodes if n.get(MATERIAL_TAG) == 'body_female'], [])
+
+    def test_swapped_material_names_keep_their_nodes(self):
+        a, b = self.material_row('body_female'), self.material_row('head')
+        a.mat.name = 'body_renamed'
+        b.mat.name = 'body_female'  # takes the name a's nodes are tagged with
+        a.phong_boost, b.phong_boost = 3.3, 4.4
+        printed = self.settle()
+        self.assertNotIn('both changed', printed)
+        tree = self.settings.tree
+        for row, want in ((a, 3.3), (b, 4.4)):
+            vmt = material_vmt(tree, row.mat)
+            self.assertAlmostEqual(vmt.phong_boost, want, places=5)
+            self.assertEqual(material_nodes(tree, row.mat)['vmt'], [vmt])
+
+    def test_signatures_read_no_pixels(self):
+        self.roughness_texture()
+        row = self.material_row('body_female')
+        with mock.patch.object(phong_preview, 'source_mean', wraps=phong_preview.source_mean) as mean:
+            sync.row_signature(row)
+            sync.snapshot(self.settings)
+        self.assertEqual(mean.call_count, 0)
+
+    def test_signature_leaves_an_unloaded_image_unloaded(self):
+        path = str(PurePosixPath(bpy.app.tempdir or '.', 'sio_unloaded.png'))
+        image = bpy.data.images.new('to_save', 4, 4)
+        image.filepath_raw, image.file_format = path, 'PNG'
+        image.save()
+        unloaded = bpy.data.images.load(path, check_existing=False)
+        self.assertFalse(unloaded.has_data)
+        sync._value(unloaded)
+        self.assertFalse(unloaded.has_data)
+
+    def test_image_loading_is_no_new_shape(self):
+        source = (('image', 1, None, '//r.png', False), 'R', 0.5, 0.0)
+        loaded = (('image', 1, (4, 4), '//r.png', False), 'R', 0.5, 0.0)
+        metal = (None, None, 0.0, 0.0)
+        self.assertFalse(sync._reshaped((source, metal), (loaded, metal)))
+        resized = (('image', 1, (8, 8), '//r.png', False), 'R', 0.5, 0.0)
+        self.assertTrue(sync._reshaped((loaded, metal), (resized, metal)))
 
     def test_skip_only_material_is_ignored(self):
         row = self.material_row('eyeball_l')  # its mesh is Skip: no nodes
@@ -204,11 +283,18 @@ class SyncTest(unittest.TestCase):
 
     def test_derived_values_go_to_the_worker(self):
         row = self.material_row('body_female')
-        row.phong_tint = (0.5, 0.4, 0.3)  # $phongalbedotint follows it
-        self.settle()
-        self.assertTrue(derive.pending('body_female'))
-        self.assertEqual(ui.sync_notes(self.settings, row), [('Updating Nodes…', 'TIME')])
-        self.finish_worker()
+        compute, gate = derive.compute, threading.Event()
+
+        def held(inputs):  # until the test has seen it pending
+            gate.wait(5)
+            return compute(inputs)
+        with mock.patch.object(derive, 'compute', held):
+            row.phong_tint = (0.5, 0.4, 0.3)  # $phongalbedotint follows it
+            self.settle()
+            self.assertTrue(derive.pending('body_female'))
+            self.assertEqual(ui.sync_notes(self.settings, row), [('Updating Nodes…', 'TIME')])
+            gate.set()
+            self.finish_worker()
         sync.tick()
         self.assertFalse(derive.pending('body_female'))
         self.assertEqual(ui.sync_notes(self.settings, row), [])
@@ -403,10 +489,10 @@ class SyncTest(unittest.TestCase):
     def test_a_failing_material_is_reported_and_the_others_sync(self):
         read_back = links.read_back
 
-        def failing(row, nodes):
+        def failing(row, nodes, derived=None):
             if row.mat.name == 'body_female':
                 raise RuntimeError('boom')
-            return read_back(row, nodes)
+            return read_back(row, nodes, derived)
         self.vmt('body_female').rimlight_exponent = 6.0
         self.vmt('head').rimlight_exponent = 7.0
         with mock.patch.object(links, 'read_back', failing):
@@ -559,11 +645,12 @@ class ModelSyncTest(test_build._EyeScene):
         self.assertEqual(calls, [('compiler_command',)])
         self.assertIsNone(sync.tick())
 
-    def test_undo_does_not_sync_the_model(self):
-        self.output.model_scale = 10.0  # what undo restores, the panel still at its value
+    def test_undo_brings_the_model_nodes_to_the_panel(self):
+        self.output.model_scale = 10.0  # what a half-synced undo step restores: the node edited
         self.handler('undo_post')(self.scene, None)
-        self.settle()
+        self.assertEqual(self.settle(), '')
         self.assertNotEqual(self.settings.model_scale, 10.0)
+        self.assertEqual(self.output.model_scale, self.settings.model_scale)
 
     handler = SyncTest.handler
 
@@ -607,6 +694,18 @@ class SyncPartsTest(unittest.TestCase):
             chains.rebuild_chain(settings, row, 'base')
             self.assertEqual(gather.call_count, 1)
 
+    def test_phong_on_derives_values_once(self):
+        row = self.material_row('body_female')
+        row.phong = False
+        settings = self.scene.sio_character
+        build_tree(self.scene)
+        row.phong = True
+        (phong,) = [link for link in links.links_for_fields({'phong'}) if link.kind == 'structure']
+        with mock.patch.object(derive, 'compute', wraps=derive.compute) as compute:
+            phong.forward(row, material_nodes(settings.tree, row.mat))
+        self.assertEqual(compute.call_count, 1)
+        self.assertIn('pbr_to_phong', material_nodes(settings.tree, row.mat))
+
     def test_override_of_a_role_without_a_node_goes_with_the_rebuild(self):
         row = self.material_row('body_female')
         row.phong, row.phong_exponent = False, 0.0
@@ -630,6 +729,23 @@ class SyncPartsTest(unittest.TestCase):
         derive.cancel()
         self.assertFalse(derive.pending())
         self.assertEqual(derive.ready(), [])
+
+    def test_unregister_does_not_wait_for_a_running_compute(self):
+        inputs = derive.gather(self.material_row('body_female'))
+        started, release = threading.Event(), threading.Event()
+
+        def slow(_inputs):
+            started.set()
+            release.wait(5)
+        with mock.patch.object(derive, 'compute', slow):
+            derive.submit('m', inputs)
+            self.assertTrue(started.wait(5))
+            begun = time.monotonic()
+            derive.unregister()
+            elapsed = time.monotonic() - begun
+        release.set()
+        self.assertLess(elapsed, 1.0)
+        self.assertFalse(derive.pending())
 
 
 if __name__ == '__main__':

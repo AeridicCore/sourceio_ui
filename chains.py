@@ -93,11 +93,12 @@ def record_links(nodes: dict, chains=None):
             node[LINKS_TAG] = records
 
 
-def rebuild_chain(settings, row, chain: str):
+def rebuild_chain(settings, row, chain: str, values=None):
     """Replace ``chain``'s tagged nodes of ``row``'s material (and its dependents') with ones
     built from the row now, linked to the same VMT input under the same file name; returns the
     VMT node, or ``None`` (nothing changed) when there's no tree, its nodes aren't tagged or it
-    doesn't have the material."""
+    doesn't have the material. ``values``: the row's ``derive.compute`` when the caller has them
+    (worked out here otherwise, for the chains holding derived values)."""
     from . import build  # build imports this module
     tree = settings.tree
     if tree is None or not tree.get(TREE_TAG) or row.mat is None:
@@ -109,8 +110,10 @@ def rebuild_chain(settings, row, chain: str):
     rebuilt = (chain, *DEPENDENTS.get(chain, ()))
     name, y = PurePosixPath(vmt.vmt_path).stem, vmt.location.y
     sources = build.material_sources(row)
-    derived = sources is not None and not DERIVED_CHAINS.isdisjoint(rebuilt)
-    values = derive.compute(derive.gather(row)) if derived else None
+    if sources is None or DERIVED_CHAINS.isdisjoint(rebuilt):
+        values = None
+    elif values is None:
+        values = derive.compute(derive.gather(row))
     with build._updates_paused(tree):
         for role, role_nodes in nodes.items():
             if ROLE_CHAIN.get(role) in rebuilt:

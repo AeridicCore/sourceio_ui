@@ -23,8 +23,8 @@ from typing import Callable
 import bpy
 
 from . import build, derive, eyes
-from .chains import (DEPENDENTS, LINKS_TAG, MATERIAL_TAG, ROLE_CHAIN, ROLE_TAG, TREE_TAG, incoming_links,
-                     material_nodes, rebuild_chain)
+from .chains import (DEPENDENTS, DERIVED_CHAINS, LINKS_TAG, MATERIAL_TAG, ROLE_CHAIN, ROLE_TAG, TREE_TAG,
+                     incoming_links, material_nodes, rebuild_chain)
 from .model_plan import in_folder
 from .scan import phong_sources, shifted
 from .sourceio_api import sourceio_module
@@ -220,8 +220,10 @@ def rebuild(row, *names):
     """Rebuild chains ``names`` (with their dependents) of ``row``'s material from the row, but
     a custom one (:func:`chain_state`). Values set in the nodes go onto the new nodes, or go
     with their node when the chain has none of that role now; those of a role with no node
-    before go first (a new node takes the row's values, not SourceIO's defaults)."""
+    before go first (a new node takes the row's values, not SourceIO's defaults). The derived
+    values are worked out once, for the first chain holding them."""
     settings = row.id_data.sio_character
+    values = None
     for name in names:
         if settings.tree is None or row.mat is None:
             return
@@ -234,7 +236,10 @@ def rebuild(row, *names):
             _drop_override(row, role, prop)
         kept = {(o.role, o.prop): _plain(getattr(nodes[o.role][0], o.prop)) for o in row.node_overrides
                 if ROLE_CHAIN.get(o.role) in rebuilt}
-        if rebuild_chain(settings, row, name) is None:
+        if (values is None and 'vmt' in nodes and not DERIVED_CHAINS.isdisjoint(rebuilt)
+                and build.material_sources(row) is not None):
+            values = derive.compute(derive.gather(row))
+        if rebuild_chain(settings, row, name, values) is None:
             continue
         nodes = material_nodes(settings.tree, row.mat)
         with _paused(row):
@@ -784,14 +789,18 @@ def inverses(row, nodes) -> dict:
     return _inverses(row, _without(nodes, custom), custom)
 
 
-def read_back(row, nodes) -> dict:
+def read_back(row, nodes, derived=None) -> dict:
     """:func:`inverses` of ``row``'s material ``nodes``. Records as overrides the node values set
     in the nodes that no field holds (see :func:`_record_overrides`, against the derived values
-    of the row as it is), and adopts an edited default warp (:func:`_edited_default_warp`)."""
+    of the row as it is: ``derived`` when the caller has them, else worked out here), and adopts
+    an edited default warp (:func:`_edited_default_warp`)."""
     custom = custom_chains(row, nodes)
     readable = _without(nodes, custom)
     values = _inverses(row, readable, custom)
-    derived = derive.compute(derive.gather(row)) if _phong(row) else None
+    if not _phong(row):
+        derived = None
+    elif derived is None:
+        derived = derive.compute(derive.gather(row))
     _record_overrides(row, readable, derived)
     values.update(_edited_default_warp(row, readable, derived))
     return values

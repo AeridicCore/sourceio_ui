@@ -14,9 +14,11 @@ they are compared with the synced state:
 - both (a script): the panel wins and the console says so.
 
 Then both signatures are taken again as the synced state, so the write doesn't come back as an
-edit. Undo, redo and loads take what they restored as synced (:func:`snapshot`) and sync nothing.
-A tree built before the nodes were tagged (``chains.TREE_TAG``) isn't synced. A row is found by
-its material, whose rename is followed: its nodes are tagged again under the new name.
+edit. A load takes what it restored as synced (:func:`snapshot`) and syncs nothing. Undo and redo
+may restore a step saved between an edit and the timer's write: the nodes are brought to the
+panel where they hold it apart and the derived values sent again, then that is synced. A tree
+built before the nodes were tagged (``chains.TREE_TAG``) isn't synced. A row is found by its
+material, whose rename is followed: its nodes are tagged again under the new name.
 
 Model Setup and the eye settings (``links.MODEL_LINKS``) sync the same way, as one more entry
 (:func:`_sync_model`) checked whenever the scene is: the panel's model fields
@@ -45,8 +47,12 @@ _snapshots = {}
 _last = {}
 #: Scene name → pointers of its materials to look at, ``None`` for all of them.
 _marked = {}
-#: Material name → ``(scene name, material pointer)`` of the derived values on the worker.
+#: Material name → ``(scene name, material pointer, row signature)`` of the derived values on
+#: the worker.
 _submitted = {}
+#: :func:`_key` → ``(row signature, Values)`` of the derived values last applied: what a node
+#: edit's read-back compares with while the row is still as they were worked out from.
+_derived = {}
 
 #: The row fields each part of ``row_signature``'s sources stands for: the roughness and
 #: metalness (their links write the source's value, so a change runs them), the material's base
@@ -60,10 +66,12 @@ _SHAPING_FIELDS = frozenset({'phong', 'phong_exponent'})
 
 def _value(value):
     """A property value as plain data that changes when what it shows does: an ID by its
-    ``session_uid`` (a rename isn't a change), an image with its size, file and unsaved edits,
-    a ramp texture with its stops (no pixels)."""
+    ``session_uid`` (a rename isn't a change), an image with its size (``None`` while it isn't
+    loaded: reading it would load it), file and unsaved edits, a ramp texture with its stops (no
+    pixels)."""
     if isinstance(value, bpy.types.Image):
-        return ('image', value.session_uid, tuple(value.size), value.filepath, value.is_dirty)
+        return ('image', value.session_uid, tuple(value.size) if value.has_data else None, value.filepath,
+                value.is_dirty)
     if isinstance(value, bpy.types.Texture):
         ramp = getattr(value, 'color_ramp', None)
         return ('ramp', value.session_uid, None if ramp is None else
@@ -110,9 +118,11 @@ def _rna_values(item, value=_value, skip=()):
 def row_signature(row) -> tuple:
     """What material row ``row`` makes the export from: ``(((field, value), ...), sources)``, its
     fields but its "Set in Nodes" records (``node_overrides``: reading the nodes back records
-    them, not a panel edit), and what it reads from its Blender material: the roughness and
-    metalness (``scan.phong_sources``, offsets applied), the base color and the specular."""
-    return (_rna_values(row, _row_value, skip=('node_overrides',)),
+    them, not a panel edit) and the Roughness and Metallic sliders (their getters read the
+    images' pixels; the sources and offsets they come from are here), and what it reads from its
+    Blender material: the roughness and metalness (``scan.phong_sources``, offsets applied), the
+    base color and the specular."""
+    return (_rna_values(row, _row_value, skip=('node_overrides', 'roughness', 'metallic')),
             _value((*phong_sources(row).values(), trace_base(row.mat), trace_specular(row.mat))))
 
 
@@ -149,8 +159,20 @@ def _shape(sources) -> tuple:
 
     def channel(source):
         image, name, _, offset = source
-        return None if image is None else (image[:3], name, offset != 0.0)  # ('image', uid, size)
+        return None if image is None else (image[1], image[2], name, offset != 0.0)  # image's uid, size
     return channel(rough), channel(metal), metal[0] is None and float(shifted(metal[2], metal[3])) > 0.0
+
+
+def _reshaped(before, after) -> bool:
+    """Whether :func:`_shape` changed from sources ``before`` to ``after``; an image whose size
+    one side doesn't know (not loaded then, :func:`_value`) is taken as the same size."""
+    old, new = _shape(before), _shape(after)
+
+    def same(a, b):
+        if a is None or b is None:
+            return a is b
+        return a[0] == b[0] and a[2:] == b[2:] and (a[1] is None or b[1] is None or a[1] == b[1])
+    return old[2] != new[2] or not all(same(a, b) for a, b in zip(old[:2], new[:2]))
 
 
 def _changed(before, after) -> set:
@@ -203,20 +225,33 @@ def _key(scene, row):
 
 
 def _material_nodes(tree, row) -> dict:
-    """``chains.material_nodes`` of ``row``'s material. Renamed since its nodes were tagged (the
-    VMT node's material follows a rename, the tags don't; no material has the old name now),
-    they are tagged again first."""
+    """``chains.material_nodes`` of ``row``'s material. When the nodes under its name aren't its
+    own (the VMT node's material is another: renamed since they were tagged, maybe with another
+    material taking the old name), the tree's tags follow the renames first (:func:`_retag`)."""
     nodes = material_nodes(tree, row.mat)
-    if 'vmt' in nodes:
+    if 'vmt' in nodes and getattr(nodes['vmt'][0], 'mat', None) == row.mat:
         return nodes
-    vmt = build.material_vmt(tree, row.mat)
-    old = None if vmt is None else vmt.get(MATERIAL_TAG)
-    if old is None or old == row.mat.name or old in bpy.data.materials:
-        return nodes
-    for node in tree.nodes:
-        if node.get(MATERIAL_TAG) == old and ROLE_TAG in node:
-            tag(node, row.mat.name, node[ROLE_TAG])
+    _retag(tree)
     return material_nodes(tree, row.mat)
+
+
+def _retag(tree):
+    """Tag each material's nodes again with the name of its VMT node's material, where they
+    differ: all at once, as two materials may have swapped names. Not when the old name's
+    material has no VMT node now (the VMT node was pointed at another material, not renamed), nor
+    to a name another VMT node keeps or two of them would take."""
+    vmts = [node for node in tree.nodes if node.get(ROLE_TAG) == 'vmt' and MATERIAL_TAG in node]
+    pointed = {node.mat for node in vmts if getattr(node, 'mat', None) is not None}
+    renames = {node[MATERIAL_TAG]: node.mat.name for node in vmts
+               if getattr(node, 'mat', None) is not None and node[MATERIAL_TAG] != node.mat.name
+               and bpy.data.materials.get(node[MATERIAL_TAG]) in (None, *pointed)}
+    kept = {node[MATERIAL_TAG] for node in vmts} - renames.keys()
+    taken = list(renames.values())
+    renames = {old: new for old, new in renames.items() if new not in kept and taken.count(new) == 1}
+    for node in tree.nodes:
+        new = renames.get(node.get(MATERIAL_TAG))
+        if new is not None and ROLE_TAG in node:
+            tag(node, new, node[ROLE_TAG])
 
 
 def _take(key, tree, row):
@@ -228,6 +263,7 @@ def _forget():
     _snapshots.clear()
     _last.clear()
     _submitted.clear()
+    _derived.clear()
     derive.cancel()
 
 
@@ -245,20 +281,48 @@ def _take_model(scene, settings, output):
     _snapshots[key] = _last[key] = model_signature(settings), model_node_signature(output)
 
 
-def snapshot(settings) -> None:
+def snapshot(settings, reconcile=False) -> None:
     """Every material of ``settings`` and its model fields as they are now are the synced state
-    (undo, redo, a load, Build Nodes): nothing syncs until the next edit; the worker's pending
-    results are dropped."""
+    (a load, Build Nodes): nothing syncs until the next edit; the worker's pending results are
+    dropped. With ``reconcile`` (undo, redo: Blender saves a step at an edit, before the timer
+    writes the other side) the nodes are first brought to the panel where they hold it apart, as
+    when both changed (:func:`_reconcile`)."""
     _forget()
     tree = settings.tree
     if not _linked(tree):
         return
-    for row in settings.materials:
-        if row.mat is not None and 'vmt' in _material_nodes(tree, row):
-            _take(_key(settings.id_data, row), tree, row)
+    scene = settings.id_data
     output = _output(settings)
     if output is not None:
-        _take_model(settings.id_data, settings, output)
+        if reconcile:
+            try:
+                _forward_model(scene, settings, output, links.model_differing(settings, output))
+            except Exception as exc:  # the materials must still be taken
+                print(f'SourceIO UI: sync Model Setup: {exc}')
+        _take_model(scene, settings, output)
+    for row in settings.materials:
+        if row.mat is None:
+            continue
+        nodes = _material_nodes(tree, row)
+        if 'vmt' not in nodes:
+            continue
+        if reconcile:
+            try:
+                _reconcile(scene, settings, row, nodes)
+            except Exception as exc:  # one material must not stop the others
+                print(f'SourceIO UI: sync {row.mat.name}: {exc}')
+        _take(_key(scene, row), tree, row)
+
+
+def _reconcile(scene, settings, row, nodes):
+    """Run the links of the fields ``row``'s material ``nodes`` hold apart from the row, and send
+    a Phong row's derived values to the worker again (the nodes may hold an older row's)."""
+    held = links.differing(row, links.inverses(row, nodes))
+    if held:
+        signature = row_signature(row)
+        _forward(scene, settings, row, signature, signature, held)
+    if _phong(row) and row.mat.name not in _submitted:
+        _submit(scene, row, derive.ROW_FIELDS)
 
 
 def _note(scene_name, materials):
@@ -301,7 +365,7 @@ def _submit(scene, row, changed):
     """Send ``row``'s derived values to the worker when ``changed`` fields feed them."""
     if row.shader == 'VERTEXLIT' and not derive.ROW_FIELDS.isdisjoint(changed):
         derive.submit(row.mat.name, derive.gather(row))
-        _submitted[row.mat.name] = scene.name, row.mat.as_pointer()
+        _submitted[row.mat.name] = scene.name, row.mat.as_pointer(), row_signature(row)
 
 
 def _reshapes(link, row, nodes, changed) -> bool:
@@ -338,7 +402,7 @@ def _forward(scene, settings, row, before, after, held=()):
         elif _reshapes(link, row, nodes, changed):
             link.forward(row, nodes)
             nodes = material_nodes(tree, row.mat)
-    if _phong(row) and _shape(before[1]) != _shape(after[1]):
+    if _phong(row) and _reshaped(before[1], after[1]):
         links.rebuild(row, 'base', 'normal')
     _submit(scene, row, changed)
 
@@ -380,7 +444,9 @@ def _sync(scene, settings, row) -> bool:
     elif graph:
         if derive.pending(row.mat.name):  # the nodes don't hold its derived values yet
             return False
-        links.apply_inverse(row, links.read_back(row, nodes))
+        cached = _derived.get(key)
+        derived = cached[1] if cached is not None and cached[0] == now[0] else None
+        links.apply_inverse(row, links.read_back(row, nodes, derived))
         _follow(scene, settings, row, now[0], row_signature(row))
     else:
         return True
@@ -449,7 +515,7 @@ def _apply_ready():
     values set in the nodes stay). Into nodes as synced, the result is synced too."""
     for name, _generation, values in derive.ready():
         try:
-            scene_name, pointer = _submitted.pop(name, (None, None))
+            scene_name, pointer, signature = _submitted.pop(name, (None, None, None))
             settings = getattr(bpy.data.scenes.get(scene_name or ''), 'sio_character', None)
             if settings is None or not _linked(settings.tree):
                 continue
@@ -465,6 +531,7 @@ def _apply_ready():
             with build._updates_paused(tree):
                 derive.apply(row, {role: found for role, found in nodes.items() if ROLE_CHAIN.get(role) not in custom},
                              values if _phong(row) else None)
+            _derived[key] = signature, values
             if as_synced:
                 taken = node_signature(material_nodes(tree, row.mat))
                 _snapshots[key] = synced[0], taken
@@ -512,19 +579,31 @@ def _depsgraph_changed(scene, depsgraph):
     mark(scene, depsgraph)
 
 
-@persistent
-def _restored(*_args):
-    """Undo, redo or a file load: what Blender restored is the synced state."""
+def _restore(reconcile):
     _marked.clear()
     settings = getattr(getattr(bpy.context, 'scene', None), 'sio_character', None)
     if settings is None:
         _forget()
     else:
-        snapshot(settings)
+        snapshot(settings, reconcile)
 
 
-_HANDLERS = (('depsgraph_update_post', _depsgraph_changed), ('undo_post', _restored),
-             ('redo_post', _restored), ('load_post', _restored))
+@persistent
+def _undone(*_args):
+    """Undo or redo: Blender saves a step at an edit, before the timer writes the other side, so
+    the step it restored may hold the panel and the nodes apart; the panel wins (as when both
+    changed), then that is the synced state."""
+    _restore(reconcile=True)
+
+
+@persistent
+def _loaded(*_args):
+    """A file load: what was saved is the synced state."""
+    _restore(reconcile=False)
+
+
+_HANDLERS = (('depsgraph_update_post', _depsgraph_changed), ('undo_post', _undone),
+             ('redo_post', _undone), ('load_post', _loaded))
 
 
 def register():

@@ -349,6 +349,8 @@ size, diameter).
   Nodes** once; the Materials panel says so.
 - Painting an image (after the first stroke) or editing inside a node group a
   material uses doesn't start a sync by itself.
+- A VTF Output's folder changed on its own in the nodes isn't read back: it
+  goes back to the **Material Folder** the next time that changes.
 
 ## If Build says no
 
