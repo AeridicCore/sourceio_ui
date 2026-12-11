@@ -539,18 +539,25 @@ symmetric across X: the opposite bone's frame is mirrored with its X axis
 flipped, so Side Limit and the bounce Left Range turn over (`(min, max)` →
 `(−max, −min)`), and the rest is copied unchanged.
 
-**Simulate** (`jiggle_sim.py`) runs a Python port of Valve's
-`CJiggleBones::BuildJiggleTransformations` (Source SDK 2013) on the rig's pose
+**Simulate** (`jiggle_sim.py`) runs SourceIO's native jiggle bone solver
+(`pylib.studiomdl.JiggleSimulation`, Source's own jiggle code) on the rig's pose
 bones from a 60 Hz timer, with the panel's recipes (no Build or compile). As in
 the engine, the bone's local Z is its forward axis (the tip is at base + length
 · Z), and gravity pulls along world −Z. SourceIO exports joints with Blender's
 rest frames, so a chain swings around its bones' Z axes in SFM too. Time is
-simulated in fixed 1/60 s steps (the engine at 60 fps), at most four per tick, so
-a slow viewport gets slow motion rather than ever longer catch-up steps. A stall
-over 0.5 s restarts every bone at its pose. The engine's 20 fps cut-off isn't
-copied, because it depends on the machine running Blender. Friction and bounce at
-the yaw and pitch limits do nothing: Valve removed them in 2010, and the tip just
-stops at a limit.
+simulated in fixed 1/120 s steps, at most eight per tick, so a slow viewport gets
+slow motion rather than ever longer catch-up steps. The solver follows Valve's
+spring rule in 1/120 s steps but acts stiffer in longer ones (about 1.5 times at
+1/60 s), so the fixed step keeps the motion the same at any viewport frame rate.
+A stall over 0.5 s restarts every bone at its pose. A slider edit reaches the
+running simulation (the swing carries on); adding or removing bones restarts the
+chains at their pose. The solver leaves gravity off Swing (rigid) bones, so they
+are sent as Spring bones without a yaw/pitch spring, which is what a rigid bone is
+in Valve's code. With these, it matches a line-for-line Python port of
+Valve's `CJiggleBones::BuildJiggleTransformations` (Source SDK 2013) stepped the
+same way to within 0.001° (`Code\jiggle_compare\equivalence.py`). Friction and
+bounce at the yaw and pitch limits do nothing: Valve removed them in 2010, and the
+tip just stops at a limit.
 
 Each bone's own pose is stored on it (`sio_jiggle_basis`) before it's first
 written, as the target it springs toward. When a bone's simulation ends (Simulate
@@ -562,11 +569,8 @@ the simulation wrote becomes the target: as keyed when the frame changed,
 otherwise as a hand edit applied on top of the target, so the jiggle offset on
 screen doesn't become part of the pose. Bones with enabled constraints are
 skipped. While Simulate runs,
-SourceIO's *Simulate jiggle bones* on the compiled preview is kept off (the
-compiled model follows the rig's pose, so it shows this simulation), and it gets
-its value back afterwards. The simulator sits behind `jiggle_sim.Simulator`
-(`SIMULATOR`), so an HLMV-backed one can replace it once SourceIO's viewer can
-return the jiggled bones.
+SourceIO's own *Jiggle the rig* on the model output is kept off (it would write
+the same bones), and it gets its value back afterwards.
 
 ### Build
 
