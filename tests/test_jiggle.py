@@ -329,6 +329,29 @@ class JiggleUiTest(unittest.TestCase):
         self.assertEqual([row.start_bone for row in self.settings.jiggle_chains], ['hair.1'])
         self.assertEqual(self.settings.jiggle_index, 0)
 
+    def test_copy_paste_chain_values(self):
+        ui._copied_chain = None
+        self.assertFalse(bpy.ops.sio_character.jiggle_paste.poll())  # nothing copied yet
+        source, target = self.add('hair.1'), self.add('tail.1')
+        jiggle_presets.apply_preset(source, 'dangling')
+        source.side_stiffness, source.use_side_limit, source.side_limit = 33.0, True, (-5.0, 7.0)
+        jiggle_presets.apply_preset(target, 'ears')
+        target.node_edited = True
+        self.settings.jiggle_index = 0
+        self.assertEqual(bpy.ops.sio_character.jiggle_copy(), {'FINISHED'})
+        self.settings.jiggle_index = 1
+        self.assertEqual(bpy.ops.sio_character.jiggle_paste(), {'FINISHED'})
+        for prop in source.bl_rna.properties:
+            name = prop.identifier
+            if name in ('uid', 'start_bone', 'node_edited', 'rna_type', 'name'):
+                continue
+            value, pasted = getattr(source, name), getattr(target, name)
+            self.assertEqual(tuple(pasted) if hasattr(pasted, '__len__') and not isinstance(pasted, str)
+                             else pasted, tuple(value) if hasattr(value, '__len__') and not isinstance(value, str)
+                             else value, name)
+        self.assertEqual((target.start_bone, target.node_edited), ('tail.1', True))
+        self.assertNotEqual(target.uid, source.uid)
+
     def test_preset_operator(self):
         row = self.add('hair.1')
         bpy.ops.sio_character.jiggle_preset(preset='ears')

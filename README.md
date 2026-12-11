@@ -304,6 +304,7 @@ panel starts closed; click its title to open it.
 | **Simulate** | Jiggles the chains on the rig live, the way Source does, while you pose, play the animation or move the rig. It reads the panel directly, so every change shows at once, with no Build or compile. Turning it off puts the bones back as they were. Bones driven by constraints aren't simulated (the panel says how many). |
 | **+** / **−** | Add a chain starting at the bone selected in Pose Mode (with the Hair preset) / remove the selected chain. |
 | Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
+| Copy / Paste (beside **Preset**) | Copy the selected chain's values, then select another chain and paste them (its start bone stays). |
 | The line below | Which bones jiggle, and where the chain stopped at a split. |
 | **Spring / Swing / Off** | Spring: the bone swings and springs back to its pose. Swing: it hangs and swings freely under its weight, held only by its limits. Off: only Bounce moves it. |
 | **Bounce** | The root of the chain's first bone bounces on a spring of its own (breasts, bellies). |

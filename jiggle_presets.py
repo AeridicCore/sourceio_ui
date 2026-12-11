@@ -30,6 +30,13 @@ ITEMS = [(key, label, f'Replace this chain\'s values with {label}') for key, (la
 _KEPT = {'uid', 'start_bone', 'node_edited', 'name', 'rna_type'}
 
 
+def chain_values(row) -> dict:
+    """Every value of ``row`` a preset sets (all but which chain it is), as plain data."""
+    return {prop.identifier: (tuple(value) if hasattr(value, '__len__') and not isinstance(value, str) else value)
+            for prop in row.bl_rna.properties if prop.identifier not in _KEPT and not prop.is_readonly
+            for value in (getattr(row, prop.identifier),)}
+
+
 def apply_preset(row, key):
     """Set every value of ``row`` from preset ``key``; the ones it doesn't list to their defaults."""
     for prop in row.bl_rna.properties:

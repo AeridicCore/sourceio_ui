@@ -17,7 +17,7 @@ from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .jiggle import chain_bones, chain_problem, new_uid
-from .jiggle_presets import ITEMS as JIGGLE_PRESETS, PRESETS as JIGGLE_PRESET_DATA, apply_preset
+from .jiggle_presets import ITEMS as JIGGLE_PRESETS, PRESETS as JIGGLE_PRESET_DATA, apply_preset, chain_values
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
 from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
@@ -1145,6 +1145,8 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         line.prop_search(row, 'start_bone', rig.data, 'bones', text='')
         label = JIGGLE_PRESET_DATA[row.preset][0] if row.preset in JIGGLE_PRESET_DATA else 'Preset'
         line.operator_menu_enum('sio_character.jiggle_preset', 'preset', text=label, icon='PRESET')
+        line.operator('sio_character.jiggle_copy', text='', icon='COPYDOWN')
+        line.operator('sio_character.jiggle_paste', text='', icon='PASTEDOWN')
         text, icon = jiggle_line(row, rig)
         note = layout.row()
         note.alert = icon == 'ERROR'
@@ -1259,6 +1261,51 @@ class SCB_OT_JigglePreset(bpy.types.Operator):
 
     def execute(self, context):
         apply_preset(_active_chain(context), self.preset)
+        sync.mark(context.scene)
+        return {'FINISHED'}
+
+
+#: Jiggle chain values copied with the copy button: ``{'values': chain_values, 'source': start bone}``.
+_copied_chain = None
+
+
+class SCB_OT_JiggleCopy(bpy.types.Operator):
+    """Copy the selected chain's values (everything but its start bone)"""
+    bl_idname = 'sio_character.jiggle_copy'
+    bl_label = 'Copy Jiggle Values'
+
+    @classmethod
+    def poll(cls, context):
+        return _active_chain(context) is not None
+
+    def execute(self, context):
+        global _copied_chain
+        row = _active_chain(context)
+        _copied_chain = {'values': chain_values(row), 'source': row.start_bone or 'the chain'}
+        self.report({'INFO'}, f'Copied the jiggle values of {_copied_chain["source"]}')
+        return {'FINISHED'}
+
+
+class SCB_OT_JigglePaste(bpy.types.Operator):
+    """Paste the copied jiggle values onto the selected chain"""
+    bl_idname = 'sio_character.jiggle_paste'
+    bl_label = 'Paste Jiggle Values'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return _copied_chain is not None and _active_chain(context) is not None
+
+    @classmethod
+    def description(cls, context, properties):
+        if _copied_chain is None:
+            return "Copy a chain's jiggle values first"
+        return f'Paste the jiggle values copied from {_copied_chain["source"]} onto the selected chain'
+
+    def execute(self, context):
+        row = _active_chain(context)
+        for name, value in _copied_chain['values'].items():
+            setattr(row, name, value)
         sync.mark(context.scene)
         return {'FINISHED'}
 
@@ -1424,4 +1471,4 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_jiggle, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
            SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset, SCB_OT_ResetNodeOverride,
-           SCB_OT_JiggleEdit, SCB_OT_JigglePreset, SCB_OT_JiggleReset)
+           SCB_OT_JiggleEdit, SCB_OT_JigglePreset, SCB_OT_JiggleCopy, SCB_OT_JigglePaste, SCB_OT_JiggleReset)
