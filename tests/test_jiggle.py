@@ -1,11 +1,15 @@
 """Jiggle Bones panel: chain walk, the recipes a chain row makes, presets."""
 
+import contextlib
+import io
 import unittest
+from concurrent.futures import wait
+from types import SimpleNamespace
 
 import bpy
 
 from SourceIO.blender_bindings.source1.export_graph.plan import graph_jiggles
-from sourceio_ui import jiggle, jiggle_presets, stale
+from sourceio_ui import derive, jiggle, jiggle_presets, stale, sync
 from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.tests import fixtures, test_build
@@ -175,6 +179,93 @@ class JiggleBuildTest(unittest.TestCase):
         self.hair.node_edited = True
         self.assertEqual(bpy.ops.sio_character.build('EXEC_DEFAULT'), {'FINISHED'})
         self.assertFalse(self.hair.node_edited)
+
+
+class JiggleSyncTest(unittest.TestCase):
+    """The built tree's jiggle nodes follow the panel; a node edit flags its chain."""
+    add, jiggle_nodes = JiggleTest.add, JiggleBuildTest.jiggle_nodes
+
+    def setUp(self):
+        JiggleBuildTest.setUp(self)
+        self.tree = build_tree(self.scene)
+        sync.snapshot(self.settings)
+
+    def tearDown(self):
+        wait([future for _, _, future in derive._jobs])
+        derive.ready()
+        if bpy.app.timers.is_registered(sync.tick):
+            bpy.app.timers.unregister(sync.tick)
+        test_build.BuildTest.tearDown(self)
+
+    def settle(self):
+        """An edit: the depsgraph handler marks, the timer ticks twice; what it printed."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            sync.mark(self.scene)
+            sync.tick()
+            sync.tick()
+        return out.getvalue()
+
+    def node(self, bone='hair.1'):
+        return next(node for node in self.jiggle_nodes(self.tree) if node.bone == bone)
+
+    def test_panel_edit_reaches_nodes(self):
+        self.hair.side_stiffness = 30.0
+        self.settle()
+        self.assertAlmostEqual(self.node().yaw_stiffness, 30.0, places=4)
+
+    def edit_node(self):
+        self.node().yaw_damping = 9.0
+        self.settle()
+
+    def test_node_edit_flags_chain(self):
+        self.edit_node()
+        self.assertTrue(self.hair.node_edited)
+        self.hair.side_damping = 1.0
+        self.settle()
+        self.assertAlmostEqual(self.node().yaw_damping, 9.0, places=4)  # the hand edit stays
+
+    def test_reset_to_panel(self):
+        self.edit_node()
+        sync.reset_jiggle_chain(self.settings, self.hair)
+        self.assertFalse(self.hair.node_edited)
+        self.assertAlmostEqual(self.node().yaw_damping, self.hair.side_damping, places=4)
+        self.settle()
+        self.assertFalse(self.hair.node_edited)  # its own write isn't taken for a node edit
+
+    def test_scale_change_updates_length(self):
+        self.settings.model_scale = 1.0
+        self.settle()
+        self.assertAlmostEqual(self.node().length, 0.1, places=4)
+
+    def test_missing_bone_skips_chain(self):
+        before = self.node().yaw_stiffness
+        bpy.context.view_layer.objects.active = self.rig
+        bpy.ops.object.mode_set(mode='EDIT')
+        self.rig.data.edit_bones['hair.1'].name = 'strand.1'
+        bpy.ops.object.mode_set(mode='OBJECT')
+        self.hair.side_stiffness = 5.0
+        printed = self.settle()
+        self.assertNotIn('Jiggle', printed)
+        self.assertEqual(self.node().yaw_stiffness, before)
+
+    def test_preset_on_edited_chain_keeps_nodes(self):
+        self.edit_node()
+        jiggle_presets.apply_preset(self.hair, 'ears')
+        self.settle()
+        self.assertAlmostEqual(self.node().yaw_damping, 9.0, places=4)
+        self.assertTrue(self.hair.node_edited)
+
+    def test_undo_snapshot_writes_unedited_chains(self):
+        self.hair.side_stiffness = 33.0  # not settled: an undo step saved before the timer wrote it
+        sync.snapshot(self.settings, reconcile=True)
+        self.assertAlmostEqual(self.node().yaw_stiffness, 33.0, places=4)
+
+    def test_rig_armature_update_marks_the_scene(self):
+        sync._marked.clear()
+        update = SimpleNamespace(id=SimpleNamespace(original=self.rig.data))
+        sync.mark(self.scene, SimpleNamespace(updates=[update]))
+        self.assertIn(self.scene.name, sync._marked)
 
 
 if __name__ == '__main__':

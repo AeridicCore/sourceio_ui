@@ -25,6 +25,14 @@ Model Setup and the eye settings (``links.MODEL_LINKS``) sync the same way, as o
 (:func:`model_signature`) against what the model output, eye and material nodes hold of them
 (:func:`model_node_signature`).
 
+The Jiggle Bones chains are one more entry (:func:`_sync_jiggle`), per chain: the recipes its row
+makes (:func:`jiggle_signature`, Scale and bone lengths included; an edit of the rig's bones marks
+the scene) against what its tagged nodes make (:func:`jiggle_node_signature`). A panel change is
+written into the chain's nodes; a node change flags the chain (``node_edited``) instead of being
+read back (a per-bone edit has no per-chain value to land in), and forward sync leaves a flagged
+chain until Reset to Panel (:func:`reset_jiggle_chain`) or Build Nodes. Which nodes a chain has
+is Build's (``stale``).
+
 A texture both sides hold (a light or phong warp ramp) counts on the nodes' side only (by its
 stops), an image (base, normal, iris) on the row's (its size and unsaved edits, as the derived
 values read its pixels): an edit to either isn't taken for an edit of both sides.
@@ -33,7 +41,7 @@ values read its pixels): an edit to either isn't taken for an edit of both sides
 import bpy
 from bpy.app.handlers import persistent
 
-from . import build, derive, links, phong_preview
+from . import build, derive, jiggle, links, phong_preview
 from .chains import MATERIAL_TAG, ROLE_CHAIN, ROLE_TAG, TREE_TAG, incoming_links, material_nodes, tag
 from .scan import phong_sources, shifted, trace_base, trace_specular
 
@@ -41,7 +49,8 @@ from .scan import phong_sources, shifted, trace_base, trace_specular
 POLL = 0.3
 
 #: ``(scene pointer, material pointer)`` → ``(row signature, node signature)`` as last synced;
-#: ``(scene pointer, MODEL)`` → ``(model signature, model node signature)``.
+#: ``(scene pointer, MODEL)`` → ``(model signature, model node signature)``; ``(scene pointer,
+#: JIGGLE)`` → ``(jiggle signature, jiggle node signature)``.
 _snapshots = {}
 #: The same as the last tick saw them: a material unchanged since then has settled.
 _last = {}
@@ -209,6 +218,32 @@ def model_node_signature(output) -> tuple:
     return tuple(signature)
 
 
+def jiggle_signature(settings) -> dict:
+    """Chain uid → the recipes its row makes now, or why it makes none."""
+    signature = {}
+    for row in settings.jiggle_chains:
+        try:
+            signature[row.uid] = jiggle.chain_recipes(row, settings.rig, settings.model_scale)
+        except ValueError as exc:
+            signature[row.uid] = str(exc)
+    return signature
+
+
+def jiggle_node_signature(tree) -> dict:
+    """Chain uid → ``((node name, recipe or why none), ...)`` of its tagged nodes."""
+    signature = {}
+    for node in tree.nodes:
+        uid = node.get(jiggle.JIGGLE_TAG)
+        if uid is None:
+            continue
+        try:
+            made = node.recipe()
+        except ValueError as exc:
+            made = str(exc)
+        signature[uid] = (*signature.get(uid, ()), (node.name, made))
+    return signature
+
+
 # The engine.
 
 def _linked(tree) -> bool:
@@ -269,6 +304,8 @@ def _forget():
 
 #: The key of the model in :data:`_snapshots` and :data:`_last`, beside the materials'.
 MODEL = 'model'
+#: The key of the jiggle chains, beside the model's.
+JIGGLE = 'jiggle'
 
 
 def _output(settings):
@@ -279,6 +316,32 @@ def _take_model(scene, settings, output):
     """The model fields as they are now are the synced state."""
     key = scene.as_pointer(), MODEL
     _snapshots[key] = _last[key] = model_signature(settings), model_node_signature(output)
+
+
+def _take_jiggle(scene, settings):
+    """The jiggle chains as they are now are the synced state."""
+    key = scene.as_pointer(), JIGGLE
+    _snapshots[key] = _last[key] = jiggle_signature(settings), jiggle_node_signature(settings.tree)
+
+
+def _write_chains(settings, rows):
+    """Write each row's recipes into its nodes; a row that makes none is skipped (the panel says why)."""
+    tree = settings.tree
+    with build._updates_paused(tree):
+        for row in rows:
+            try:
+                recipes = jiggle.chain_recipes(row, settings.rig, settings.model_scale)
+            except ValueError:
+                continue
+            jiggle.fill_nodes(jiggle.chain_nodes(tree, row.uid), recipes, settings.rig)
+
+
+def reset_jiggle_chain(settings, row) -> None:
+    """Reset to Panel: the panel's values into ``row``'s nodes, its flag cleared, taken as synced."""
+    row.node_edited = False
+    if _linked(settings.tree):
+        _write_chains(settings, (row,))
+        _take_jiggle(settings.id_data, settings)
 
 
 def snapshot(settings, reconcile=False) -> None:
@@ -300,6 +363,12 @@ def snapshot(settings, reconcile=False) -> None:
             except Exception as exc:  # the materials must still be taken
                 print(f'SourceIO UI: sync Model Setup: {exc}')
         _take_model(scene, settings, output)
+    if reconcile:
+        try:
+            _write_chains(settings, [row for row in settings.jiggle_chains if not row.node_edited])
+        except Exception as exc:  # the materials must still be taken
+            print(f'SourceIO UI: sync Jiggle Bones: {exc}')
+    _take_jiggle(scene, settings)
     for row in settings.materials:
         if row.mat is None:
             continue
@@ -342,19 +411,22 @@ def mark(scene, depsgraph=None) -> None:
     if settings is None or not _linked(settings.tree):
         return
     materials = None
+    rig = settings.rig.data if settings.rig is not None else None
     if depsgraph is not None and len(depsgraph.updates):
-        materials = set()
+        materials, bones = set(), False
         for update in depsgraph.updates:
             data = update.id.original
             if data == settings.tree or data == scene or isinstance(data, (bpy.types.Image, bpy.types.Texture)):
                 materials = None
                 break
-            if isinstance(data, bpy.types.Material):
+            if rig is not None and data == rig:  # bone lengths: the jiggle chains'
+                bones = True
+            elif isinstance(data, bpy.types.Material):
                 materials.add(data.as_pointer())
             elif isinstance(data, bpy.types.NodeTree):
                 materials.update(row.mat.as_pointer() for row in settings.materials
                                  if row.mat is not None and row.mat.node_tree == data)
-        if materials is not None and not materials:
+        if materials is not None and not materials and not bones:
             return
     _note(scene.name, materials)
     if not bpy.app.timers.is_registered(tick):
@@ -510,6 +582,32 @@ def _sync_model(scene, settings) -> bool:
     return True
 
 
+def _sync_jiggle(scene, settings) -> bool:
+    """:func:`_sync` of the jiggle chains; ``False`` while not settled. Chains whose nodes changed
+    are flagged first, so a panel edit made at the same time never overwrites a hand edit."""
+    key = scene.as_pointer(), JIGGLE
+    now = jiggle_signature(settings), jiggle_node_signature(settings.tree)
+    if _last.get(key) != now:
+        _last[key] = now
+        return False
+    synced = _snapshots.get(key)
+    if synced is None:
+        _snapshots[key] = now
+        return True
+    panel = {uid for uid in now[0].keys() | synced[0].keys() if now[0].get(uid) != synced[0].get(uid)}
+    graph = {uid for uid in now[1].keys() | synced[1].keys() if now[1].get(uid) != synced[1].get(uid)}
+    if not panel and not graph:
+        return True
+    rows = {row.uid: row for row in settings.jiggle_chains}
+    for uid in graph & rows.keys():
+        rows[uid].node_edited = True
+    if panel & graph:
+        print('SourceIO UI: Jiggle Bones: nodes and panel both changed; edited chains kept')
+    _write_chains(settings, [rows[uid] for uid in panel & rows.keys() if not rows[uid].node_edited])
+    _take_jiggle(scene, settings)
+    return True
+
+
 def _apply_ready():
     """Write the worker's latest results into their materials' nodes (not into custom chains;
     values set in the nodes stay). Into nodes as synced, the result is synced too."""
@@ -556,6 +654,11 @@ def tick():
                 _note(scene_name, set())
         except Exception as exc:  # the materials must still sync
             print(f'SourceIO UI: sync Model Setup: {exc}')
+        try:
+            if not _sync_jiggle(settings.id_data, settings):
+                _note(scene_name, set())
+        except Exception as exc:  # the materials must still sync
+            print(f'SourceIO UI: sync Jiggle Bones: {exc}')
         waiting = set()
         for row in settings.materials:
             if row.mat is None or marked is not None and row.mat.as_pointer() not in marked:
