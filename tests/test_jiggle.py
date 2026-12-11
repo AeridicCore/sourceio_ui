@@ -4,8 +4,11 @@ import unittest
 
 import bpy
 
-from sourceio_ui import jiggle, jiggle_presets
-from sourceio_ui.tests import fixtures
+from SourceIO.blender_bindings.source1.export_graph.plan import graph_jiggles
+from sourceio_ui import jiggle, jiggle_presets, stale
+from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
+from sourceio_ui.flex_plan import PlanError
+from sourceio_ui.tests import fixtures, test_build
 
 SCALE = 39.37
 
@@ -104,6 +107,74 @@ class JiggleTest(unittest.TestCase):
         row.allow_stretch = True
         jiggle_presets.apply_preset(row, 'hair')
         self.assertFalse(row.allow_stretch)
+
+
+class JiggleBuildTest(unittest.TestCase):
+    """BuildTest's scene with the chain bones: a hair chain and a bouncing breast bone."""
+    add = JiggleTest.add
+
+    def setUp(self):
+        test_build.BuildTest.setUp(self)
+        self.rig = self.settings.rig
+        add_chain_bones(self.rig)
+        self.hair = self.add('hair.1')
+        jiggle_presets.apply_preset(self.hair, 'hair')
+        self.breast = self.add('breast.L')
+        jiggle_presets.apply_preset(self.breast, 'breasts')
+
+    def tearDown(self):
+        test_build.BuildTest.tearDown(self)
+
+    def jiggle_nodes(self, tree):
+        return [node for node in tree.nodes if node.bl_idname == 'SourceIOJiggleBoneNode']
+
+    def test_build_makes_linked_nodes(self):
+        tree = build_tree(self.scene)
+        nodes = self.jiggle_nodes(tree)
+        self.assertEqual(len(nodes), 4)
+        target = tree.nodes[OUTPUT_NODE_NAME].inputs['Procedural bones']
+        linked = {link.from_node for link in tree.links if link.to_socket == target}
+        self.assertTrue(set(nodes) <= linked)
+        self.assertEqual(sorted(node[jiggle.JIGGLE_TAG] for node in nodes),
+                         sorted([self.hair.uid] * 3 + [self.breast.uid]))
+
+        def key(recipe):
+            return recipe.bone, recipe.flexible, recipe.rigid, recipe.base_spring, round(recipe.length, 3)
+
+        expected = [*jiggle.chain_recipes(self.hair, self.rig, self.settings.model_scale),
+                    *jiggle.chain_recipes(self.breast, self.rig, self.settings.model_scale)]
+        self.assertEqual(sorted(map(key, graph_jiggles(tree.nodes[OUTPUT_NODE_NAME]))), sorted(map(key, expected)))
+
+    def test_build_refuses_off_without_bounce(self):
+        self.breast.bounce = False
+        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: breast\.L: Motion Off needs Bounce'):
+            build_tree(self.scene)
+
+    def test_build_refuses_overlap(self):
+        self.add('hair.2')
+        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: hair\.2 is in the chains of hair\.1 and hair\.2'):
+            build_tree(self.scene)
+
+    def test_build_refuses_helper_overlap(self):
+        helper = self.settings.helpers.add()
+        helper.bone, helper.control_bone = 'hair.2', 'tail.1'
+        trigger = helper.triggers.add()
+        trigger.tolerance = 90.0
+        with self.assertRaisesRegex(PlanError, r'Jiggle Bones: hair\.2 is also a Procedural Bones helper'):
+            build_tree(self.scene)
+
+    def test_stale_after_start_bone_change(self):
+        build_tree(self.scene)
+        self.hair.side_stiffness = 10.0  # a value: the sync carries it
+        self.assertNotIn('Jiggle Bones', stale.changed_parts(self.settings))
+        self.hair.start_bone = 'tail.1'
+        self.assertIn('Jiggle Bones', stale.changed_parts(self.settings))
+
+    def test_build_clears_node_edited(self):
+        build_tree(self.scene)
+        self.hair.node_edited = True
+        self.assertEqual(bpy.ops.sio_character.build('EXEC_DEFAULT'), {'FINISHED'})
+        self.assertFalse(self.hair.node_edited)
 
 
 if __name__ == '__main__':

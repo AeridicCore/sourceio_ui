@@ -101,7 +101,8 @@ class StaleTest(test_procedural.ProceduralTest):
         for name in ('body_female', 'head'):
             links.add_override(self.material_row(name), 'pbr_to_phong', 'exponent_scale')
         self.assertEqual(self.invoke(), ({'RUNNING_MODAL'},
-                                         ['2 materials have edits made in the nodes; Build Nodes replaces them'], []))
+                                         ['2 materials or jiggle chains have edits made in the nodes; '
+                                          'Build Nodes replaces them'], []))
 
     def test_build_asks_before_replacing_a_rewired_chain(self):
         tree = build_tree(self.scene)
@@ -111,7 +112,8 @@ class StaleTest(test_procedural.ProceduralTest):
         tree.links.new(math.outputs['Result'], phong.inputs['Roughness'])
         self.assertEqual(row.node_overrides.values(), [])
         self.assertEqual(self.invoke(), ({'RUNNING_MODAL'},
-                                         ['1 materials have edits made in the nodes; Build Nodes replaces them'], []))
+                                         ['1 materials or jiggle chains have edits made in the nodes; '
+                                          'Build Nodes replaces them'], []))
 
     def test_build_without_node_edits_asks_nothing(self):
         self.assertEqual(self.invoke(), ({'FINISHED'}, [], [True]))

@@ -23,6 +23,10 @@ def _bones_math():
     return sourceio_module('source1.model_export.procedural_bones')
 
 
+def _bone_nodes():
+    return sourceio_module('source1.export_graph.procedural_graph')
+
+
 def new_uid() -> str:
     return uuid.uuid4().hex
 
@@ -95,3 +99,21 @@ def chain_recipes(row, rig, scale: float) -> tuple:
     recipe = _bones_math().JiggleBoneRecipe
     return tuple(recipe(name, length=rig.data.bones[name].length * scale, **_bone_settings(row, index, len(names)))
                  for index, name in enumerate(names))
+
+
+def chain_nodes(tree, uid: str) -> list:
+    """The Jiggle bone nodes tagged with chain ``uid``, in tree order (Build makes them in chain order)."""
+    return [node for node in tree.nodes if node.get(JIGGLE_TAG) == uid]
+
+
+def fill_nodes(nodes, recipes, rig) -> None:
+    """Write each recipe into the node of its bone among ``nodes`` (all of a node's values: the
+    sections, limits and settings it doesn't use go back to their defaults); a recipe without a
+    node, or a node without a recipe, is skipped (Build makes and removes nodes)."""
+    by_bone = {recipe.bone: recipe for recipe in recipes}
+    # shortcut: SourceIO's private node filler (what its MDL rebuild uses); ask REDxEYE for a public one if it changes
+    fill = _bone_nodes()._fill_jiggle_node
+    for node in nodes:
+        recipe = by_bone.get(node.bone)
+        if recipe is not None:
+            fill(node, rig, recipe)

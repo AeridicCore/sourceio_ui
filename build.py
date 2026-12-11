@@ -14,7 +14,7 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
-from . import chains, derive
+from . import chains, derive, jiggle
 from .eyes import (eye_centre, eye_side, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
                    temporal_axis)
 from .flex_plan import (HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, PlanError, ShapeRule, SidedRule,
@@ -827,8 +827,8 @@ def _plan_helpers(settings):
     return recipes
 
 
-def _build_helpers(tree, rig, recipes, target):
-    """One SourceIO Helper bone node per recipe, linked to ``target`` in order."""
+def _build_helpers(tree, rig, recipes):
+    """One SourceIO Helper bone node per recipe; returns their output sockets."""
     sockets = []
     for index, recipe in enumerate(recipes):
         node = _node(tree, 'SourceIOHelperBoneNode', (1200, -800 - 300 * index), armature=rig,
@@ -838,7 +838,42 @@ def _build_helpers(tree, rig, recipes, target):
             for name in ('tolerance', 'control_rotation', 'helper_rotation', 'helper_location'):
                 setattr(trigger, name, getattr(source, name))
         sockets.append(node.outputs['Helper bone'])
-    _link_in_order(tree, sockets, target)
+    return sockets
+
+
+def _plan_jiggles(settings):
+    """``((row, recipes), ...)`` of the Jiggle Bones chains; raises :class:`PlanError` for a row
+    that makes none, a bone in two chains or one that is also a Procedural Bones helper."""
+    planned, owners = [], {}
+    helpers = {row.bone for row in settings.helpers}
+    for row in settings.jiggle_chains:
+        try:
+            recipes = jiggle.chain_recipes(row, settings.rig, settings.model_scale)
+        except ValueError as exc:
+            raise PlanError(f'Jiggle Bones: {row.start_bone}: {exc}') from exc
+        for recipe in recipes:
+            other = owners.setdefault(recipe.bone, row.start_bone)
+            if other != row.start_bone:
+                raise PlanError(f'Jiggle Bones: {recipe.bone} is in the chains of {other} and {row.start_bone}')
+            if recipe.bone in helpers:
+                raise PlanError(f'Jiggle Bones: {recipe.bone} is also a Procedural Bones helper')
+        planned.append((row, recipes))
+    return tuple(planned)
+
+
+def _build_jiggles(tree, rig, planned, top):
+    """One SourceIO Jiggle bone node per recipe, from ``top`` down, tagged with its chain's uid;
+    returns their output sockets."""
+    sockets = []
+    for row, recipes in planned:
+        nodes = []
+        for recipe in recipes:
+            node = _node(tree, 'SourceIOJiggleBoneNode', (1200, top - 700 * len(sockets)), bone=recipe.bone)
+            node[jiggle.JIGGLE_TAG] = row.uid
+            nodes.append(node)
+            sockets.append(node.outputs['Jiggle bone'])
+        jiggle.fill_nodes(nodes, recipes, rig)
+    return sockets
 
 
 def sfm_rig_name(model_path):
@@ -913,6 +948,7 @@ def build_tree(scene):
         raise PlanError(f'{", ".join(no_iris)}: eye shaders need an iris texture; pick one '
                         'in Materials, or use another shader')
     _check_bone_table(settings.bone_table)
+    jiggles = _plan_jiggles(settings)
     helpers = _plan_helpers(settings)
     sfm_rig = _plan_sfm_rig(settings)
 
@@ -997,9 +1033,13 @@ def build_tree(scene):
             with _flex_sync_paused(group.node_tree), _updates_paused(group.node_tree):
                 _build_flex(group.node_tree, flex, objects)
             tree.links.new(group.outputs['Flex Rules'], output.inputs['Flex Rules'])
-        _build_helpers(tree, settings.rig, helpers, output.inputs['Procedural bones'])
-        if sfm_rig:  # below the helper nodes; its chain nodes go to its left
-            _build_sfm_rig(tree, settings.rig, sfm_rig, output.inputs['SFM rig'], -800 - 300 * len(helpers))
+        # Jiggle bone nodes below the helper nodes, the SFM rig below both.
+        top = -800 - 300 * len(helpers)
+        jiggle_sockets = _build_jiggles(tree, settings.rig, jiggles, top)
+        _link_in_order(tree, _build_helpers(tree, settings.rig, helpers) + jiggle_sockets,
+                       output.inputs['Procedural bones'])
+        if sfm_rig:  # its chain nodes go to its left
+            _build_sfm_rig(tree, settings.rig, sfm_rig, output.inputs['SFM rig'], top - 700 * len(jiggle_sockets))
         apply_output_settings(output, settings)  # last: sets values on the eye nodes too
     tree[STALE_TAG] = json.dumps(part_signatures(settings))  # for the Build panel's warning
     return tree
@@ -1021,9 +1061,11 @@ class SCB_OT_Build(bpy.types.Operator):
         tree = settings.tree if settings.tree is not None and settings.tree.get(chains.TREE_TAG) else None
         edited = sum(1 for row in settings.materials if row.node_overrides or tree is not None and row.mat is not None
                      and links.custom_chains(row, chains.material_nodes(tree, row.mat)))
+        edited += sum(1 for row in settings.jiggle_chains if row.node_edited)
         if edited:
             return context.window_manager.invoke_confirm(
-                self, event, message=f'{edited} materials have edits made in the nodes; Build Nodes replaces them')
+                self, event, message=f'{edited} materials or jiggle chains have edits made in the nodes; '
+                                     'Build Nodes replaces them')
         return self.execute(context)
 
     def execute(self, context):
@@ -1036,6 +1078,8 @@ class SCB_OT_Build(bpy.types.Operator):
         settings = context.scene.sio_character
         for row in settings.materials:  # the new nodes hold the panel's values, not the edits
             links.clear_overrides(row)
+        for row in settings.jiggle_chains:
+            row.node_edited = False
         sync.snapshot(settings)  # the new nodes are the panel's: nothing to sync
         plan = plan_flex(mesh_shapes(settings.meshes))
         self.report({'INFO'}, f'Built: {plan.slider_count} sliders, '

@@ -7,6 +7,7 @@ import hashlib
 import json
 
 from .flex_plan import PlanError, plan_flex
+from .jiggle import chain_bones
 from .scan import mesh_shapes
 
 #: Tree custom property: JSON ``{part: signature}`` of what Build Nodes built the tree from.
@@ -47,9 +48,23 @@ def _procedural_bones(settings) -> tuple:
                  for helper in settings.helpers)
 
 
+def _jiggle_bones(settings) -> tuple:
+    """Which nodes each chain has: its bones and whether it is its start bone alone (Motion Off).
+    Its values (bone lengths and Scale too) reach the nodes through the sync."""
+    def bones(row):
+        if settings.rig is None:
+            return None
+        try:
+            return tuple(chain_bones(settings.rig, row.start_bone)[0])
+        except ValueError as exc:
+            return str(exc)
+
+    return tuple((row.uid, row.start_bone, bones(row), row.motion == 'OFF') for row in settings.jiggle_chains)
+
+
 #: Panel name → what of the settings Build makes its part of the tree from.
 _PARTS = {'Models': _models, 'Bodygroups': _bodygroups, 'Flexes': _flexes,
-          'Procedural Bones': _procedural_bones}
+          'Procedural Bones': _procedural_bones, 'Jiggle Bones': _jiggle_bones}
 
 
 def part_signatures(settings) -> dict[str, str]:
