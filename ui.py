@@ -9,8 +9,9 @@ from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
 from .bip_names import bip_names
-from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
-                    new_warp_ramp, other_armatures, sourceio_available, sourceio_current)
+from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flag_flex_limit,
+                    flex_controller_count, new_warp_ramp, other_armatures, sourceio_available,
+                    sourceio_current)
 from . import derive, hlmv_preview, links, live_preview, phong_preview, sync
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
@@ -20,6 +21,7 @@ from .procedural import active_helper, posed_by_hand, preview_shares, trigger_sh
 from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
                    remove_bodygroup, trace_scalar, split_into_own_bodygroup, unique_bodygroup_name)
 from .stale import changed_parts
+from .sourceio_api import sourceio_module
 
 _LIST_PREVIEW = 5
 
@@ -1182,9 +1184,26 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
         with context.temp_override(window=window, area=area, region=region):
             result = operator(output_node=OUTPUT_NODE_NAME)
             if result == {'FINISHED'} and self.action == 'COMPILE' and settings.package_to_content:
-                result = bpy.ops.sourceio.package_model(output_node=OUTPUT_NODE_NAME,
-                                                        directory=settings.content_root)
+                result = self._package(settings, output)
         return result
+
+    def _package(self, settings, output):
+        """Fill sourcefiles/<model name>/ with the QC route's sources (QC, DMX meshes), then copy
+        the compiled model into the content root."""
+        try:
+            count = flex_controller_count(settings, plan_flex(mesh_shapes(settings.meshes)))
+        except PlanError as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        if output.compiler_backend == 'DIRECT':  # it compiled from memory: no QC or meshes on disk yet
+            result = bpy.ops.sourceio.export_model_graph(output_node=OUTPUT_NODE_NAME)
+            if result != {'FINISHED'}:
+                return result
+        plan = sourceio_module('source1.export_graph.plan')
+        flag_flex_limit(plan.source_qc_path(plan.root(output.content_root, 'content root'),
+                                            output.model_path), count)
+        return bpy.ops.sourceio.package_model(output_node=OUTPUT_NODE_NAME,
+                                              directory=settings.content_root)
 
 
 classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers,

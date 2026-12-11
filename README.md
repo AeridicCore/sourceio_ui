@@ -70,7 +70,7 @@ Where the model goes and how it's compiled.
 | **Game Root** | Your SFM mod folder, usually `…\SourceFilmmaker\game\usermod\`. Picking it also fills in **Content Root**. |
 | **Content Root** | Where the source files go, usually `…\SourceFilmmaker\content\usermod\`, in `sourcefiles\<model name>\`. Filled in for you (and created if it's missing). |
 | **Keep Existing VMTs** | Leaves the `.vmt` files already in your game folder alone when you export, so changes you made to them by hand stay. Textures are still written, and materials without a `.vmt` yet still get one. |
-| **Package to Content Root** | After each compile, copies the finished model with its materials and textures into the content root (`models\` and `materials\`), ready to share. |
+| **Package to Content Root** | After each compile, copies the finished model with its materials and textures into the content root (`models\` and `materials\`), ready to share, and puts the QC and meshes that compile it in `sourcefiles\<model name>\`. Over 128 flex controllers, the QC starts with a comment saying to compile it with [REDxEYE's studiomdl_v2](https://github.com/REDxEYE/studiomdl_v2). |
 | **Scale** | Size conversion from Blender to SFM. Leave it at 39.37. |
 | **Compiler** | Leave it on **Direct Export**. It compiles the model straight from Blender, with no QC files, and it can go past studiomdl's 128-flex limit. The other choices use studiomdl. |
 | **Create IK Rig Script** | Also makes an SFM rig script, so you can add IK to the model in SFM (right-click the animation set › *Rig* › `<model name>_rig`). |

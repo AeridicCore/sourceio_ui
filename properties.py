@@ -453,7 +453,8 @@ class SCB_Settings(bpy.types.PropertyGroup):
     package_to_content: BoolProperty(
         name='Package to Content Root',
         description='After a successful compile, copy the .mdl with its sidecars, VMTs and VTFs '
-                    'into the content root (models/ and materials/), ready to share')
+                    'into the content root (models/ and materials/), ready to share, and write '
+                    'the QC and meshes that compile it into sourcefiles/<model name>/')
     model_scale: FloatProperty(name='Scale', default=39.37, min=0.0001,
                                description='Blender units to Source units')
     sfm_rig: BoolProperty(

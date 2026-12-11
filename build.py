@@ -17,7 +17,7 @@ from mathutils import Vector
 from . import chains, derive
 from .eyes import (eye_centre, eye_side, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
                    temporal_axis)
-from .flex_plan import (CorrectiveRule, PlanError, ShapeRule, SidedRule,
+from .flex_plan import (HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, PlanError, ShapeRule, SidedRule,
                         StereoRule, plan_flex)
 from .model_plan import MeshRow, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
@@ -776,6 +776,18 @@ def _build_flex(inner, plan, objects):
                          obj=obj, shape_name=rule.shape, group_id=group_id)
             inner.links.new(expression.outputs['Value'], node.inputs['Value'])
         inner.links.new(node.outputs['Rule'], collector.inputs['Rules'])
+
+
+def flag_flex_limit(qc_path, count: int) -> None:
+    """Put a warning comment on the first line of the QC at ``qc_path`` when ``count`` flex
+    controllers exceed what stock studiomdl compiles, naming the compiler that builds the model
+    (a comment, so the QC compiles as written)."""
+    if count <= HLMV_FLEX_CONTROLLER_LIMIT:
+        return
+    warning = (f'// WARNING: this model has {count} flex controllers, over the {HLMV_FLEX_CONTROLLER_LIMIT} '
+               "stock studiomdl compiles. Compile it with REDxEYE's studiomdl_v2 "
+               '(https://github.com/REDxEYE/studiomdl_v2).\n')
+    qc_path.write_bytes(warning.encode('utf-8') + qc_path.read_bytes())  # bytes: keep SourceIO's LF endings
 
 
 def apply_output_settings(output, settings):

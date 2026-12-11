@@ -19,7 +19,8 @@ from SourceIO.blender_bindings.source1.export_graph.write import export_plan
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
 from sourceio_ui import hlmv_preview, live_preview, phong_preview, sync, ui
-from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree, flex_controller_count,
+from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree, flag_flex_limit,
+                                              flex_controller_count,
                                               linear_to_srgb, other_armatures, phong_warp_texels, soft_tail,
                                               warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
@@ -1239,6 +1240,22 @@ class BoneRenameTest(_EyeScene):
                  if line and not line.startswith('#')]
         # The rig's own spelling on the left; an exact-case line wins over case-only ones
         self.assertEqual(lines, ['DEF-head = bip_head_exact', 'DEF-eye.L = bip_eye_L'])
+
+
+class FlexLimitTest(unittest.TestCase):
+    def test_qc_over_128_flex_controllers_starts_with_a_warning_comment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            qc = Path(tmp) / 'char.qc'
+            source = b'$modelname "test/char.mdl"\n$model "body" "body.dmx"\n'
+            qc.write_bytes(source)
+            flag_flex_limit(qc, 128)
+            self.assertEqual(qc.read_bytes(), source)  # stock studiomdl compiles 128
+            flag_flex_limit(qc, 129)
+            first, rest = qc.read_bytes().split(b'\n', 1)
+            self.assertEqual(rest, source)
+            self.assertTrue(first.startswith(b'// WARNING'))  # a comment: the QC compiles unedited
+            self.assertIn(b'129 flex controllers', first)
+            self.assertIn(b'https://github.com/REDxEYE/studiomdl_v2', first)
 
 
 if __name__ == '__main__':
