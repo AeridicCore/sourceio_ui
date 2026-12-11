@@ -1,4 +1,4 @@
-"""Jiggle simulation: SourceIO's native jiggle bone solver at a fixed step, and the driver on the rig."""
+"""Jiggle simulation: SourceIO's native jiggle bone solver (SFM's engine code), and the driver on the rig."""
 
 import math
 import time
@@ -88,12 +88,14 @@ class SimulatorTest(unittest.TestCase):
             forward = world[:3, 2]
             self.assertLessEqual(abs(math.degrees(math.atan2(forward[0], forward[2]))), 10.0 + 1e-3)
 
-    def test_rigid_hangs_under_gravity(self):
+    def test_swing_bone_ignores_its_weight(self):
+        """SFM's engine never integrates a rigid bone's tip: weight doesn't pull it, its goal turning
+        doesn't swing it back."""
         simulator = self.simulator(rigid=True, tip_mass=200.0)
-        goal = rotation('Y', 90)  # forward along +X
-        simulator.step(1 / 60, one_bone(goal))
-        later = self.run_for(simulator, goal, 2.0)[60:]
-        self.assertLess(np.mean([world[2, 2] for world in later]), -0.4)  # swinging below the base
+        start = rotation('Y', 90)  # forward along +X
+        simulator.step(1 / 60, one_bone(start))
+        for world in self.run_for(simulator, rotation('X', 30) @ start, 1.0):
+            self.assertLess(angle(world[:3, 2], start[:3, 2]), 0.5)
 
     def test_base_spring_stays_in_range(self):
         simulator = self.simulator(base_spring=True, base_stiffness=50.0, base_left_constraint=(-2.0, 2.0),
@@ -120,18 +122,6 @@ class SimulatorTest(unittest.TestCase):
         goal = rotation('X', 60)
         simulator.step(1 / 60, one_bone(goal))
         np.testing.assert_allclose(simulator.step(3.0, one_bone(goal))[0], goal, atol=ATOL)
-
-    def test_motion_does_not_depend_on_the_tick_rate(self):
-        """Ticked at 60 or 120 Hz, the same fixed steps are simulated: the same swing at the same times."""
-        sixty, one_twenty = self.simulator(flexible=True), self.simulator(flexible=True)
-        for simulator in (sixty, one_twenty):
-            simulator.step(1 / 60, one_bone(np.eye(4)))
-        goal = rotation('X', 30)
-        for tick in range(30):
-            slow = sixty.step(1 / 60, one_bone(goal))[0]
-            one_twenty.step(1 / 120, one_bone(goal))
-            fast = one_twenty.step(1 / 120, one_bone(goal))[0]
-            np.testing.assert_allclose(slow, fast, atol=ATOL, err_msg=f'tick {tick}')
 
     def test_rule_edit_keeps_the_swing(self):
         """A slider edit mid-swing changes the rule, not the motion so far: the bone doesn't jump to its goal."""
@@ -343,15 +333,6 @@ class DriverTest(unittest.TestCase):
         jiggle_sim._runs[self.scene.name].clock = time.monotonic() - 1.0
         jiggle_sim.tick()
         self.assert_bases(before)
-
-    def test_slow_steps_do_not_spiral(self):
-        """One tick never simulates more than MAX_STEPS sub-steps, however late it is."""
-        jiggle_sim.start(self.scene)
-        jiggle_sim.advance(self.scene, STEP)
-        simulator = jiggle_sim._runs[self.scene.name].simulator
-        before = simulator.time
-        jiggle_sim.advance(self.scene, 0.4)  # under the re-initialise gap, far over the budget
-        self.assertLessEqual(simulator.time - before, jiggle_sim.MAX_STEPS * jiggle_sim.SUBSTEP + 1e-9)
 
     def test_toggle_property_starts_and_stops(self):
         self.settings.jiggle_simulate = True

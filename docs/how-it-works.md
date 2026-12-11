@@ -540,24 +540,33 @@ flipped, so Side Limit and the bounce Left Range turn over (`(min, max)` →
 `(−max, −min)`), and the rest is copied unchanged.
 
 **Simulate** (`jiggle_sim.py`) runs SourceIO's native jiggle bone solver
-(`pylib.studiomdl.JiggleSimulation`, Source's own jiggle code) on the rig's pose
-bones from a 60 Hz timer, with the panel's recipes (no Build or compile). As in
-the engine, the bone's local Z is its forward axis (the tip is at base + length
-· Z), and gravity pulls along world −Z. SourceIO exports joints with Blender's
-rest frames, so a chain swings around its bones' Z axes in SFM too. Time is
-simulated in fixed 1/120 s steps, at most eight per tick, so a slow viewport gets
-slow motion rather than ever longer catch-up steps. The solver follows Valve's
-spring rule in 1/120 s steps but acts stiffer in longer ones (about 1.5 times at
-1/60 s), so the fixed step keeps the motion the same at any viewport frame rate.
-A stall over 0.5 s restarts every bone at its pose. A slider edit reaches the
-running simulation (the swing carries on); adding or removing bones restarts the
-chains at their pose. The solver leaves gravity off Swing (rigid) bones, so they
-are sent as Spring bones without a yaw/pitch spring, which is what a rigid bone is
-in Valve's code. With these, it matches a line-for-line Python port of
-Valve's `CJiggleBones::BuildJiggleTransformations` (Source SDK 2013) stepped the
-same way to within 0.001° (`Code\jiggle_compare\equivalence.py`). Friction and
-bounce at the yaw and pitch limits do nothing: Valve removed them in 2010, and the
-tip just stops at a limit.
+(`pylib.studiomdl.JiggleSimulation`) on the rig's pose bones from a 60 Hz timer,
+with the panel's recipes (no Build or compile), once per tick with the real time
+since the last one, as the engine runs it once per frame. That solver is the
+jiggle code of the engine branch SFM runs: SFM's `client.dll`, `ifm.dll` and
+`hlmv.exe` carry that branch's `cl_jiggle_bone_sanity`/`cl_jiggle_bone_invert`
+(the CS:GO source, `cstrike15_src/public/jigglebones.cpp`), not Source SDK 2013's
+`cl_jiggle_bone_framerate_cutoff`. A line-for-line port of the CS:GO code matches
+the solver within 0.003° at 60, 30 and 20 fps (`Code\jiggle_compare\csgo_check.py`;
+the one exception is up/down bounce at 30 fps or lower in a chain flipping past
+170°). So the preview has SFM's quirks:
+
+- A frame is cut to 1/30 s (slow motion below 30 fps) and run in 1/120 s
+  sub-steps whose spring force adds up, so springs act stiffer at lower frame
+  rates (about 1.5 times at 60 fps). Motion depends on the frame rate, in SFM too.
+- A Swing (rigid) bone's tip is never integrated: Weight does nothing, and the
+  tip stays where it is while the bone turns to follow it, moved only by its limits.
+- At a side limit, friction slows a Spring bone; side bounce does nothing
+  (multiplied by zero). At an up/down limit, bounce works and friction only acts
+  along the bone.
+- A bone pointing almost straight away from its target (cl_jiggle_bone_sanity)
+  and any gap over 0.5 s restart it at its pose.
+
+As in the engine, the bone's local Z is its forward axis (the tip is at base +
+length · Z), and gravity pulls along world −Z. SourceIO exports joints with
+Blender's rest frames, so a chain swings around its bones' Z axes in SFM too. A
+slider edit reaches the running simulation (the swing carries on); adding or
+removing bones restarts the chains at their pose.
 
 Each bone's own pose is stored on it (`sio_jiggle_basis`) before it's first
 written, as the target it springs toward. When a bone's simulation ends (Simulate

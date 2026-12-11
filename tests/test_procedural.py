@@ -296,14 +296,14 @@ class PreviewTest(HelperRowsTest):
         bpy.context.view_layer.objects.active = self.rig
         self.settings.helper_index = 0
         self.rig.data.bones.active = self.rig.data.bones['DEF-hand.R']  # the forearm helper's control
-        procedural.sync_active_helper(self.scene)
+        procedural.sync_active_rows(self.scene)
         self.assertEqual(self.settings.helper_index, 1)
         self.rig.data.bones.active = self.rig.data.bones['DEF-upper_arm.R.001']
-        procedural.sync_active_helper(self.scene)
+        procedural.sync_active_rows(self.scene)
         self.assertEqual(self.settings.helper_index, 0)
         # A row picked in the list stays picked while the active bone doesn't change.
         self.settings.helper_index = 1
-        procedural.sync_active_helper(self.scene)
+        procedural.sync_active_rows(self.scene)
         self.assertEqual(self.settings.helper_index, 1)
 
     def test_removing_a_previewed_helper_restores_its_constraints(self):

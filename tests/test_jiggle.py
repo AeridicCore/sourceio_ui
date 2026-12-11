@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import bpy
 
 from SourceIO.blender_bindings.source1.export_graph.plan import graph_jiggles
-from sourceio_ui import derive, jiggle, jiggle_presets, stale, sync, ui
+from sourceio_ui import derive, jiggle, jiggle_presets, procedural, stale, sync, ui
 from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.tests import fixtures, test_build
@@ -411,6 +411,26 @@ class JiggleUiTest(unittest.TestCase):
         row = self.add('hair.1')
         bpy.ops.sio_character.jiggle_preset(preset='ears')
         self.assertEqual(row.preset, 'ears')
+
+    def test_selecting_a_chain_bone_selects_its_row(self):
+        self.settings.rig, self.settings.jiggle_mirror = self.rig, False
+        self.add('hair.1')
+        self.add('tail.1')
+        bpy.context.view_layer.objects.active = self.rig
+        self.settings.jiggle_index = 0
+        self.rig.data.bones.active = self.rig.data.bones['tail.2']  # inside the tail chain
+        procedural.sync_active_rows(self.scene)
+        self.assertEqual(self.settings.jiggle_index, 1)
+        self.rig.data.bones.active = self.rig.data.bones['hair.3']
+        procedural.sync_active_rows(self.scene)
+        self.assertEqual(self.settings.jiggle_index, 0)
+        self.rig.data.bones.active = self.rig.data.bones['tail.3a']  # past the split: in no chain
+        procedural.sync_active_rows(self.scene)
+        self.assertEqual(self.settings.jiggle_index, 0)
+        # A row picked in the list stays picked while the active bone doesn't change.
+        self.settings.jiggle_index = 1
+        procedural.sync_active_rows(self.scene)
+        self.assertEqual(self.settings.jiggle_index, 1)
 
     def test_reset_to_preset(self):
         row = self.add('hair.1')

@@ -301,17 +301,17 @@ panel starts closed; click its title to open it.
 
 | Control | What it does |
 |---|---|
-| **Simulate** | Jiggles the chains on the rig live, the way Source does, while you pose, play the animation or move the rig. It reads the panel directly, so every change shows at once, with no Build or compile. Turning it off puts the simulated bones in their rest pose. Bones driven by constraints aren't simulated (the panel says how many). |
+| **Simulate** | Jiggles the chains on the rig live with SFM's own jiggle code, while you pose, play the animation or move the rig. It reads the panel directly, so every change shows at once, with no Build or compile. Turning it off puts the simulated bones in their rest pose. Bones driven by constraints aren't simulated (the panel says how many). |
 | **+** / **−** | Add a chain starting at the bone selected in Pose Mode (with the Hair preset) / remove the selected chain. |
 | **Auto-Mirror** (mirror icon under **+** / **−**) | On by default. Every change to a chain on a `.L` or `.R` bone (values, presets, pastes) is copied onto the opposite side's chain, which is added if it doesn't exist yet. Side-to-side limits and the bounce's left range are mirrored; the rest is copied as is. |
 | Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
 | Copy / Paste (beside **Preset**) | Copy the selected chain's values, then select another chain and paste them (its start bone stays). |
 | Reset to Preset (bottom of the **+** / **−** column) | Put every value of the selected chain back to the preset it last had. |
-| The line below | Which bones jiggle, and where the chain stopped at a split. |
-| **Spring / Swing / Off** | Spring: the bone swings and springs back to its pose. Swing: it hangs and swings freely under its weight, held only by its limits. Off: only Bounce moves it. |
+| The line below | Which bones jiggle, and where the chain stopped at a split. Selecting a chain's bone in the viewport selects its chain here. |
+| **Spring / Swing / Off** | Spring: the bone swings and springs back to its pose. Swing: the tip stays where it is and the bone turns to follow it, held only by its limits (SFM gives it no weight and no swing). Off: only Bounce moves it. |
 | **Bounce** | The root of the chain's first bone bounces on a spring of its own (breasts, bellies). |
 | **Stiffness**, **Damping** | How hard the bone springs back, and how fast the swinging dies down, sideways and up/down. |
-| **Weight** | How much gravity pulls the tip down. |
+| **Weight** | How much gravity pulls the tip down (Spring only; SFM ignores it on Swing). |
 | **Looser Tip** | The chain gets softer toward its end (0: every bone alike). |
 | **Limits**, **Stretch**, **Bounce** (drop-downs) | How far it may bend or swing, whether it may stretch, and the bounce settings. |
 

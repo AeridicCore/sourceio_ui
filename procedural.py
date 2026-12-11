@@ -23,6 +23,7 @@ from bpy.app.handlers import persistent
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Euler, Matrix
 
+from .jiggle import chain_bones
 from .sourceio_api import sourceio_module
 
 
@@ -411,9 +412,10 @@ def trigger_shares(row, rig):
 _active_bones = {}
 
 
-def sync_active_helper(scene):
-    """Select the helper row of the active bone of the active armature (its helper or, failing
-    that, its control) when that bone changes. Returns whether the selection changed."""
+def sync_active_rows(scene):
+    """When the active bone of the active armature changes, select its rows: the helper row (its
+    helper or, failing that, its control) and the jiggle chain it belongs to. Returns whether a
+    selection changed."""
     settings = getattr(scene, 'sio_character', None)
     view_layer = getattr(bpy.context, 'view_layer', None)
     obj = view_layer.objects.active if view_layer else None
@@ -425,17 +427,22 @@ def sync_active_helper(scene):
         return False
     _active_bones[scene.as_pointer()] = name
     rows = [(row.bone.strip(), row.control_bone.strip()) for row in settings.helpers]
-    index = next((i for i, (bone, _) in enumerate(rows) if bone == name),
-                 next((i for i, (_, control) in enumerate(rows) if control == name), None))
-    if index is None or index == settings.helper_index:
-        return False
-    settings.helper_index = index
-    return True
+    helper = next((i for i, (bone, _) in enumerate(rows) if bone == name),
+                  next((i for i, (_, control) in enumerate(rows) if control == name), None))
+    chain = next((i for i, row in enumerate(settings.jiggle_chains)
+                  if settings.rig is not None and settings.rig.data.bones.get(row.start_bone) is not None
+                  and name in chain_bones(settings.rig, row.start_bone)[0]), None)
+    changed = False
+    for index, prop in ((helper, 'helper_index'), (chain, 'jiggle_index')):
+        if index is not None and index != getattr(settings, prop):
+            setattr(settings, prop, index)
+            changed = True
+    return changed
 
 
 @persistent
 def _on_update(scene, *_):
-    if not (sync_active_helper(scene) | update_previews(scene)):
+    if not (sync_active_rows(scene) | update_previews(scene)):
         return
     for window in getattr(bpy.context.window_manager, 'windows', ()):
         for area in window.screen.areas:

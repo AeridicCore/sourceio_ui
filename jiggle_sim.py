@@ -1,10 +1,11 @@
 """Jiggle simulation: Source's jiggle bones, live on the rig, for tuning the Jiggle Bones chains.
 
 A :class:`Simulator` turns the animated pose of the jiggle chains into the jiggled world matrices,
-in Source units. :class:`NativeSimulator` runs SourceIO's ``pylib.studiomdl.JiggleSimulation``
-(Source's own jiggle bone code) in fixed steps of :data:`SUBSTEP`, whatever the timer's rate: that
-solver follows Source's spring rule in 1/120 s steps, but acts stiffer in longer ones (about 1.5
-times at 1/60 s), so its motion would otherwise change with the viewport's frame rate.
+in Source units. :class:`NativeSimulator` runs SourceIO's ``pylib.studiomdl.JiggleSimulation``: the
+jiggle code of the CS:GO-era engine branch SFM runs (SFM's client.dll, ifm.dll and hlmv.exe carry
+that branch's ``cl_jiggle_bone_sanity``), called once per frame with the real time like the engine.
+Its quirks are SFM's: a frame is cut to 1/30 s and run in 1/120 s sub-steps whose spring force adds
+up (stiffer at lower frame rates), and a rigid bone's tip is never integrated (no weight, no swing).
 """
 
 import re
@@ -20,15 +21,8 @@ from mathutils import Matrix, Vector
 from .jiggle import chain_problem, chain_recipes
 from .sourceio_api import sourceio_module
 
-#: The simulated step, in seconds.
-SUBSTEP = 1 / 120
-#: Seconds between the driver's timer ticks.
+#: Seconds between the driver's timer ticks: the frames the engine is called for.
 TICK = 1 / 60
-#: A step longer than this re-initialises every bone at its goal, as the engine does.
-REINIT_GAP = 0.5
-#: Most steps simulated at once (1/15 s): a viewport slower than the simulation gets slow motion,
-#: not a spiral of ever longer catch-up steps.
-MAX_STEPS = 8
 
 
 @dataclass(frozen=True)
@@ -48,27 +42,17 @@ class Simulator(Protocol):
         """Advance ``dt`` seconds; the world matrices ``(n, 4, 4)`` of ``frame.names``."""
 
 
-_FLEXIBLE, _RIGID = 0x01, 0x02
-
-
 def _engine_fields(rule: dict) -> dict:
     """``jiggle_rule_values`` → ``JiggleSimulation.set_rule``'s fields (camelCase, as SourceIO's
     ``compiled_preview.jiggle_fields`` makes them from a recipe)."""
-    fields = {re.sub(r'_(\w)', lambda match: match.group(1).upper(), key): value if key == 'flags' else float(value)
-              for key, value in rule.items()}
-    if fields['flags'] & (_FLEXIBLE | _RIGID) == _RIGID:
-        # shortcut: pylib's solver (SourceIO 8f1afa5e) leaves gravity off rigid bones. In Source a rigid
-        # bone is a flexible one without its yaw/pitch spring (both keep their length), so it gets that;
-        # send the rule as it is once a rigid bone falls under tipMass in JiggleSimulation.
-        fields.update(flags=fields['flags'] ^ (_RIGID | _FLEXIBLE), yawStiffness=0.0, yawDamping=0.0,
-                      pitchStiffness=0.0, pitchDamping=0.0)
-    return fields
+    return {re.sub(r'_(\w)', lambda match: match.group(1).upper(), key): value if key == 'flags' else float(value)
+            for key, value in rule.items()}
 
 
 class NativeSimulator:
-    """:class:`Simulator` on SourceIO's native jiggle solver. A rule change goes to the running
-    simulation (the swing carries on); other bones or parents make a new one (bones restart at
-    their goal)."""
+    """:class:`Simulator` on SourceIO's native jiggle solver, one solve per frame. A rule change goes
+    to the running simulation (the swing carries on); other bones or parents make a new one (bones
+    restart at their goal). The solver itself restarts bones after a gap over 0.5 s."""
 
     def __init__(self):
         self.studiomdl = sourceio_module('source1.model_export.compiler').builtin_studiomdl()
@@ -76,9 +60,7 @@ class NativeSimulator:
         self.dirty = True  # rules not sent yet
         self.skeleton = None  # (names, parents) of the simulation
         self.simulation = None
-        self.time = 0.0  # simulated seconds
-        self.carry = 0.0  # time not simulated yet (less than a step)
-        self.last = None  # worlds of the last step
+        self.time = 0.0  # the engine's clock: seconds of real time since the first frame
 
     def reset(self, rules):
         self.rules, self.dirty = dict(rules), True
@@ -89,7 +71,7 @@ class NativeSimulator:
         if new:
             self.skeleton = skeleton
             self.simulation = self.studiomdl.JiggleSimulation(frame.parents)
-            self.time, self.dirty = 0.0, True
+            self.dirty = True
         if self.dirty:
             for index, name in enumerate(frame.names):
                 rule = self.rules.get(name)
@@ -100,27 +82,9 @@ class NativeSimulator:
         for index, parent in enumerate(frame.parents):  # un-jiggled: the solver moves children with their parent
             goals[index] = (goals[parent] if parent >= 0 else frame.anchor[index]) @ frame.local[index]
         pose[:] = goals[:, :3, :]
-        if new or dt > REINIT_GAP:
-            if not new:
-                self.simulation.reset()
-            self.carry = 0.0
-            count = 1  # the restarted bones at their goal
-        else:
-            self.carry += dt
-            count = int((self.carry + 1e-9) // SUBSTEP)
-            self.carry = max(0.0, self.carry - count * SUBSTEP)
-            if count > MAX_STEPS:
-                count, self.carry = MAX_STEPS, 0.0
-            if count == 0:
-                if self.last is not None:
-                    return self.last
-                count = 1
-        for _ in range(count):
-            self.time += SUBSTEP
-            result = self.simulation.solve(pose, self.time)
+        self.time += dt
         worlds = np.tile(np.eye(4), (len(frame.names), 1, 1))
-        worlds[:, :3, :] = result
-        self.last = worlds
+        worlds[:, :3, :] = self.simulation.solve(pose, self.time)
         return worlds
 
 
@@ -139,8 +103,6 @@ SIMULATOR = NativeSimulator
 
 #: Pose bone custom property: the bone's own ``matrix_basis`` (16 floats, row by row).
 BASIS_PROP = 'sio_jiggle_basis'
-#: Longest real time simulated per tick (a stalled UI doesn't fling the bones).
-MAX_TICK = 0.25
 #: Tolerance when comparing a basis with the one last written (stored as 32-bit floats).
 _WRITTEN_TOLERANCE = 1e-5
 #: Chain row properties that don't change the simulation.
@@ -393,9 +355,8 @@ def tick():
             _runs.pop(name)
             continue
         gap, run.clock = now - run.clock, now
-        dt = gap if gap > REINIT_GAP else min(gap, MAX_TICK)  # a long stall re-initialises the bones
         try:
-            advance(scene, dt)
+            advance(scene, gap)  # the engine cuts a long frame to 1/30 s and restarts after 0.5 s
         except Exception as exc:  # stop this scene rather than fail every tick
             print(f'SourceIO UI: Jiggle simulation stopped: {exc}')
             scene.sio_character.jiggle_simulate = False  # its update stops and restores

@@ -1135,13 +1135,15 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         if skipped:
             layout.label(text=f'{skipped} bones not simulated: constraints drive them', icon='INFO')
         line = layout.row()
-        line.template_list('SCB_UL_jiggle_chains', '', settings, 'jiggle_chains', settings, 'jiggle_index', rows=3)
+        # Five rows, never more or fewer: the column's last button sits on the list's bottom edge.
+        line.template_list('SCB_UL_jiggle_chains', '', settings, 'jiggle_chains', settings, 'jiggle_index',
+                           rows=5, maxrows=5)
         col = line.column(align=True)
         col.operator('sio_character.jiggle_edit', text='', icon='ADD').action = 'ADD'
         col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
         col.separator()
         col.prop(settings, 'jiggle_mirror', text='', toggle=True, icon='MOD_MIRROR')
-        col.separator()
+        col.separator(factor=5.5)  # measured: puts Reset to Preset's bottom on the five-row list's
         col.operator('sio_character.jiggle_preset_reset', text='', icon='FILE_REFRESH')
         if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
             return

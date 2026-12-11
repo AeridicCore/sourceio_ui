@@ -416,8 +416,9 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     motion: EnumProperty(
         name='Motion', default='SPRING',
         items=(('SPRING', 'Spring', 'The bone swings and springs back to its animated pose (is_flexible)'),
-               ('SWING', 'Swing', 'The bone hangs under its weight and swings freely, held only by '
-                                  'the limits (is_rigid)'),
+               ('SWING', 'Swing', "The bone's tip stays where it is and the bone turns to follow it, "
+                                  'held only by the limits. SFM gives it no weight and no swing '
+                                  '(is_rigid)'),
                ('OFF', 'Off', 'The bone itself doesn\'t swing; Bounce moves its root (start bone only)')))
     bounce: BoolProperty(name='Bounce', description='The root of the start bone moves on a spring '
                          'of its own (has_base_spring)')
@@ -427,7 +428,8 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     side_damping: _spring('Side Damping', 'How fast sideways swinging dies down (yaw_damping)', 0.0)
     updown_damping: _spring('Up/Down Damping', 'How fast up and down swinging dies down (pitch_damping)', 0.0)
     weight: FloatProperty(name='Weight', min=0.0, soft_max=200.0,
-                          description='How much gravity pulls the tip down (tip_mass)')
+                          description='How much gravity pulls the tip down. Spring only: SFM ignores it '
+                                      'on Swing bones (tip_mass)')
     looser_tip: FloatProperty(name='Looser Tip', min=0.0, max=1.0, subtype='FACTOR',
                               description='Stiffness fades along the chain: 0 every bone alike, 1 the '
                                           'last bone has none (scales yaw, pitch and along stiffness)')
@@ -440,13 +442,16 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     updown_limit: _range('Up/Down Limit', 'Up and down swing range in degrees (pitch_constraint)',
                          (-30.0, 30.0))
     side_friction: FloatProperty(name='Side Friction', min=0.0,
-                                 description='Slows the bone at the side limits (yaw_friction)')
+                                 description='Slows a Spring bone sliding along the side limits; no effect '
+                                             'on Swing bones (yaw_friction)')
     updown_friction: FloatProperty(name='Up/Down Friction', min=0.0,
-                                   description='Slows the bone at the up/down limits (pitch_friction)')
+                                   description='At the up/down limits SFM only slows stretching along the '
+                                               'bone (needs Stretch; pitch_friction)')
     side_bounciness: FloatProperty(name='Side Bounciness', min=0.0,
-                                   description='How much the bone bounces off the side limits (yaw_bounce)')
+                                   description='No effect in SFM: its engine multiplies it by zero '
+                                               '(yaw_bounce)')
     updown_bounciness: FloatProperty(name='Up/Down Bounciness', min=0.0,
-                                     description='How much the bone bounces off the up/down limits '
+                                     description='How much a Spring bone bounces off the up/down limits '
                                                  '(pitch_bounce)')
     allow_stretch: BoolProperty(name='Allow Stretch', description='The bone may stretch and squash along '
                                 'its length (allow_length_flex)')
