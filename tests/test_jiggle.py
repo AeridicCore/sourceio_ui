@@ -356,6 +356,27 @@ class JiggleUiTest(unittest.TestCase):
         self.assertEqual((target.start_bone, target.node_edited), ('tail.1', True))
         self.assertNotEqual(target.uid, source.uid)
 
+    def test_paste_reaches_every_chain_with_a_selected_bone(self):
+        self.settings.rig, self.settings.jiggle_mirror = self.rig, False
+        source, hair, tail, ear = (self.add(name) for name in ('breast.L', 'hair.1', 'tail.1', 'ear.L'))
+        source.side_stiffness = 33.0
+        self.settings.jiggle_index = 0
+        bpy.ops.sio_character.jiggle_copy()
+        bpy.context.view_layer.objects.active = self.rig
+        bpy.ops.object.mode_set(mode='POSE')
+        for pose_bone in self.rig.pose.bones:
+            pose_bone.select = pose_bone.name in ('hair.2', 'tail.1')  # one inside a chain, one its start
+        self.settings.jiggle_index = 3  # ear.L: the selected row is pasted to as well
+        self.assertEqual(bpy.ops.sio_character.jiggle_paste(), {'FINISHED'})
+        self.assertEqual([row.side_stiffness for row in (hair, tail, ear)], [33.0] * 3)
+        bpy.ops.object.mode_set(mode='OBJECT')  # outside Pose Mode only the selected row
+        source.side_stiffness = 44.0
+        self.settings.jiggle_index = 0
+        bpy.ops.sio_character.jiggle_copy()
+        self.settings.jiggle_index = 3
+        bpy.ops.sio_character.jiggle_paste()
+        self.assertEqual([row.side_stiffness for row in (hair, tail, ear)], [33.0, 33.0, 44.0])
+
     def chain(self, start):
         return next(row for row in self.settings.jiggle_chains if row.start_bone == start)
 

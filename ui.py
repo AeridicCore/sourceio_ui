@@ -1135,16 +1135,16 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         if skipped:
             layout.label(text=f'{skipped} bones not simulated: constraints drive them', icon='INFO')
         line = layout.row()
-        # Five rows, never more or fewer: the column's last button sits on the list's bottom edge.
-        line.template_list('SCB_UL_jiggle_chains', '', settings, 'jiggle_chains', settings, 'jiggle_index',
-                           rows=5, maxrows=5)
+        line.template_list('SCB_UL_jiggle_chains', '', settings, 'jiggle_chains', settings, 'jiggle_index', rows=3)
         col = line.column(align=True)
         col.operator('sio_character.jiggle_edit', text='', icon='ADD').action = 'ADD'
         col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
         col.separator()
         col.prop(settings, 'jiggle_mirror', text='', toggle=True, icon='MOD_MIRROR')
-        col.separator(factor=5.5)  # measured: puts Reset to Preset's bottom on the five-row list's
-        col.operator('sio_character.jiggle_preset_reset', text='', icon='FILE_REFRESH')
+        # Under the list's bottom edge at any list size, as Shape Keys' Clear (Python can't read the size).
+        under = layout.row()
+        under.alignment = 'RIGHT'
+        under.operator('sio_character.jiggle_preset_reset', text='', icon='FILE_REFRESH')
         if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
             return
         row = settings.jiggle_chains[settings.jiggle_index]
@@ -1323,8 +1323,24 @@ class SCB_OT_JiggleCopy(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def _paste_targets(context) -> list:
+    """The selected chain, and in Pose Mode on the rig every chain with a selected bone."""
+    settings, active = context.scene.sio_character, _active_chain(context)
+    rows = [active] if active is not None else []
+    rig = settings.rig
+    if rig is None or rig.mode != 'POSE':
+        return rows
+    selected = {pose_bone.name for pose_bone in rig.pose.bones if pose_bone.select}
+    for row in settings.jiggle_chains:
+        if (row != active and rig.data.bones.get(row.start_bone) is not None
+                and selected.intersection(chain_bones(rig, row.start_bone)[0])):
+            rows.append(row)
+    return rows
+
+
 class SCB_OT_JigglePaste(bpy.types.Operator):
-    """Paste the copied jiggle values onto the selected chain"""
+    """Paste the copied jiggle values onto the selected chain, and in Pose Mode onto every chain
+    with a selected bone"""
     bl_idname = 'sio_character.jiggle_paste'
     bl_label = 'Paste Jiggle Values'
     bl_options = {'REGISTER', 'UNDO'}
@@ -1337,13 +1353,16 @@ class SCB_OT_JigglePaste(bpy.types.Operator):
     def description(cls, context, properties):
         if _copied_chain is None:
             return "Copy a chain's jiggle values first"
-        return f'Paste the jiggle values copied from {_copied_chain["source"]} onto the selected chain'
+        return (f'Paste the jiggle values copied from {_copied_chain["source"]} onto the selected chain, and '
+                'in Pose Mode onto every chain with a selected bone')
 
     def execute(self, context):
-        row = _active_chain(context)
-        for name, value in _copied_chain['values'].items():
-            setattr(row, name, value)
+        rows = _paste_targets(context)
+        for row in rows:
+            for name, value in _copied_chain['values'].items():
+                setattr(row, name, value)
         sync.mark(context.scene)
+        self.report({'INFO'}, f'Pasted onto {len(rows)} chain{"s" if len(rows) != 1 else ""}')
         return {'FINISHED'}
 
 

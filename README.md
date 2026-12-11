@@ -305,8 +305,8 @@ panel starts closed; click its title to open it.
 | **+** / **−** | Add a chain starting at the bone selected in Pose Mode (with the Hair preset) / remove the selected chain. |
 | **Auto-Mirror** (mirror icon under **+** / **−**) | On by default. Every change to a chain on a `.L` or `.R` bone (values, presets, pastes) is copied onto the opposite side's chain, which is added if it doesn't exist yet. Side-to-side limits and the bounce's left range are mirrored; the rest is copied as is. |
 | Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
-| Copy / Paste (beside **Preset**) | Copy the selected chain's values, then select another chain and paste them (its start bone stays). |
-| Reset to Preset (bottom of the **+** / **−** column) | Put every value of the selected chain back to the preset it last had. |
+| Copy / Paste (beside **Preset**) | Copy the selected chain's values, then select another chain and paste them (its start bone stays). In Pose Mode, Paste also reaches every chain with a selected bone. |
+| Reset to Preset (under the list, right) | Put every value of the selected chain back to the preset it last had. |
 | The line below | Which bones jiggle, and where the chain stopped at a split. Selecting a chain's bone in the viewport selects its chain here. |
 | **Spring / Swing / Off** | Spring: the bone swings and springs back to its pose. Swing: the tip stays where it is and the bone turns to follow it, held only by its limits (SFM gives it no weight and no swing). Off: only Bounce moves it. |
 | **Bounce** | The root of the chain's first bone bounces on a spring of its own (breasts, bellies). |
