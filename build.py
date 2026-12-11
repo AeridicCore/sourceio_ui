@@ -5,6 +5,7 @@ panel, not the nodes, is where the user edits the setup.
 """
 
 import functools
+import json
 import re
 from contextlib import contextmanager, nullcontext
 from pathlib import PurePosixPath
@@ -23,6 +24,7 @@ from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
 from .scan import drop_warp_rows, init_phong, mesh_shapes, phong_sources, shifted
 from .sourceio_api import sourceio_module
+from .stale import STALE_TAG, part_signatures
 
 TREE_TYPE = 'sourceio.model_definition'
 TREE_PREFIX = 'SFM character - '
@@ -963,6 +965,7 @@ def build_tree(scene):
         if sfm_rig:  # below the helper nodes; its chain nodes go to its left
             _build_sfm_rig(tree, settings.rig, sfm_rig, output.inputs['SFM rig'], -800 - 300 * len(helpers))
         apply_output_settings(output, settings)  # last: sets values on the eye nodes too
+    tree[STALE_TAG] = json.dumps(part_signatures(settings))  # for the Build panel's warning
     return tree
 
 
@@ -976,14 +979,23 @@ class SCB_OT_Build(bpy.types.Operator):
     def poll(cls, context):
         return sourceio_available() and sourceio_current()
 
+    def invoke(self, context, event):
+        edited = sum(1 for row in context.scene.sio_character.materials if row.node_overrides)
+        if edited:
+            return context.window_manager.invoke_confirm(
+                self, event, message=f'{edited} materials have edits made in the nodes; Build Nodes replaces them')
+        return self.execute(context)
+
     def execute(self, context):
-        from . import sync  # sync imports this module
+        from . import links, sync  # they import this module
         try:
             build_tree(context.scene)
         except PlanError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         settings = context.scene.sio_character
+        for row in settings.materials:  # the new nodes hold the panel's values, not the edits
+            links.clear_overrides(row)
         sync.snapshot(settings)  # the new nodes are the panel's: nothing to sync
         plan = plan_flex(mesh_shapes(settings.meshes))
         self.report({'INFO'}, f'Built: {plan.slider_count} sliders, '

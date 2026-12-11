@@ -19,6 +19,7 @@ from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
 from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
                    remove_bodygroup, trace_scalar, split_into_own_bodygroup, unique_bodygroup_name)
+from .stale import changed_parts
 
 _LIST_PREVIEW = 5
 
@@ -1063,6 +1064,15 @@ class SCB_PT_procedural(_Panel, bpy.types.Panel):
         layout.label(text=vrd_line(trigger), icon='INFO')
 
 
+def build_note(settings) -> tuple:
+    """``(text, icon)`` of the line under Build Nodes: the panels changed since Build (ERROR),
+    else what rebuilding does (INFO)."""
+    parts = changed_parts(settings)
+    if parts:
+        return f'{", ".join(parts)} Changed since Build: Build Nodes Again', 'ERROR'
+    return 'Rebuilding replaces the generated node tree', 'INFO'
+
+
 class SCB_PT_build(_Panel, bpy.types.Panel):
     """Build the node tree and run SourceIO's export buttons."""
     bl_label = 'Build'
@@ -1077,7 +1087,10 @@ class SCB_PT_build(_Panel, bpy.types.Panel):
             layout.label(text='Update SourceIO (needs master cc9f7afc or newer)', icon='ERROR')
             return
         layout.operator('sio_character.build', icon='NODETREE')
-        layout.label(text='Rebuilding replaces the generated node tree', icon='INFO')
+        text, icon = build_note(settings)
+        line = layout.row()
+        line.alert = icon == 'ERROR'
+        line.label(text=text, icon=icon)
         if settings.tree is None:
             return
         layout.operator('sio_character.open_tree', icon='WINDOW')

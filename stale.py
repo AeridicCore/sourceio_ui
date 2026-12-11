@@ -1,0 +1,70 @@
+"""Which parts the generated tree is out of date for. The sync carries materials and Model Setup
+both ways; Models, Bodygroups, Flexes and Procedural Bones only reach the nodes through Build
+Nodes, which stores a signature of what it built each from on the tree (:data:`STALE_TAG`). The
+Build panel compares it with the signatures now (:func:`changed_parts`)."""
+
+import hashlib
+import json
+
+from .flex_plan import PlanError, plan_flex
+from .scan import mesh_shapes
+
+#: Tree custom property: JSON ``{part: signature}`` of what Build Nodes built the tree from.
+STALE_TAG = 'sio_built_from'
+
+
+def _models(settings) -> tuple:
+    """The mesh rows (object, role, QC name, the eye settings Build writes into the eyeball nodes
+    and no link syncs), the eye materials' shaders (only Build switches eye shaders), Pupil Angle
+    and the rig."""
+    rows = [row for row in settings.meshes if row.obj is not None]
+    shaders = {row.mat: row.shader for row in settings.materials if row.mat is not None}
+    eye_shaders = tuple((slot.material.name, shaders.get(slot.material)) for row in rows if row.role == 'EYE'
+                        for slot in row.obj.material_slots if slot.material is not None)
+    return (tuple((row.obj.name, row.role, row.entry_name, row.eye_bone, row.eye_diameter, row.iris_angle)
+                  for row in rows),
+            eye_shaders, settings.pupil_angle, settings.rig.name if settings.rig is not None else None)
+
+
+def _bodygroups(settings) -> tuple:
+    return tuple((group.name, tuple(choice.obj.name for choice in group.choices if choice.obj), group.blank)
+                 for group in settings.bodygroups)
+
+
+def _flexes(settings):
+    """The flex plan (what the Flexes panel shows), or why there is none."""
+    try:
+        plan = plan_flex(mesh_shapes(settings.meshes))
+    except PlanError as exc:
+        return str(exc)
+    return plan.controllers, plan.rules, plan.renamed, plan.to_mute
+
+
+def _procedural_bones(settings) -> tuple:
+    return tuple((helper.bone, helper.control_bone,
+                  tuple((trigger.tolerance, tuple(trigger.control_rotation), tuple(trigger.helper_rotation),
+                         tuple(trigger.helper_location)) for trigger in helper.triggers))
+                 for helper in settings.helpers)
+
+
+#: Panel name → what of the settings Build makes its part of the tree from.
+_PARTS = {'Models': _models, 'Bodygroups': _bodygroups, 'Flexes': _flexes,
+          'Procedural Bones': _procedural_bones}
+
+
+def part_signatures(settings) -> dict[str, str]:
+    """``{panel name: hash}`` of what each part of the tree is built from (no pixels read: the
+    Build panel takes them as it draws)."""
+    return {part: hashlib.blake2b(repr(values(settings)).encode(), digest_size=8).hexdigest()
+            for part, values in _PARTS.items()}
+
+
+def changed_parts(settings) -> list[str]:
+    """The panels changed since Build Nodes, in panel order; none without a tree, or for a tree
+    built before the signatures were stored."""
+    tree = settings.tree
+    built = tree.get(STALE_TAG) if tree is not None else None
+    if built is None:
+        return []
+    built = json.loads(built)
+    return [part for part, signature in part_signatures(settings).items() if built.get(part) != signature]
