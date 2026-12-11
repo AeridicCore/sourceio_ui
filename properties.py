@@ -395,6 +395,85 @@ class SCB_Helper(bpy.types.PropertyGroup):
     muted_rig: PointerProperty(type=bpy.types.Object, options={'HIDDEN'})
 
 
+def _spring(name, description, default=100.0):
+    """A stiffness or damping value: studiomdl clamps them to 0..1000."""
+    return FloatProperty(name=name, default=default, min=0.0, max=1000.0, soft_max=300.0,
+                         description=description)
+
+
+def _range(name, description, default):
+    """A ``min max`` pair (the QC writes both numbers)."""
+    return FloatVectorProperty(name=name, size=2, default=default, description=description)
+
+
+class SCB_JiggleChain(bpy.types.PropertyGroup):
+    """A chain of ``$jigglebone``: the start bone and every bone below it up to a split, all
+    jiggling alike (see jiggle.chain_recipes). Values are Source units and degrees, as in the QC."""
+    uid: StringProperty(options={'HIDDEN'})  # tags this chain's generated nodes
+    start_bone: StringProperty(name='Start Bone', description='First bone of the chain; the bones '
+                               'below it jiggle too, up to the first bone with more than one child')
+    preset: StringProperty(name='Preset', description='Last preset applied')
+    motion: EnumProperty(
+        name='Motion', default='SPRING',
+        items=(('SPRING', 'Spring', 'The bone swings and springs back to its animated pose (is_flexible)'),
+               ('SWING', 'Swing', 'The bone hangs under its weight and swings freely, held only by '
+                                  'the limits (is_rigid)'),
+               ('OFF', 'Off', 'The bone itself doesn\'t swing; Bounce moves its root (start bone only)')))
+    bounce: BoolProperty(name='Bounce', description='The root of the start bone moves on a spring '
+                         'of its own (has_base_spring)')
+    side_stiffness: _spring('Side Stiffness', 'How hard the bone springs back sideways (yaw_stiffness)')
+    updown_stiffness: _spring('Up/Down Stiffness', 'How hard the bone springs back up and down '
+                              '(pitch_stiffness)')
+    side_damping: _spring('Side Damping', 'How fast sideways swinging dies down (yaw_damping)', 0.0)
+    updown_damping: _spring('Up/Down Damping', 'How fast up and down swinging dies down (pitch_damping)', 0.0)
+    weight: FloatProperty(name='Weight', min=0.0, soft_max=200.0,
+                          description='How much gravity pulls the tip down (tip_mass)')
+    looser_tip: FloatProperty(name='Looser Tip', min=0.0, max=1.0, subtype='FACTOR',
+                              description='Stiffness fades along the chain: 0 every bone alike, 1 the '
+                                          'last bone has none (scales yaw, pitch and along stiffness)')
+    use_bend_limit: BoolProperty(name='Bend Limit', description='Limit how far the bone may bend')
+    bend_limit: FloatProperty(name='Bend Limit', default=45.0, min=0.0, max=180.0,
+                              description='Largest bend from the animated pose, in degrees (angle_constraint)')
+    use_side_limit: BoolProperty(name='Side Limit', description='Limit the sideways swing')
+    side_limit: _range('Side Limit', 'Sideways swing range in degrees (yaw_constraint)', (-30.0, 30.0))
+    use_updown_limit: BoolProperty(name='Up/Down Limit', description='Limit the up and down swing')
+    updown_limit: _range('Up/Down Limit', 'Up and down swing range in degrees (pitch_constraint)',
+                         (-30.0, 30.0))
+    side_friction: FloatProperty(name='Side Friction', min=0.0,
+                                 description='Slows the bone at the side limits (yaw_friction)')
+    updown_friction: FloatProperty(name='Up/Down Friction', min=0.0,
+                                   description='Slows the bone at the up/down limits (pitch_friction)')
+    side_bounciness: FloatProperty(name='Side Bounciness', min=0.0,
+                                   description='How much the bone bounces off the side limits (yaw_bounce)')
+    updown_bounciness: FloatProperty(name='Up/Down Bounciness', min=0.0,
+                                     description='How much the bone bounces off the up/down limits '
+                                                 '(pitch_bounce)')
+    allow_stretch: BoolProperty(name='Allow Stretch', description='The bone may stretch and squash along '
+                                'its length (allow_length_flex)')
+    stretch_stiffness: _spring('Stretch Stiffness', 'How hard the bone springs back to its length '
+                               '(along_stiffness)')
+    stretch_damping: _spring('Stretch Damping', 'How fast stretching dies down (along_damping)', 0.0)
+    bounce_stiffness: _spring('Bounce Stiffness', 'How hard the root springs back (base_stiffness)')
+    bounce_damping: _spring('Bounce Damping', 'How fast the bounce dies down (base_damping)', 0.0)
+    bounce_mass: FloatProperty(name='Bounce Mass', min=0.0, soft_max=200.0,
+                               description='How much gravity pulls the root down (base_mass)')
+    bounce_range_left: _range('Left Range', 'How far the root may move left and right, in Source '
+                              'units (left_constraint)', (-100.0, 100.0))
+    bounce_range_up: _range('Up Range', 'How far the root may move up and down, in Source units '
+                            '(up_constraint)', (-100.0, 100.0))
+    bounce_range_forward: _range('Forward Range', 'How far the root may move forward and back, in '
+                                 'Source units (forward_constraint)', (-100.0, 100.0))
+    bounce_friction_left: FloatProperty(name='Left Friction', min=0.0,
+                                        description='Slows the root at the left/right range (left_friction)')
+    bounce_friction_up: FloatProperty(name='Up Friction', min=0.0,
+                                      description='Slows the root at the up/down range (up_friction)')
+    bounce_friction_forward: FloatProperty(name='Forward Friction', min=0.0,
+                                           description='Slows the root at the forward/back range '
+                                                       '(forward_friction)')
+    # Its nodes were edited in the graph: the sync leaves them until Reset to Panel or Build Nodes.
+    node_edited: BoolProperty(options={'HIDDEN'})
+
+
 def _is_armature(_self, obj):
     return obj.type == 'ARMATURE'
 
@@ -514,7 +593,9 @@ class SCB_Settings(bpy.types.PropertyGroup):
         description="Pose every helper from its control bone the way the game will, muting the "
                     "helpers' constraints until it is turned off. The active bone in Pose Mode "
                     'is left to you, so a helper can be posed by hand and recorded')
+    jiggle_chains: CollectionProperty(type=SCB_JiggleChain)
+    jiggle_index: IntProperty()
 
 
 classes = (SCB_MeshRow, SCB_PhongWarpRow, SCB_NodeOverride, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup,
-           SCB_HelperTrigger, SCB_Helper, SCB_Settings)
+           SCB_HelperTrigger, SCB_Helper, SCB_JiggleChain, SCB_Settings)

@@ -1,0 +1,97 @@
+"""Jiggle Bones: chain rows (``SCB_JiggleChain``) as SourceIO ``$jigglebone`` recipes.
+
+A chain is its start bone and every bone below it while each bone has exactly one child; it stops
+at a split (the split bone is in, its children are not). Every bone of a chain jiggles alike, with
+two exceptions: *Looser Tip* fades the stiffness toward the last bone, and *Bounce* (the base
+spring) goes on the start bone only, so the chain's root bounces and the rest follows. With Motion
+Off the other bones would have no section, so such a chain is its start bone alone.
+
+The panel's names are plain (Side, Up/Down, Weight, Bounce); each maps to one QC field
+(:func:`chain_recipes`). A setting whose section is off is not written: the recipe keeps
+studiomdl's default, so a row can keep its Stretch values while it swings.
+"""
+
+import uuid
+
+from .sourceio_api import sourceio_module
+
+#: Custom property of a generated Jiggle bone node: the ``uid`` of the chain row it belongs to.
+JIGGLE_TAG = 'sio_jiggle'
+
+
+def _bones_math():
+    return sourceio_module('source1.model_export.procedural_bones')
+
+
+def new_uid() -> str:
+    return uuid.uuid4().hex
+
+
+def chain_bones(rig, start: str) -> tuple[list[str], str | None]:
+    """The bone names of the chain from ``start``, and where it stopped early (``'stops at X:
+    N children'``; ``None`` at a bone without children). Raises ``ValueError`` for a missing bone."""
+    bone = rig.data.bones.get(start)
+    if bone is None:
+        raise ValueError(f'{start}: no such bone in {rig.name}')
+    names = [bone.name]
+    while len(bone.children) == 1:
+        bone = bone.children[0]
+        names.append(bone.name)
+    return names, f'stops at {bone.name}: {len(bone.children)} children' if bone.children else None
+
+
+def chain_problem(row, rig) -> str | None:
+    """Why ``row`` makes no recipes, or ``None``."""
+    if rig is None:
+        return 'pick the rig in Model Setup'
+    if not row.start_bone:
+        return 'pick its start bone'
+    if rig.data.bones.get(row.start_bone) is None:
+        return f'{row.start_bone}: no such bone in {rig.name}'
+    if row.motion == 'OFF' and not row.bounce:
+        return 'Motion Off needs Bounce, or nothing jiggles'
+    return None
+
+
+def _bone_settings(row, index: int, count: int) -> dict:
+    """The recipe fields of bone ``index`` of ``count`` (start bone: 0), besides the bone and length."""
+    fields = {}
+    if row.motion != 'OFF':
+        fields.update(flexible=row.motion == 'SPRING', rigid=row.motion == 'SWING', tip_mass=row.weight,
+                      yaw_friction=row.side_friction, pitch_friction=row.updown_friction,
+                      yaw_bounce=row.side_bounciness, pitch_bounce=row.updown_bounciness)
+        if row.use_bend_limit:
+            fields['angle_constraint'] = row.bend_limit
+        if row.use_side_limit:
+            fields['yaw_constraint'] = tuple(row.side_limit)
+        if row.use_updown_limit:
+            fields['pitch_constraint'] = tuple(row.updown_limit)
+    if row.motion == 'SPRING':
+        falloff = 1.0 - row.looser_tip * index / (count - 1) if count > 1 else 1.0
+        fields.update(yaw_stiffness=row.side_stiffness * falloff, pitch_stiffness=row.updown_stiffness * falloff,
+                      yaw_damping=row.side_damping, pitch_damping=row.updown_damping)
+        if row.allow_stretch:
+            fields.update(allow_length_flex=True, along_stiffness=row.stretch_stiffness * falloff,
+                          along_damping=row.stretch_damping)
+    if row.bounce and index == 0:
+        fields.update(base_spring=True, base_stiffness=row.bounce_stiffness, base_damping=row.bounce_damping,
+                      base_mass=row.bounce_mass, base_left_friction=row.bounce_friction_left,
+                      base_up_friction=row.bounce_friction_up, base_forward_friction=row.bounce_friction_forward,
+                      base_left_constraint=tuple(row.bounce_range_left), base_up_constraint=tuple(row.bounce_range_up),
+                      base_forward_constraint=tuple(row.bounce_range_forward))
+    return fields
+
+
+def chain_recipes(row, rig, scale: float) -> tuple:
+    """SourceIO ``JiggleBoneRecipe``s of the chain (Blender bone names), lengths in Source units
+    (the bone's rest length in armature units × ``scale``); raises ``ValueError`` when the row
+    makes none (:func:`chain_problem`) or SourceIO rejects a value."""
+    problem = chain_problem(row, rig)
+    if problem is not None:
+        raise ValueError(problem)
+    names, _ = chain_bones(rig, row.start_bone)
+    if row.motion == 'OFF':
+        names = names[:1]
+    recipe = _bones_math().JiggleBoneRecipe
+    return tuple(recipe(name, length=rig.data.bones[name].length * scale, **_bone_settings(row, index, len(names)))
+                 for index, name in enumerate(names))
