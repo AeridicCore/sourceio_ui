@@ -512,6 +512,11 @@ bone rename table, e.g. ReVAmped's `bip_ify.qci` (`DEF-forearm.R.001` →
   starts with *Ambient occlusion* on (SFM's SSAO in SourceIO's HLMV and GPU previews of
   the compiled model; needs SourceIO master ≥ 55450520) and *Fit weight poses* 128
   (SourceIO's default is 24). Neither has a panel field: change them on the node.
+- Exported meshes parented to or deformed by an armature other than Model Setup's Rig
+  (`build.other_armatures`: a Rigify control rig whose game copy is the Rig) export with
+  the Rig: SourceIO captures them before skinning and weights them by bone name, and the
+  geometry node's rig wins over the meshes' own (SourceIO patch 3/3,
+  `resolve_geometry_rig`). A line under Build Nodes counts them per armature.
 - **Open Node Tree** shows it in a node editor.
 - **Preview**, **Export** and **Compile** run SourceIO on it with the current
   settings.

@@ -18,9 +18,10 @@ from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
 from SourceIO.blender_bindings.source1.export_graph.write import export_plan
 from SourceIO.library.utils import datamodel_v2
 from SourceIO.library.utils.pylib.vtf import TextureFlags, VTFFile, load_vtf_texture
-from sourceio_ui import hlmv_preview, live_preview, phong_preview, sync
+from sourceio_ui import hlmv_preview, live_preview, phong_preview, sync, ui
 from sourceio_ui.build import (OUTPUT_NODE_NAME, apply_output_settings, build_tree, flex_controller_count,
-                                              linear_to_srgb, phong_warp_texels, soft_tail, warp_at)
+                                              linear_to_srgb, other_armatures, phong_warp_texels, soft_tail,
+                                              warp_at)
 from sourceio_ui.eyes import centred_pupil_angle, eyes_centred_pupil_angle
 from sourceio_ui.flex_plan import PlanError, plan_flex
 from sourceio_ui.model_plan import vmt_path
@@ -94,6 +95,22 @@ class BuildTest(unittest.TestCase):
         output = build_tree(self.scene).nodes[OUTPUT_NODE_NAME]
         self.assertTrue(output.compiled_preview_ambient_occlusion)  # SFM's SSAO in the HLMV/GPU previews
         self.assertEqual(output.fit_weight_poses, 128)
+
+    def test_meshes_on_another_armature_export_with_the_rig_and_are_named_under_build(self):
+        # Meshes reparented to a Rigify control rig while Model Setup names its game copy.
+        control = bpy.data.objects.new('control', bpy.data.armatures.new('control'))
+        self.scene.collection.objects.link(control)
+        self.s['body'].parent = control
+        self.s['shirt'].modifiers['Armature'].object = control
+        self.s['widget'].parent = control  # Skip by default: never counted
+        self.assertEqual(other_armatures(self.settings), {'control': ['ReVAmped_body_x', 'shirt']})
+        self.assertEqual(ui.armature_notes(self.settings),
+                         [("2 meshes are on 'control', not 'rig': they export with 'rig'", 'ERROR')])
+        plan, _ = self.export()  # SourceIO exports them with the geometry node's rig
+        self.assertTrue(plan.assets)
+        self.s['shirt'].modifiers['Armature'].object = self.s['rig']
+        self.s['body'].parent = self.s['rig']
+        self.assertEqual(ui.armature_notes(self.settings), [])
 
     def test_solid_texture(self):
         tree = build_tree(self.scene)

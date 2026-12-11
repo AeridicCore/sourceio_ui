@@ -10,7 +10,7 @@ from bpy_extras.io_utils import ImportHelper
 from .bake import is_baked, layered_rows
 from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flex_controller_count,
-                    new_warp_ramp, sourceio_available, sourceio_current)
+                    new_warp_ramp, other_armatures, sourceio_available, sourceio_current)
 from . import derive, hlmv_preview, links, live_preview, phong_preview, sync
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
@@ -1073,6 +1073,15 @@ def build_note(settings) -> tuple:
     return 'Rebuilding replaces the generated node tree', 'INFO'
 
 
+def armature_notes(settings) -> list:
+    """``[(text, icon)]`` under Build Nodes: per armature other than Model Setup's rig that
+    exported meshes are on (:func:`build.other_armatures`), how many, and that the rig wins."""
+    rig = settings.rig.name if settings.rig is not None else ''
+    return [(f"{len(meshes)} {'mesh is' if len(meshes) == 1 else 'meshes are'} on '{name}', not "
+             f"'{rig}': they export with '{rig}'", 'ERROR')
+            for name, meshes in other_armatures(settings).items()]
+
+
 class SCB_PT_build(_Panel, bpy.types.Panel):
     """Build the node tree and run SourceIO's export buttons."""
     bl_label = 'Build'
@@ -1091,6 +1100,8 @@ class SCB_PT_build(_Panel, bpy.types.Panel):
         line = layout.row()
         line.alert = icon == 'ERROR'
         line.label(text=text, icon=icon)
+        for text, icon in armature_notes(settings):
+            layout.label(text=text, icon=icon)
         if settings.tree is None:
             return
         layout.operator('sio_character.open_tree', icon='WINDOW')

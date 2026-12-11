@@ -300,7 +300,7 @@ Makes the model.
 
 | Button | What it does |
 |---|---|
-| **Build Nodes** | Sets everything up for SourceIO, with SFM's ambient occlusion on in the compiled model previews and the weights fitted on 128 poses. After that, material and Model Setup changes reach the nodes by themselves; press it again when the line below turns red. If you've changed things in the nodes that the panels don't hold, it asks first: Build Nodes replaces those edits. |
+| **Build Nodes** | Sets everything up for SourceIO, with SFM's ambient occlusion on in the compiled model previews and the weights fitted on 128 poses. After that, material and Model Setup changes reach the nodes by themselves; press it again when the line below turns red. If you've changed things in the nodes that the panels don't hold, it asks first: Build Nodes replaces those edits. Meshes parented to (or deformed by) another armature than Model Setup's **Rig**, such as Rigify's control rig when the Rig is its game copy, still export with the Rig, by their vertex group names; a line under the button says how many. |
 | **Open Node Tree** | Shows what was built, if you're curious. You don't need to edit anything there. |
 | **Preview** | Shows the compile script without writing any files. |
 | **Export** | Writes the files without compiling. |

@@ -51,6 +51,26 @@ def sourceio_current() -> bool:
             and output is not None and 'compiled_preview_ambient_occlusion' in output.bl_rna.properties)
 
 
+def other_armatures(settings) -> dict:
+    """``{armature name: [mesh names]}`` of exported meshes parented to or deformed by an armature
+    other than Model Setup's rig (a Rigify control rig, the rig being its game copy). SourceIO
+    exports them with the rig anyway, weighted by bone name; empty without a rig."""
+    found = {}
+    if settings.rig is None:
+        return found
+    for row in settings.meshes:
+        obj = row.obj
+        if obj is None or obj.type != 'MESH' or row.role == 'SKIP':
+            continue
+        armatures = {modifier.object for modifier in obj.modifiers
+                     if modifier.type == 'ARMATURE' and modifier.object is not None}
+        if obj.parent is not None and obj.parent.type == 'ARMATURE':
+            armatures.add(obj.parent)
+        for armature in sorted(armatures - {settings.rig}, key=lambda item: item.name):
+            found.setdefault(armature.name, []).append(obj.name)
+    return found
+
+
 def flex_controller_count(settings, plan) -> int:
     """Flex controllers the compiled model gets: the planned shape-key ones plus
     the eye controllers SourceIO declares when an Eye mesh is exported (they
