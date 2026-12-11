@@ -273,7 +273,7 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
                                      description="How much of SFM's screen space ambient occlusion "
                                                  'the material takes: 1 full, 0 none')
     ambient_occlusion_tint: FloatVectorProperty(
-        name='$ambientocclusiontint', size=3, min=0.0, default=(0.0, 0.0, 0.0), subtype='COLOR',
+        name='$ambientocclusiontint', size=3, min=0.0, max=1.0, default=(0.0, 0.0, 0.0), subtype='COLOR',
         description="Color SFM's screen space ambient occlusion darkens the material towards. "
                     'Black is the default look')
     lightwarp: PointerProperty(
