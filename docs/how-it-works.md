@@ -331,21 +331,13 @@ warp row's position (`fresnel`) *View Angle*. Build then:
 **Preview Source Materials** (under the material list): turns on SourceIO's
 *Show compiled model* for the generated tree (the last compiled `.mdl` drawn in
 the 3D view by SFM's shaders), greyed with the reason until the tree exists and
-`<game root>/<model path>` is compiled. While it's on, `live_preview.py` looks
-at every material's settings each 0.3 s (all row properties, the ramps, and
-where its roughness and metalness come from). Once an edit has settled (the
-same for one look) it rebuilds that material's nodes in the tree
-(`build.rebuild_material`: the VMT node and everything upstream of it, same file
-name and place) and binds the compiled model's slot to the tree's VMT text with
-its textures in memory, uncompressed, made from the tree's VTF chains; only the
-chains whose nodes changed are made again. Measured on the sekhmet body (4K):
-VMT values and warps 0.2 s, a Roughness or Metallic change 5.7 s (PBR to Phong
-at 4K), during which Blender waits. VMT values edited in the tree reach the
-viewport through SourceIO's own sync (0.3 s); the live textures are put back on
-top. Eye materials, meshes, bones, flexes and new materials need a compile.
-shortcut: reads SourceIO's preview internals (`compiled_preview._previews`, a
-preview's `viewer` and `graph_vmts`); a public hook from SourceIO would replace
-that.
+`<game root>/<model path>` is compiled. It has no rebuild loop of its own: it
+shows the tree the sync (below, *Sync*) keeps current, and SourceIO's graph sync
+(0.3 s) carries tree changes to the compiled model's materials, with the
+textures the compiled files don't match made in memory. Eye materials, meshes,
+bones, flexes and new materials need a compile.
+shortcut: reads SourceIO's preview internals (`compiled_preview._previews`); a
+public hook from SourceIO would replace that.
 
 ### Eyes
 
@@ -520,6 +512,69 @@ bone rename table, e.g. ReVAmped's `bip_ify.qci` (`DEF-forearm.R.001` →
 - **Open Node Tree** shows it in a node editor.
 - **Preview**, **Export** and **Compile** run SourceIO on it with the current
   settings.
+
+## Sync
+
+After Build Nodes the panels and the generated tree stay in sync both ways
+(`chains.py`, `links.py`, `sync.py`, `derive.py`).
+
+**Tags.** Build tags every material node it makes with `sio_material` (the
+Blender material's name; a rename is followed and the nodes tagged again) and
+`sio_role` (what the node is for: `vmt`, `base_image`, `pbr_to_phong`,
+`lightwarp_ramp`, …), and the links into it with `sio_links`. The tree gets
+`sio_sync` = 1. A tree without it (built before this change) isn't synced; the
+Materials panel says "Build Nodes Again to Link the Panel and the Nodes".
+
+**Links** (`links.MATERIAL_LINKS`, `links.MODEL_LINKS`). One entry per panel
+field: the node roles it owns, a forward (panel → nodes) and an inverse
+(nodes → panel). Kinds:
+
+- *value*: a node value written in place (VMT values, colors, offsets,
+  Fresnel, Model Setup paths, scale, compiler, Material Folder, eye position,
+  iris size, diameter);
+- *structure*: the field decides which nodes exist (base image or solid,
+  normal map, flip green, light and phong warps): forward rebuilds just that
+  chain in place, inverse reads what's there;
+- *derived*: values worked out from the material (PBR to Phong mask
+  settings, the metal base's VMT values, the default phong warp): they have no
+  panel field and go through the worker.
+
+**Overrides.** A node value no field holds (a derived one) edited in the
+graph is recorded on the row (`node_overrides`); forward sync never writes it.
+The panel shows "{Part}: Set in Nodes" with **Reset to Panel**, which drops the
+override and runs the forward again. A chain rewired so the table can't read it
+shows "{Chain}: Built from Nodes, Edit It in the Graph" and is left as it is.
+Build Nodes clears overrides; when any material has some it asks first ("N
+materials have edits made in the nodes; Build Nodes replaces them").
+
+**Engine** (`sync.py`). The `depsgraph_update_post` handler only marks what
+may have changed (the tree, the scene, an image or texture: every material; a
+Blender material or its node tree: that one) and registers a 0.3 s timer, which
+unregisters itself when nothing is marked. Each tick takes two signatures per
+marked material: its row's and its tagged nodes'. Once both held for one tick
+(a slider drag settles first) they're compared with the last synced snapshot:
+row changed → forward the changed fields' links; nodes changed → read back;
+both → the panel wins (a Blender material edit counts as the panel side) and
+the console says so. Then both signatures are taken again as the snapshot (the
+echo guard), so a write doesn't come back as an edit. Model Setup and the eye
+settings sync the same way as one more entry. Undo, redo and load take what
+they restored as the snapshot and sync nothing. A shader change rebuilds that
+material (`build.rebuild_material`) and clears its overrides; switching to or
+from an eye shader needs Build Nodes. Not seen by the depsgraph, so no sync of
+their own: image painting after the first stroke, edits inside a node group a
+material uses.
+
+**Worker** (`derive.py`). Derived values are gathered from Blender on the main
+thread (pixels, traced sources, the B-spline basis), computed on one worker
+thread with numpy only, and applied from the timer; a result older than the
+material's latest edit is dropped. Meanwhile the panel shows "Updating Nodes…".
+
+**Stale build** (`stale.py`). Models, Bodygroups, Flexes and Procedural Bones
+aren't synced. Build Nodes stores a signature of what it built each from on
+the tree (`sio_built_from`); the Build panel compares it when it draws, and the
+line under Build Nodes ("Rebuilding replaces the generated node tree") turns
+red naming what changed: "Models, Flexes Changed since Build: Build Nodes
+Again". A tree without the signature gives no warning.
 
 ## Shape-key naming
 

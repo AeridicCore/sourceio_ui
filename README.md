@@ -116,7 +116,7 @@ are listed: set a mesh to **Skip** and its materials leave the list.
 | Field / button | What it does |
 |---|---|
 | Shader (in the list) | **VertexLitGeneric** for almost everything. **UnlitGeneric** for things that should glow evenly. Eye shaders are set in the Eyes panel. |
-| **Preview Source Materials** | Shows the compiled model in the 3D view with SFM's own shaders (SourceIO's *Show compiled model*), and keeps its materials up to date as you change the settings below: values and warps right away, Roughness and Metallic after a few seconds on 4K textures. Greyed until you've compiled the model (Build › Compile). Press again to turn it off. |
+| **Preview Source Materials** | Shows the compiled model in the 3D view with SFM's own shaders (SourceIO's *Show compiled model*). Its materials follow the node tree, which follows the settings below (see *Panel and nodes stay in sync*). Greyed until you've compiled the model (Build › Compile). Press again to turn it off. |
 | **Base Texture** | The color texture SFM uses. Found for you by **Scan Scene**. |
 | **Normal Map** | The bumps texture. Found for you. |
 | **Flip Green** | Turn on if the bumps look inside-out in SFM. |
@@ -300,7 +300,7 @@ Makes the model.
 
 | Button | What it does |
 |---|---|
-| **Build Nodes** | Sets everything up for SourceIO. Press it again after any change. |
+| **Build Nodes** | Sets everything up for SourceIO. After that, material and Model Setup changes reach the nodes by themselves; press it again when the line below turns red. If you've changed things in the nodes that the panels don't hold, it asks first: Build Nodes replaces those edits. |
 | **Open Node Tree** | Shows what was built, if you're curious. You don't need to edit anything there. |
 | **Preview** | Shows the compile script without writing any files. |
 | **Export** | Writes the files without compiling. |
@@ -321,9 +321,34 @@ node tree directly: the one Build made, or any SourceIO model tree you pick in
 
 Copy and paste (the buttons by the material) carry the values and warp ramps
 to another material. **Preview Compiled Model** shows the compiled model with
-the edits live, ramps included, without compiling again. The Materials panel
-rebuilds a material's nodes from its own settings when you change those, which
-replaces edits made in this tab.
+the edits live, ramps included, without compiling again.
+
+### Panel and nodes stay in sync
+
+Once you've pressed **Build Nodes**, the panels and the node tree stay one
+thing, live: change a setting in a panel and the nodes follow; change a node
+(in the node editor or the **Source Materials** tab) and the panel follows.
+This covers the Materials panel, eye materials, Model Setup (paths, scale,
+compiler, **Material Folder**) and the eye settings (eye position, range, iris
+size, diameter).
+
+- Some values take a moment to work out (from textures): the panel shows
+  **Updating Nodes…** while they're done in the background.
+- A node value with no panel field you change is kept: the panel shows
+  **{Part}: Set in Nodes** with **Reset to Panel** to go back. A chain you've
+  rewired by hand shows **Built from Nodes, Edit It in the Graph** and is left
+  alone.
+- If the panel and the nodes change at the same moment, the panel wins (a
+  Blender material edit at the same moment counts as the panel).
+- Changing a material's shader builds that material's nodes again (edits made
+  in its nodes go). Switching to or from an eye shader needs **Build Nodes**.
+- Models, Bodygroups, Flexes and Procedural Bones aren't synced: when they
+  change after a Build, the line under **Build Nodes** turns red and names
+  them ("Models, Flexes Changed since Build: Build Nodes Again").
+- A tree built before this version doesn't sync until you press **Build
+  Nodes** once; the Materials panel says so.
+- Painting an image (after the first stroke) or editing inside a node group a
+  material uses doesn't start a sync by itself.
 
 ## If Build says no
 
