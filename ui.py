@@ -1141,6 +1141,8 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
         col.separator()
         col.prop(settings, 'jiggle_mirror', text='', toggle=True, icon='MOD_MIRROR')
+        col.separator()
+        col.operator('sio_character.jiggle_preset_reset', text='', icon='FILE_REFRESH')
         if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
             return
         row = settings.jiggle_chains[settings.jiggle_index]
@@ -1150,7 +1152,6 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         line.operator_menu_enum('sio_character.jiggle_preset', 'preset', text=label, icon='PRESET')
         line.operator('sio_character.jiggle_copy', text='', icon='COPYDOWN')
         line.operator('sio_character.jiggle_paste', text='', icon='PASTEDOWN')
-        line.operator('sio_character.jiggle_preset_reset', text='', icon='LOOP_BACK')
         text, icon = jiggle_line(row, rig)
         note = layout.row()
         note.alert = icon == 'ERROR'

@@ -306,7 +306,7 @@ panel starts closed; click its title to open it.
 | **Auto-Mirror** (mirror icon under **+** / **−**) | On by default. Every change to a chain on a `.L` or `.R` bone (values, presets, pastes) is copied onto the opposite side's chain, which is added if it doesn't exist yet. Side-to-side limits and the bounce's left range are mirrored; the rest is copied as is. |
 | Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
 | Copy / Paste (beside **Preset**) | Copy the selected chain's values, then select another chain and paste them (its start bone stays). |
-| Reset to Preset (beside Paste) | Put every value of the selected chain back to the preset it last had. |
+| Reset to Preset (bottom of the **+** / **−** column) | Put every value of the selected chain back to the preset it last had. |
 | The line below | Which bones jiggle, and where the chain stopped at a split. |
 | **Spring / Swing / Off** | Spring: the bone swings and springs back to its pose. Swing: it hangs and swings freely under its weight, held only by its limits. Off: only Bounce moves it. |
 | **Bounce** | The root of the chain's first bone bounces on a spring of its own (breasts, bellies). |
