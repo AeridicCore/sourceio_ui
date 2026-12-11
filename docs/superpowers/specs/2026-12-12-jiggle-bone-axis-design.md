@@ -58,6 +58,26 @@ A pose matrix (armature space) turns the same way: `pose @ Q`.
 | `procedural_graph` rest bones (VRD helpers whose control or parent is a turned bone) | the exported frame |
 | `compiled_preview._pose` (HLMV and GPU previews) | rest and pose of turned bones `@ Q`, so `bind @ inv(rest) @ pose` stays right |
 | `rig_jiggle._RigJiggle.step` (Jiggle the rig) | goals `@ Q` into the solver, results `@ Q⁻¹` back |
+| `$hbox` on a turned bone (Hitbox node bounds, "in bone space") | corners to the turned basis `(x, −z, y)`, min/max re-sorted on the flipped axis (as REDxEYE's `ReorientMdlJiggle`) |
+
+## REDxEYE's reference: studiomdl_v2 `src/hlmv/mdl/mdl_jiggle_axis.cpp`
+
+His HLMV jiggle panel has a per-bone "Preview +Y forward" (`JiggleSimulation::SetYForward`: the rule's
+length axis is the bone's +Y) and, on Save, `ReorientMdlJiggle` rebakes +Y as +Z in the compiled MDL.
+Its basis is `X=(1,0,0), Y=(0,0,−1), Z=(0,1,0)`: the same `Q = Rx(−90°)` as here. It turns the bone's
+local rotation (`q * rotation`), its children's (`invRotation * q`, positions `(x, −z, y)`), the bone's
+`poseToBone`, attachments, hitboxes, mouth, eyeballs and src-bone transforms on that bone, and rewrites
+animation tracks. Differences:
+
+- **When:** his rewrites a compiled MDL afterwards (the tool for a finished model without its
+  sources); this turns the frames before studiomdl compiles, so studiomdl derives `poseToBone`,
+  animations and the bone tables itself, every compile path (QC, Direct Export) gets it with no extra
+  step, and none of his refused layouts (IK chains, included models, compressed Euler tracks) apply.
+- **Simulation:** pylib's `JiggleSimulation` doesn't expose `SetYForward` (`studiomdl.pyi`: `reset`,
+  `set_rule`, `solve` only), so the drivers turn the goal frames themselves (`@ Q`), the same math.
+  Using `set_y_forward` instead is a drop-in once pylib exposes it.
+- SourceIO writes no `$mouth`, `$definebone` src-bone transforms, bone controllers or bone flex
+  drivers, so those parts of his have no counterpart here.
 
 ## sourceio_ui
 
