@@ -292,6 +292,29 @@ means it's in use).
   ReVAmped's `bip_ify.qci` with the folder button. **Build Nodes** tells you
   which ones still need it.
 
+### Jiggle Bones
+
+Optional. Makes hair, ears, tails, cloth or breasts swing and bounce in SFM on
+their own. Pick the first bone of a chain and a preset; every bone below it
+jiggles too, down to the first bone with more than one child (a split). The
+panel starts closed; click its title to open it.
+
+| Control | What it does |
+|---|---|
+| **+** / **−** | Add a chain starting at the bone selected in Pose Mode (with the Hair preset) / remove the selected chain. |
+| Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
+| The line below | Which bones jiggle, and where the chain stopped at a split. |
+| **Spring / Swing / Off** | Spring: the bone swings and springs back to its pose. Swing: it hangs and swings freely under its weight, held only by its limits. Off: only Bounce moves it. |
+| **Bounce** | The root of the chain's first bone bounces on a spring of its own (breasts, bellies). |
+| **Stiffness**, **Damping** | How hard the bone springs back, and how fast the swinging dies down, sideways and up/down. |
+| **Weight** | How much gravity pulls the tip down. |
+| **Looser Tip** | The chain gets softer toward its end (0: every bone alike). |
+| **Limits**, **Stretch**, **Bounce** (drop-downs) | How far it may bend or swing, whether it may stretch, and the bounce settings. |
+
+Each control's tooltip names the QC setting it writes. With **Preview
+Compiled Model** on in SourceIO, changes show on the compiled model as you
+make them; a new chain needs **Build Nodes** and a compile first.
+
 ### Build
 
 Makes the model.
@@ -344,7 +367,12 @@ size, diameter).
   in its nodes go). Switching to or from an eye shader needs **Build Nodes**.
 - Models, Bodygroups, Flexes and Procedural Bones aren't synced: when they
   change after a Build, the line under **Build Nodes** turns red and names
-  them ("Models, Flexes Changed since Build: Build Nodes Again").
+  them ("Models, Flexes Changed since Build: Build Nodes Again"). Jiggle
+  Bones values are synced, but adding, removing or re-rooting a chain needs
+  **Build Nodes** too.
+- Editing a jiggle bone node by hand marks its chain *Edited in nodes*: the
+  panel stops writing into it until you press **Reset to Panel** or **Build
+  Nodes**.
 - A tree built before this version doesn't sync until you press **Build
   Nodes** once; the Materials panel says so.
 - Painting an image (after the first stroke) or editing inside a node group a
@@ -366,6 +394,7 @@ Build changes nothing and tells you why. The usual reasons:
 | An eye with no iris texture | Materials › select the eye material › **Bake from Material**, or pick a texture. |
 | Bone Renames | Fix the line it names in the **Bone Renames** text. |
 | A helper bone (Procedural Bones) | The bone is missing from the rig, has no triggers, or has a dot in its name: see [Procedural Bones](#procedural-bones). |
+| Jiggle Bones | A chain's start bone is missing, it's set to Off without Bounce, two chains share a bone, or a jiggle bone is also a helper bone. |
 
 Over 128 flexes doesn't stop Build. With Direct Export the model
 works in SFM (not in HLMV); with the other compilers studiomdl fails. See
@@ -373,7 +402,7 @@ works in SFM (not in HLMV); with the other compilers studiomdl fails. See
 
 ## Not supported yet
 
-Eyelid flexes, jigglebones, extra attachments, hitboxes, skins and LODs. You
+Eyelid flexes, extra attachments, hitboxes, skins and LODs. You
 can add them with SourceIO's own nodes after building, but the next
 **Build Nodes** replaces them.
 

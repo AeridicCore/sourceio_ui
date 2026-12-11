@@ -506,6 +506,31 @@ without triggers, a control bone inside its helper, or an exported name with a
 bone rename table, e.g. ReVAmped's `bip_ify.qci` (`DEF-forearm.R.001` →
 `hlp_forearm_R`).
 
+### Jiggle Bones
+
+`$jigglebone` chains (`jiggle.py`). A chain is its start bone and every bone
+below it while each bone has exactly one child; it stops at a split (the split
+bone is in, its children aren't). Build writes one SourceIO Jiggle bone node
+per bone, tagged with the chain (`sio_jiggle`), into *Procedural bones* after
+the helper nodes. Values are Source units and degrees, as in the QC; `length`
+is the bone's rest length × Scale.
+
+| Control | QC |
+|---|---|
+| Motion Spring / Swing / Off | `is_flexible` / `is_rigid` / neither (Bounce only, start bone only). Flexible + rigid is never written: it behaves as flexible. |
+| Bounce | `has_base_spring`, on the start bone only, with Bounce Stiffness, Damping, Mass (`stiffness`, `damping`, `base_mass`), Left/Up/Forward Range (`left/up/forward_constraint`) and Friction (`left/up/forward_friction`). |
+| Stiffness, Damping (Side, Up/Down) | `yaw_stiffness`, `pitch_stiffness`, `yaw_damping`, `pitch_damping` (Spring). |
+| Weight | `tip_mass` (Spring, Swing). |
+| Looser Tip `t` | Bone `i` of `n` gets yaw, pitch and along stiffness × (1 − t·i/(n−1)). |
+| Bend Limit, Side, Up/Down | `angle_constraint`, `yaw_constraint`, `pitch_constraint`, each written only when ticked; Friction and Bounciness: `yaw/pitch_friction`, `yaw/pitch_bounce`. |
+| Allow Stretch | `allow_length_flex` with `along_stiffness`, `along_damping` (Spring). |
+
+A setting whose section is off isn't written (studiomdl's default stays). A
+preset sets every value; those it doesn't list go back to the defaults.
+
+**Build refuses** a chain whose start bone is missing, Motion Off without
+Bounce, a bone in two chains, or a bone that is also a Procedural Bones helper.
+
 ### Build
 
 - **Build Nodes** creates (or replaces) the generated node tree. Its model output
@@ -577,8 +602,16 @@ thread (pixels, traced sources, the B-spline basis), computed on one worker
 thread with numpy only, and applied from the timer; a result older than the
 material's latest edit is dropped. Meanwhile the panel shows "Updating Nodes…".
 
+**Jiggle Bones** sync per chain (`sync._sync_jiggle`): the recipes the row
+makes (Scale and bone lengths included; editing the rig's bones marks the
+scene) against what its tagged nodes make. A panel change is written into the
+chain's nodes. A node change isn't read back (a per-bone edit has no per-chain
+value): it flags the chain (`node_edited`), which forward sync then leaves
+until Reset to Panel or Build Nodes; when both change at once the flag wins.
+
 **Stale build** (`stale.py`). Models, Bodygroups, Flexes and Procedural Bones
-aren't synced. Build Nodes stores a signature of what it built each from on
+aren't synced, nor which nodes each jiggle chain has (its bones, Motion Off).
+Build Nodes stores a signature of what it built each from on
 the tree (`sio_built_from`); the Build panel compares it when it draws, and the
 line under Build Nodes ("Rebuilding replaces the generated node tree") turns
 red naming what changed: "Models, Flexes Changed since Build: Build Nodes
@@ -609,7 +642,7 @@ Build writes nothing and reports why when, for example:
 
 ## Not supported yet
 
-`eyelid` flexes, jigglebones, `<aimconstraint>` helpers, attachments other than
+`eyelid` flexes, `<aimconstraint>` helpers, attachments other than
 the eyes, hitboxes, skins and LODs. Add them in the node tree with SourceIO's
 own nodes after building; they are replaced on the next Build.
 

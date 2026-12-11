@@ -16,6 +16,8 @@ from . import derive, hlmv_preview, links, live_preview, phong_preview, sync
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
+from .jiggle import chain_bones, chain_problem, new_uid
+from .jiggle_presets import ITEMS as JIGGLE_PRESETS, PRESETS as JIGGLE_PRESET_DATA, apply_preset
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
 from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
@@ -117,6 +119,36 @@ class SCB_UL_helpers(bpy.types.UIList):
 
     def draw_filter(self, context, layout):
         """No filter or sort options: Build writes the list order."""
+
+
+def jiggle_line(row, rig) -> tuple:
+    """``(text, icon)`` under a chain's start bone: which bones jiggle and where the chain stopped
+    early, or why it makes no jiggle bones (ERROR)."""
+    problem = chain_problem(row, rig)
+    if problem is not None:
+        return problem, 'ERROR'
+    if row.motion == 'OFF':
+        return 'Bounce only: start bone', 'BONE_DATA'
+    names, note = chain_bones(rig, row.start_bone)
+    text = f'{names[0]} → {names[-1]} ({len(names)} bones)' if len(names) > 1 else f'{names[0]} (1 bone)'
+    return (f'{text}, {note}', 'INFO') if note else (text, 'BONE_DATA')
+
+
+class SCB_UL_jiggle_chains(bpy.types.UIList):
+    """Jiggle chains: start bone, the preset last applied, how many bones jiggle."""
+
+    def draw_item(self, context, layout, data, item, icon, active_data, active_property):
+        rig = data.rig
+        problem = chain_problem(item, rig)
+        split = layout.split(factor=0.5)
+        split.label(text=item.start_bone or '(pick the start bone)', icon='ERROR' if problem else 'BONE_DATA')
+        split = split.split(factor=0.65)
+        split.label(text=JIGGLE_PRESET_DATA[item.preset][0] if item.preset in JIGGLE_PRESET_DATA else '')
+        count = 0 if problem else 1 if item.motion == 'OFF' else len(chain_bones(rig, item.start_bone)[0])
+        split.label(text=str(count))
+
+    def draw_filter(self, context, layout):
+        """No filter or sort options."""
 
 
 class SCB_UL_triggers(bpy.types.UIList):
@@ -1066,6 +1098,182 @@ class SCB_PT_procedural(_Panel, bpy.types.Panel):
         layout.label(text=vrd_line(trigger), icon='INFO')
 
 
+def _pair(layout, row, label, names):
+    """``label`` and two values side by side (Side, Up/Down)."""
+    split = layout.split(factor=0.35)
+    split.label(text=label)
+    pair = split.row(align=True)
+    for name, text in zip(names, ('Side', 'Up/Down')):
+        pair.prop(row, name, text=text)
+
+
+def _limit(layout, row, name, text):
+    """A limit's checkbox with its value beside it, greyed while off."""
+    line = layout.row()
+    line.prop(row, f'use_{name}', text='')
+    sub = line.row()
+    sub.active = getattr(row, f'use_{name}')
+    sub.prop(row, name, text=text)
+
+
+class SCB_PT_jiggle(_Panel, bpy.types.Panel):
+    """$jigglebone chains: a start bone, a preset and a few plain controls; Build makes the nodes,
+    the sync keeps them as the panel has them."""
+    bl_label = 'Jiggle Bones'
+    bl_options = {'DEFAULT_CLOSED'}
+
+    def draw(self, context):
+        settings = context.scene.sio_character
+        layout = self.layout
+        rig = settings.rig
+        if rig is None:
+            layout.label(text='Pick the rig in Model Setup', icon='ERROR')
+            return
+        line = layout.row()
+        line.template_list('SCB_UL_jiggle_chains', '', settings, 'jiggle_chains', settings, 'jiggle_index', rows=3)
+        col = line.column(align=True)
+        col.operator('sio_character.jiggle_edit', text='', icon='ADD').action = 'ADD'
+        col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
+        if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
+            return
+        row = settings.jiggle_chains[settings.jiggle_index]
+        line = layout.row(align=True)
+        line.prop_search(row, 'start_bone', rig.data, 'bones', text='')
+        label = JIGGLE_PRESET_DATA[row.preset][0] if row.preset in JIGGLE_PRESET_DATA else 'Preset'
+        line.operator_menu_enum('sio_character.jiggle_preset', 'preset', text=label, icon='PRESET')
+        text, icon = jiggle_line(row, rig)
+        note = layout.row()
+        note.alert = icon == 'ERROR'
+        note.label(text=text, icon=icon)
+        if row.node_edited:
+            box = layout.box()
+            box.alert = True
+            box.label(text='Edited in nodes: Build Nodes or Reset to Panel overwrites them', icon='NODETREE')
+            box.operator('sio_character.jiggle_reset', icon='LOOP_BACK')
+        line = layout.row(align=True)
+        line.prop(row, 'motion', expand=True)
+        line.prop(row, 'bounce', toggle=True)
+        spring, swings = row.motion == 'SPRING', row.motion != 'OFF'
+        col = layout.column()
+        col.active = spring
+        _pair(col, row, 'Stiffness', ('side_stiffness', 'updown_stiffness'))
+        _pair(col, row, 'Damping', ('side_damping', 'updown_damping'))
+        col = layout.column()
+        col.use_property_split = True
+        col.use_property_decorate = False
+        sub = col.column()
+        sub.active = swings
+        sub.prop(row, 'weight')
+        sub = col.column()
+        sub.active = spring
+        sub.prop(row, 'looser_tip')
+
+        header, panel = layout.panel('sio_jiggle_limits', default_closed=True)
+        header.label(text='Limits')
+        if panel is not None:
+            panel.active = swings
+            _limit(panel, row, 'bend_limit', 'Bend Limit')
+            _limit(panel, row, 'side_limit', 'Side')
+            _limit(panel, row, 'updown_limit', 'Up/Down')
+            _pair(panel, row, 'Friction', ('side_friction', 'updown_friction'))
+            _pair(panel, row, 'Bounciness', ('side_bounciness', 'updown_bounciness'))
+        header, panel = layout.panel('sio_jiggle_stretch', default_closed=True)
+        header.active = spring
+        header.prop(row, 'allow_stretch')
+        if panel is not None:
+            panel.active = spring and row.allow_stretch
+            panel.prop(row, 'stretch_stiffness', text='Stiffness')
+            panel.prop(row, 'stretch_damping', text='Damping')
+        header, panel = layout.panel('sio_jiggle_bounce', default_closed=True)
+        header.active = row.bounce
+        header.label(text='Bounce')
+        if panel is not None:
+            panel.active = row.bounce
+            for name, text in (('bounce_stiffness', 'Stiffness'), ('bounce_damping', 'Damping'),
+                               ('bounce_mass', 'Mass')):
+                panel.prop(row, name, text=text)
+            for side in ('left', 'up', 'forward'):
+                line = panel.split(factor=0.65, align=True)
+                line.prop(row, f'bounce_range_{side}')
+                line.prop(row, f'bounce_friction_{side}', text='Friction')
+
+
+class SCB_OT_JiggleEdit(bpy.types.Operator):
+    """Add or remove a jiggle chain"""
+    bl_idname = 'sio_character.jiggle_edit'
+    bl_label = 'Edit Jiggle Chains'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    action: bpy.props.EnumProperty(items=(
+        ('ADD', 'Add', 'Add a Hair chain starting at the active bone of the rig (Pose or Edit Mode)'),
+        ('REMOVE', 'Remove', 'Remove the selected chain'),
+    ))
+
+    @classmethod
+    def description(cls, context, properties):
+        return next(item.description for item in cls.bl_rna.properties['action'].enum_items
+                    if item.identifier == properties.action)
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        chains = settings.jiggle_chains
+        if self.action == 'ADD':
+            row = chains.add()
+            row.uid = new_uid()
+            obj = context.active_object
+            if obj is not None and obj == settings.rig and obj.mode in {'POSE', 'EDIT'} and obj.data.bones.active:
+                row.start_bone = obj.data.bones.active.name
+            apply_preset(row, 'hair')
+            settings.jiggle_index = len(chains) - 1
+        elif 0 <= settings.jiggle_index < len(chains):
+            chains.remove(settings.jiggle_index)
+            settings.jiggle_index = max(0, min(settings.jiggle_index, len(chains) - 1))
+        else:
+            self.report({'ERROR'}, 'Select a jiggle chain')
+            return {'CANCELLED'}
+        sync.mark(context.scene)
+        return {'FINISHED'}
+
+
+def _active_chain(context):
+    settings = context.scene.sio_character
+    index = settings.jiggle_index
+    return settings.jiggle_chains[index] if 0 <= index < len(settings.jiggle_chains) else None
+
+
+class SCB_OT_JigglePreset(bpy.types.Operator):
+    """Replace the selected chain's values with a preset"""
+    bl_idname = 'sio_character.jiggle_preset'
+    bl_label = 'Jiggle Preset'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    preset: bpy.props.EnumProperty(items=JIGGLE_PRESETS)
+
+    @classmethod
+    def poll(cls, context):
+        return _active_chain(context) is not None
+
+    def execute(self, context):
+        apply_preset(_active_chain(context), self.preset)
+        sync.mark(context.scene)
+        return {'FINISHED'}
+
+
+class SCB_OT_JiggleReset(bpy.types.Operator):
+    """Write the panel's values into this chain's nodes, replacing the edits made there"""
+    bl_idname = 'sio_character.jiggle_reset'
+    bl_label = 'Reset to Panel'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return _active_chain(context) is not None
+
+    def execute(self, context):
+        sync.reset_jiggle_chain(context.scene.sio_character, _active_chain(context))
+        return {'FINISHED'}
+
+
 def build_note(settings) -> tuple:
     """``(text, icon)`` of the line under Build Nodes: the panels changed since Build (ERROR),
     else what rebuilding does (INFO)."""
@@ -1207,8 +1415,9 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
 
 
 classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers,
-           SCB_UL_triggers, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_AutoBoneTable, SCB_OT_ImportQci,
-           SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes,
-           SCB_PT_flexes, SCB_PT_procedural, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
+           SCB_UL_triggers, SCB_UL_jiggle_chains, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_AutoBoneTable,
+           SCB_OT_ImportQci, SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes,
+           SCB_PT_flexes, SCB_PT_procedural, SCB_PT_jiggle, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
-           SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset, SCB_OT_ResetNodeOverride)
+           SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset, SCB_OT_ResetNodeOverride,
+           SCB_OT_JiggleEdit, SCB_OT_JigglePreset, SCB_OT_JiggleReset)

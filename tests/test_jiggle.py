@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import bpy
 
 from SourceIO.blender_bindings.source1.export_graph.plan import graph_jiggles
-from sourceio_ui import derive, jiggle, jiggle_presets, stale, sync
+from sourceio_ui import derive, jiggle, jiggle_presets, stale, sync, ui
 from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.tests import fixtures, test_build
@@ -266,6 +266,84 @@ class JiggleSyncTest(unittest.TestCase):
         update = SimpleNamespace(id=SimpleNamespace(original=self.rig.data))
         sync.mark(self.scene, SimpleNamespace(updates=[update]))
         self.assertIn(self.scene.name, sync._marked)
+
+
+class JiggleUiTest(unittest.TestCase):
+    setUp, add = JiggleTest.setUp, JiggleTest.add
+
+    def test_add_takes_active_bone(self):
+        self.settings.rig = self.rig
+        bpy.context.view_layer.objects.active = self.rig
+        bpy.ops.object.mode_set(mode='POSE')
+        self.rig.data.bones.active = self.rig.data.bones['tail.1']
+        self.assertEqual(bpy.ops.sio_character.jiggle_edit(action='ADD'), {'FINISHED'})
+        row = self.settings.jiggle_chains[self.settings.jiggle_index]
+        self.assertEqual((row.start_bone, row.preset), ('tail.1', 'hair'))
+        self.assertTrue(row.uid)
+
+    def test_add_without_active_rig_leaves_start_empty(self):
+        self.settings.rig = self.rig
+        bpy.context.view_layer.objects.active = None
+        bpy.ops.sio_character.jiggle_edit(action='ADD')
+        self.assertEqual(self.settings.jiggle_chains[0].start_bone, '')
+
+    def test_remove(self):
+        self.add('hair.1')
+        self.add('tail.1')
+        self.settings.jiggle_index = 1
+        bpy.ops.sio_character.jiggle_edit(action='REMOVE')
+        self.assertEqual([row.start_bone for row in self.settings.jiggle_chains], ['hair.1'])
+        self.assertEqual(self.settings.jiggle_index, 0)
+
+    def test_preset_operator(self):
+        row = self.add('hair.1')
+        bpy.ops.sio_character.jiggle_preset(preset='ears')
+        self.assertEqual(row.preset, 'ears')
+
+    def test_bone_line(self):
+        self.settings.rig = self.rig
+        self.assertEqual(ui.jiggle_line(self.add('hair.1'), self.rig), ('hair.1 → hair.3 (3 bones)', 'BONE_DATA'))
+        self.assertEqual(ui.jiggle_line(self.add('tail.1'), self.rig),
+                         ('tail.1 → tail.2 (2 bones), stops at tail.2: 2 children', 'INFO'))
+        off = self.add('breast.L')
+        off.motion = 'OFF'
+        self.assertEqual(ui.jiggle_line(off, self.rig)[1], 'ERROR')
+        off.bounce = True
+        self.assertEqual(ui.jiggle_line(off, self.rig), ('Bounce only: start bone', 'BONE_DATA'))
+
+    def test_panel_draws_every_section(self):
+        """Draw the panel with every section open into a layout that checks each property exists."""
+        drawn = []
+
+        class Layout:
+            def __getattr__(self, name):
+                return lambda *args, **kwargs: self
+
+            def __setattr__(self, name, value):
+                pass
+
+            def prop(self, data, name, **kwargs):
+                assert name in data.bl_rna.properties, name
+                drawn.append(name)
+
+            def prop_search(self, data, name, *args, **kwargs):
+                self.prop(data, name)
+
+            def panel(self, idname, **kwargs):
+                return self, self
+
+        self.settings.rig = self.rig
+        row = self.add('hair.1')
+        row.node_edited = True
+        panel = SimpleNamespace(layout=Layout())
+        ui.SCB_PT_jiggle.draw(panel, SimpleNamespace(scene=self.scene))
+        self.assertTrue({'start_bone', 'motion', 'bounce', 'bend_limit', 'allow_stretch',
+                         'bounce_range_forward', 'bounce_friction_up'} <= set(drawn))
+
+    def test_panel_order(self):
+        order = [cls.__name__ for cls in ui.classes]
+        self.assertLess(order.index('SCB_PT_procedural'), order.index('SCB_PT_jiggle'))
+        self.assertLess(order.index('SCB_PT_jiggle'), order.index('SCB_PT_build'))
 
 
 if __name__ == '__main__':

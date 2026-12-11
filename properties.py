@@ -453,8 +453,8 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     stretch_stiffness: _spring('Stretch Stiffness', 'How hard the bone springs back to its length '
                                '(along_stiffness)')
     stretch_damping: _spring('Stretch Damping', 'How fast stretching dies down (along_damping)', 0.0)
-    bounce_stiffness: _spring('Bounce Stiffness', 'How hard the root springs back (base_stiffness)')
-    bounce_damping: _spring('Bounce Damping', 'How fast the bounce dies down (base_damping)', 0.0)
+    bounce_stiffness: _spring('Bounce Stiffness', 'How hard the root springs back (has_base_spring stiffness)')
+    bounce_damping: _spring('Bounce Damping', 'How fast the bounce dies down (has_base_spring damping)', 0.0)
     bounce_mass: FloatProperty(name='Bounce Mass', min=0.0, soft_max=200.0,
                                description='How much gravity pulls the root down (base_mass)')
     bounce_range_left: _range('Left Range', 'How far the root may move left and right, in Source '
