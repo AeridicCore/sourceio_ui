@@ -301,7 +301,8 @@ panel starts closed; click its title to open it.
 
 | Control | What it does |
 |---|---|
-| **Simulate** | Jiggles the chains on the rig live, the way Source does, while you pose, play the animation or move the rig. It reads the panel directly, so every change shows at once, with no Build or compile. Turning it off puts the bones back as they were. Bones driven by constraints aren't simulated (the panel says how many). |
+| **Simulate** | Jiggles the chains on the rig live, the way Source does, while you pose, play the animation or move the rig. It reads the panel directly, so every change shows at once, with no Build or compile. Turning it off puts the simulated bones in their rest pose. Bones driven by constraints aren't simulated (the panel says how many). |
+| **Mirror** | On by default. Every change to a chain on a `.L` or `.R` bone (values, presets, pastes) is copied onto the opposite side's chain, which is added if it doesn't exist yet. Side-to-side limits and the bounce's left range are mirrored; the rest is copied as is. |
 | **+** / **−** | Add a chain starting at the bone selected in Pose Mode (with the Hair preset) / remove the selected chain. |
 | Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
 | Copy / Paste (beside **Preset**) | Copy the selected chain's values, then select another chain and paste them (its start bone stays). |

@@ -474,6 +474,17 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     node_edited: BoolProperty(options={'HIDDEN'})
 
 
+def _chain_changed(row, _context):
+    from .jiggle import auto_mirror
+    auto_mirror(row)
+
+
+# Every value and the start bone reach the opposite side's chain (Mirror); not which chain it is.
+for _name, _prop in SCB_JiggleChain.__annotations__.items():
+    if _name not in ('uid', 'node_edited'):
+        _prop.keywords['update'] = _chain_changed
+
+
 def _jiggle_simulate_changed(settings, context):
     from .jiggle_sim import simulate_toggled
     simulate_toggled(settings, context)
@@ -600,10 +611,14 @@ class SCB_Settings(bpy.types.PropertyGroup):
                     'is left to you, so a helper can be posed by hand and recorded')
     jiggle_chains: CollectionProperty(type=SCB_JiggleChain)
     jiggle_index: IntProperty()
+    jiggle_mirror: BoolProperty(
+        name='Mirror', default=True, options=set(),
+        description='Copy every change to a .L or .R chain onto the opposite side, adding its chain when '
+                    'there is none (sideways limits and the bounce left range are mirrored)')
     jiggle_simulate: BoolProperty(
         name='Simulate', update=_jiggle_simulate_changed, options=set(),
         description="Jiggle the chains live on the rig the way Source does, from the panel's values "
-                    '(no Build or compile needed); turning it off puts the bones back as they were')
+                    '(no Build or compile needed); turning it off puts the simulated bones in the rest pose')
 
 
 classes = (SCB_MeshRow, SCB_PhongWarpRow, SCB_NodeOverride, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup,

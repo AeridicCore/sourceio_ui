@@ -228,8 +228,10 @@ SIMULATOR = PythonSimulator
 
 
 # The driver: the chains of a scene's Jiggle Bones panel simulated on its rig. Before a bone is
-# first written, its own pose (``matrix_basis``) is stored on it (:data:`BASIS_PROP`), so turning
-# Simulate off, undoing to before Simulate, or loading a file saved while simulating puts it back.
+# first written, its own pose (``matrix_basis``) is stored on it (:data:`BASIS_PROP`): the target it
+# springs toward, which also marks it as simulated. When its simulation ends (Simulate off, its chain
+# gone, undo to before Simulate, a file saved while simulating loaded) it goes to the rest pose
+# (owner: always) and the stored pose is forgotten.
 # A pose channel (location, rotation, scale) that isn't what the simulation last wrote was changed
 # by the animation (the frame moved: taken as it is) or by hand (the change is applied to the goal,
 # so the jiggle offset on screen doesn't become part of the bone's own pose).
@@ -278,16 +280,6 @@ def _store(pose_bone):
         pose_bone[BASIS_PROP] = [value for row in pose_bone.matrix_basis for value in row]
 
 
-def _restore(pose_bone):
-    """Put back and forget the stored pose of a bone."""
-    stored = pose_bone.get(BASIS_PROP)
-    if stored is None:
-        return
-    values = list(stored)
-    pose_bone.matrix_basis = Matrix([values[row * 4:row * 4 + 4] for row in range(4)])
-    del pose_bone[BASIS_PROP]
-
-
 def _stored(pose_bone):
     """The stored own pose of a bone, or None."""
     stored = pose_bone.get(BASIS_PROP)
@@ -297,11 +289,13 @@ def _stored(pose_bone):
     return Matrix([values[row * 4:row * 4 + 4] for row in range(4)])
 
 
-def _restore_rig(rig, keep=()):
-    """Put back the stored pose of every bone of ``rig`` but those in ``keep``."""
+def _rest_rig(rig, keep=(), also=()):
+    """End the simulation of every bone of ``rig`` that carries a stored pose, or is in ``also``,
+    but those in ``keep``: back to the rest pose (owner: always), stored pose forgotten."""
     for pose_bone in rig.pose.bones:
-        if pose_bone.name not in keep and BASIS_PROP in pose_bone:
-            _restore(pose_bone)
+        if pose_bone.name not in keep and (BASIS_PROP in pose_bone or pose_bone.name in also):
+            pose_bone.matrix_basis = Matrix.Identity(4)
+            pose_bone.pop(BASIS_PROP, None)
 
 
 def _plain(value):
@@ -343,9 +337,9 @@ def _rules(settings, run, rig) -> dict:
 
 def _update_bones(settings, run, rig):
     """Follow the panel: new bones get their pose stored, every other bone of the rig carrying a
-    stored pose (dropped from a chain, renamed) gets it back."""
+    stored pose (dropped from a chain, renamed) goes to the rest pose."""
     rules = _rules(settings, run, rig)
-    _restore_rig(rig, keep=rules)
+    _rest_rig(rig, keep=rules)
     for name in [name for name in run.goals if name not in rules]:
         del run.goals[name]
         run.written.pop(name, None)
@@ -374,12 +368,12 @@ def start(scene) -> None:
 
 
 def stop(scene) -> None:
-    """Stop simulating: the bones get their own pose back, HLMV's jiggle flag its value."""
+    """Stop simulating: the bones go to the rest pose, HLMV's jiggle flag gets its value back."""
     run = _runs.pop(scene.name, None)
     if run is not None:
         rig = _rig(run)
         if rig is not None:
-            _restore_rig(rig)
+            _rest_rig(rig, also=run.goals)
         output = _output(scene.sio_character)
         if output is not None and run.hlmv is not None:
             output.compiled_preview_jiggle = run.hlmv
@@ -525,13 +519,13 @@ def load_pre(*_args):
 @persistent
 def undo_post(*_args):
     """After undo or redo: Blender's Python objects were replaced, and the restored scene may have
-    Simulate off (its bones get their pose back) or on (the simulation picks the rig up again)."""
+    Simulate off (its bones go to the rest pose) or on (the simulation picks the rig up again)."""
     for name, run in list(_runs.items()):
         scene, rig = bpy.data.scenes.get(name), _rig(run)
         if scene is None or rig is None:
             del _runs[name]
         elif not scene.sio_character.jiggle_simulate:
-            _restore_rig(rig)
+            _rest_rig(rig, also=run.goals)
             del _runs[name]
         else:
             run.goals = {bone: _stored(rig.pose.bones[bone]) or rig.pose.bones[bone].matrix_basis.copy()
@@ -547,14 +541,14 @@ def undo_post(*_args):
 
 @persistent
 def load_post(*_args):
-    """After a file loads: a file saved while simulating gets its stored poses back."""
+    """After a file loads: the bones of a file saved while simulating go to the rest pose."""
     for scene in bpy.data.scenes:
         settings = scene.sio_character
         if settings.jiggle_simulate:
             settings.jiggle_simulate = False  # no run: its update only unregisters
     for obj in bpy.data.objects:
         if obj.type == 'ARMATURE' and obj.pose is not None:
-            _restore_rig(obj)
+            _rest_rig(obj)
 
 
 _HANDLERS = ((bpy.app.handlers.load_pre, load_pre), (bpy.app.handlers.load_post, load_post),

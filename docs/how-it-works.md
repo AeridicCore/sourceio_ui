@@ -531,6 +531,14 @@ preset sets every value; those it doesn't list go back to the defaults.
 **Build refuses** a chain whose start bone is missing, Motion Off without
 Bounce, a bone in two chains, or a bone that is also a Procedural Bones helper.
 
+**Mirror** (`jiggle.mirror_chain`, on by default): an edit to a chain row whose
+start bone has an opposite (`bpy.utils.flip_name`: `.L`/`.R`, `Left`/`Right`, …)
+copies every value onto the opposite start bone's row, adding that row when
+there's none (Add adds both). As for the helper bones, the rig is taken as
+symmetric across X: the opposite bone's frame is mirrored with its X axis
+flipped, so Side Limit and the bounce Left Range turn over (`(min, max)` →
+`(−max, −min)`), and the rest is copied unchanged.
+
 **Simulate** (`jiggle_sim.py`) runs a Python port of Valve's
 `CJiggleBones::BuildJiggleTransformations` (Source SDK 2013) on the rig's pose
 bones from a 60 Hz timer, with the panel's recipes (no Build or compile). As in
@@ -545,8 +553,10 @@ the yaw and pitch limits do nothing: Valve removed them in 2010, and the tip jus
 stops at a limit.
 
 Each bone's own pose is stored on it (`sio_jiggle_basis`) before it's first
-written. Turning Simulate off, undoing back to before it, or loading a file saved
-while simulating puts it back. Undo and redo while simulating carry on with the
+written, as the target it springs toward. When a bone's simulation ends (Simulate
+turned off, its chain removed or re-rooted, undo back to before Simulate, or a
+file saved while simulating loaded), it goes to its rest pose, always. Undo and
+redo while simulating carry on with the
 restored rig. A pose channel (location, rotation, scale) that differs from what
 the simulation wrote becomes the target: as keyed when the frame changed,
 otherwise as a hand edit applied on top of the target, so the jiggle offset on

@@ -12,7 +12,11 @@ studiomdl's default, so a row can keep its Stretch values while it swings.
 """
 
 import uuid
+from contextlib import contextmanager
 
+import bpy
+
+from .jiggle_presets import chain_values
 from .sourceio_api import sourceio_module
 
 #: Custom property of a generated Jiggle bone node: the ``uid`` of the chain row it belongs to.
@@ -109,6 +113,58 @@ def chain_recipes(row, rig, scale: float) -> tuple:
     recipe = _bones_math().JiggleBoneRecipe
     return tuple(recipe(name, length=rig.data.bones[name].length * scale, **_bone_settings(row, index, len(names)))
                  for index, name in enumerate(names))
+
+
+# Mirror: the rig is taken as symmetric across X, as for the helper bones (procedural.mirror_helper):
+# the opposite bone's frame is the mirror image with its X axis flipped, so sideways (yaw, about Y)
+# and the base's left direction turn over; up/down and forward stay.
+
+#: Fields mirrored as a ``(min, max)`` range turned over: ``(-max, -min)``.
+_MIRRORED_RANGES = ('side_limit', 'bounce_range_left')
+_mirroring = False
+
+
+@contextmanager
+def no_mirroring():
+    """Edits inside are not copied onto the opposite side."""
+    global _mirroring
+    before, _mirroring = _mirroring, True
+    try:
+        yield
+    finally:
+        _mirroring = before
+
+
+def mirror_chain(settings, row) -> str | None:
+    """Copy ``row``'s values onto the chain of the opposite side's start bone (``.L`` / ``.R``
+    and the other names Blender flips), adding that chain when there is none. Returns the opposite
+    start bone, or ``None`` for a centre bone or a side the rig lacks."""
+    rig, start = settings.rig, row.start_bone
+    opposite = bpy.utils.flip_name(start)
+    if rig is None or not start or opposite == start or opposite not in rig.data.bones:
+        return None
+    values = chain_values(row)  # read before adding: adding to the collection can move ``row``
+    for name in _MIRRORED_RANGES:
+        low, high = values[name]
+        values[name] = (-high, -low)
+    chains = settings.jiggle_chains
+    with no_mirroring():
+        index = next((i for i, other in enumerate(chains) if other.start_bone == opposite), None)
+        if index is None:
+            target = chains.add()
+            target.uid, target.start_bone = new_uid(), opposite
+            index = len(chains) - 1
+        target = chains[index]
+        for name, value in values.items():
+            setattr(target, name, value)
+    return opposite
+
+
+def auto_mirror(row) -> None:
+    """Mirror an edited chain row, when Mirror is on and not inside :func:`no_mirroring`."""
+    settings = row.id_data.sio_character
+    if settings.jiggle_mirror and not _mirroring:
+        mirror_chain(settings, row)
 
 
 def chain_nodes(tree, uid: str) -> list:

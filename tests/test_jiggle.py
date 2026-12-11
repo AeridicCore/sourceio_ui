@@ -27,6 +27,10 @@ CHAIN_BONES = {
     'tail.3a': ((0, -0.4, 0.5), (0.05, -0.5, 0.5), 'tail.2'),
     'tail.3b': ((0, -0.4, 0.5), (-0.05, -0.5, 0.5), 'tail.2'),
     'breast.L': ((0.1, 0.1, 0.6), (0.1, 0.15, 0.6), 'root'),
+    'ear.L': ((0.1, 0.0, 1.1), (0.15, 0.0, 1.2), 'root'),
+    'ear.L.001': ((0.15, 0.0, 1.2), (0.2, 0.0, 1.3), 'ear.L'),
+    'ear.R': ((-0.1, 0.0, 1.1), (-0.15, 0.0, 1.2), 'root'),
+    'ear.R.001': ((-0.15, 0.0, 1.2), (-0.2, 0.0, 1.3), 'ear.R'),
 }
 
 
@@ -352,6 +356,57 @@ class JiggleUiTest(unittest.TestCase):
         self.assertEqual((target.start_bone, target.node_edited), ('tail.1', True))
         self.assertNotEqual(target.uid, source.uid)
 
+    def chain(self, start):
+        return next(row for row in self.settings.jiggle_chains if row.start_bone == start)
+
+    def test_mirror_adds_the_opposite_chain(self):
+        self.settings.rig = self.rig
+        bpy.context.view_layer.objects.active = self.rig
+        bpy.ops.object.mode_set(mode='POSE')
+        self.rig.data.bones.active = self.rig.data.bones['ear.L']
+        bpy.ops.sio_character.jiggle_edit(action='ADD')
+        self.assertEqual(sorted(row.start_bone for row in self.settings.jiggle_chains), ['ear.L', 'ear.R'])
+        self.assertEqual(self.settings.jiggle_chains[self.settings.jiggle_index].start_bone, 'ear.L')
+        self.assertEqual(jiggle_presets.chain_values(self.chain('ear.R')),
+                         jiggle_presets.chain_values(self.chain('ear.L')))
+        self.assertNotEqual(self.chain('ear.R').uid, self.chain('ear.L').uid)
+
+    def test_mirror_copies_edits_with_the_sides_flipped(self):
+        self.settings.rig = self.rig
+        row = self.add('ear.L')
+        row.side_stiffness = 12.0
+        row.use_side_limit, row.side_limit = True, (-10.0, 30.0)
+        row.use_updown_limit, row.updown_limit = True, (-5.0, 20.0)
+        row.bounce, row.bounce_range_left, row.bounce_range_up = True, (-1.0, 3.0), (-2.0, 4.0)
+        opposite = self.chain('ear.R')
+        self.assertEqual(opposite.side_stiffness, 12.0)
+        self.assertTrue(opposite.use_side_limit and opposite.bounce)
+        self.assertEqual(tuple(opposite.side_limit), (-30.0, 10.0))  # sideways is mirrored
+        self.assertEqual(tuple(opposite.bounce_range_left), (-3.0, 1.0))
+        self.assertEqual(tuple(opposite.updown_limit), (-5.0, 20.0))  # up/down is not
+        self.assertEqual(tuple(opposite.bounce_range_up), (-2.0, 4.0))
+        opposite.side_stiffness = 70.0  # and back the other way
+        self.assertEqual(self.chain('ear.L').side_stiffness, 70.0)
+
+    def test_paste_and_preset_reach_the_opposite_chain(self):
+        self.settings.rig = self.rig
+        row = self.add('ear.L')
+        self.settings.jiggle_index = 0
+        bpy.ops.sio_character.jiggle_preset(preset='tail')
+        self.assertEqual(self.chain('ear.R').preset, 'tail')
+
+    def test_mirror_off_leaves_the_other_side(self):
+        self.settings.rig = self.rig
+        self.settings.jiggle_mirror = False
+        row = self.add('ear.L')
+        row.side_stiffness = 12.0
+        self.assertEqual([row.start_bone for row in self.settings.jiggle_chains], ['ear.L'])
+
+    def test_centre_chain_has_no_mirror(self):
+        self.settings.rig = self.rig
+        self.add('hair.1').side_stiffness = 12.0
+        self.assertEqual([row.start_bone for row in self.settings.jiggle_chains], ['hair.1'])
+
     def test_preset_operator(self):
         row = self.add('hair.1')
         bpy.ops.sio_character.jiggle_preset(preset='ears')
@@ -396,7 +451,8 @@ class JiggleUiTest(unittest.TestCase):
         row.node_edited = True
         panel = SimpleNamespace(layout=Layout())
         ui.SCB_PT_jiggle.draw(panel, SimpleNamespace(scene=self.scene))
-        self.assertTrue({'jiggle_simulate', 'start_bone', 'motion', 'bounce', 'bend_limit', 'allow_stretch',
+        self.assertTrue({'jiggle_simulate', 'jiggle_mirror', 'start_bone', 'motion', 'bounce', 'bend_limit',
+                         'allow_stretch',
                          'bounce_range_forward', 'bounce_friction_up'} <= set(drawn))
 
     def test_panel_order(self):

@@ -16,7 +16,7 @@ from . import derive, hlmv_preview, jiggle_sim, links, live_preview, phong_previ
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
-from .jiggle import chain_bones, chain_problem, new_uid
+from .jiggle import chain_bones, chain_problem, mirror_chain, new_uid, no_mirroring
 from .jiggle_presets import ITEMS as JIGGLE_PRESETS, PRESETS as JIGGLE_PRESET_DATA, apply_preset, chain_values
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
@@ -1129,7 +1129,9 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         if rig is None:
             layout.label(text='Pick the rig in Model Setup', icon='ERROR')
             return
-        layout.prop(settings, 'jiggle_simulate', toggle=True, icon='FORCE_HARMONIC')
+        line = layout.row(align=True)
+        line.prop(settings, 'jiggle_simulate', toggle=True, icon='FORCE_HARMONIC')
+        line.prop(settings, 'jiggle_mirror', toggle=True, icon='MOD_MIRROR')
         skipped = jiggle_sim.skipped(context.scene) if settings.jiggle_simulate else 0
         if skipped:
             layout.label(text=f'{skipped} bones not simulated: constraints drive them', icon='INFO')
@@ -1211,7 +1213,8 @@ class SCB_OT_JiggleEdit(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     action: bpy.props.EnumProperty(items=(
-        ('ADD', 'Add', 'Add a Hair chain starting at the active bone of the rig (Pose or Edit Mode)'),
+        ('ADD', 'Add', 'Add a Hair chain starting at the active bone of the rig (Pose or Edit Mode), and '
+                       'its opposite side with Mirror on'),
         ('REMOVE', 'Remove', 'Remove the selected chain'),
     ))
 
@@ -1224,13 +1227,17 @@ class SCB_OT_JiggleEdit(bpy.types.Operator):
         settings = context.scene.sio_character
         chains = settings.jiggle_chains
         if self.action == 'ADD':
-            row = chains.add()
-            row.uid = new_uid()
-            obj = context.active_object
-            if obj is not None and obj == settings.rig and obj.mode in {'POSE', 'EDIT'} and obj.data.bones.active:
-                row.start_bone = obj.data.bones.active.name
-            apply_preset(row, 'hair')
-            settings.jiggle_index = len(chains) - 1
+            with no_mirroring():
+                row = chains.add()
+                index = len(chains) - 1
+                row.uid = new_uid()
+                obj = context.active_object
+                if obj is not None and obj == settings.rig and obj.mode in {'POSE', 'EDIT'} and obj.data.bones.active:
+                    row.start_bone = obj.data.bones.active.name
+                apply_preset(row, 'hair')
+            settings.jiggle_index = index
+            if settings.jiggle_mirror:
+                mirror_chain(settings, chains[index])
         elif 0 <= settings.jiggle_index < len(chains):
             chains.remove(settings.jiggle_index)
             settings.jiggle_index = max(0, min(settings.jiggle_index, len(chains) - 1))
