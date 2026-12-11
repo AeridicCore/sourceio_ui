@@ -347,6 +347,26 @@ class DriverTest(unittest.TestCase):
         length_axis = (self.rig.matrix_world @ self.bone('tail.1').matrix).col[1]
         self.assertLess(length_axis.z, -0.3)
 
+    def test_limit_around_z_holds_in_blender_terms(self):
+        """Limit Around Z (0, 30): swung both ways, the bone turns around its own Z only between 0 and 30
+        degrees as Blender measures it (a flipped engine sign would keep it between -30 and 0)."""
+        row = test_jiggle.JiggleTest.add(self, 'tail.1')
+        row.motion, row.weight, row.use_bend_limit = 'SPRING', 0.0, False
+        row.side_stiffness = row.updown_stiffness = 5.0
+        row.use_side_limit, row.side_limit = True, (0.0, 30.0)
+        jiggle_sim.start(self.scene)
+        self.advance(STEP)
+        turns = []
+        for tick in range(240):
+            self.rig.location.x = 0.3 * math.sin(2 * math.pi * 1.5 * tick * STEP)
+            bpy.context.view_layer.update()
+            self.advance(STEP)
+            along = self.bone('tail.1').matrix_basis.col[1]  # the bone's Y in its rest frame
+            turns.append(math.degrees(math.atan2(-along.x, along.y)))  # a turn about Z takes Y toward -X
+        self.assertGreaterEqual(min(turns), -0.5)
+        self.assertLessEqual(max(turns), 30.5)
+        self.assertGreater(max(turns), 5.0, 'the push should swing it toward the allowed side')
+
     def test_toggle_property_starts_and_stops(self):
         self.settings.jiggle_simulate = True
         self.assertTrue(bpy.app.timers.is_registered(jiggle_sim.tick))

@@ -279,6 +279,23 @@ class JiggleSyncTest(unittest.TestCase):
         self.node().yaw_damping = 9.0
         self.settle()
 
+    def test_file_saved_before_along_the_bone_is_brought_along_on_load(self):
+        """A file saved before chains were exported along the bone: its nodes lack the flag and hold the old
+        signs. Loading (snapshot) writes unedited chains from the panel and turns edited ones' frames only."""
+        self.hair.use_side_limit, self.hair.side_limit = True, (-10.0, 30.0)
+        self.settle()
+        hair_nodes = jiggle.chain_nodes(self.tree, self.hair.uid)
+        breast_node = jiggle.chain_nodes(self.tree, self.breast.uid)[0]
+        for node in (*hair_nodes, breast_node):
+            node.along_bone = False
+        hair_nodes[0].yaw_constraint = (-10.0, 30.0)  # the old, unconverted sign
+        self.breast.node_edited, breast_node.base_mass = True, 7.0  # edited in the nodes: kept
+        sync.snapshot(self.settings)
+        self.assertTrue(all(node.along_bone for node in hair_nodes))
+        self.assertEqual(tuple(hair_nodes[0].yaw_constraint), (-30.0, 10.0))
+        self.assertTrue(breast_node.along_bone)
+        self.assertEqual(breast_node.base_mass, 7.0)
+
     def test_node_edit_flags_chain(self):
         self.edit_node()
         self.assertTrue(self.hair.node_edited)

@@ -524,8 +524,11 @@ forward is then the bone's +Y, left its +X and up its −Z. Only those bones
 turn: every other bone keeps its frame and world place. Attachments and
 hitboxes on them are re-expressed to stay put, and the compiled preview and
 SourceIO's Jiggle the rig turn them the same way. A helper bone, axis
-interpolation or aim constraint that uses one (or a bone under one) is
-refused at export, as studiomdl_v2 refuses it. The panel's axes are the
+interpolation or aim constraint that uses one (or a bone directly under one) is
+refused at export, as studiomdl_v2 refuses it. Loading a file whose chain
+nodes predate this (`sync._bring_along_the_bone`) writes its unedited chains
+from the panel and turns the frame of edited ones, so the export jiggles as
+Simulate shows. The panel's axes are the
 Blender bone's: a turn about Z (toward its X) is the engine's yaw, a turn
 about X (toward its Z) its pitch, with signs turned over
 (`jiggle._bone_settings`: limit `(a, b)` → `(−b, −a)`, and the same for the

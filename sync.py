@@ -336,6 +336,25 @@ def _write_chains(settings, rows):
             jiggle.fill_nodes(jiggle.chain_nodes(tree, row.uid), recipes, settings.rig)
 
 
+def _bring_along_the_bone(settings) -> None:
+    """Chains of a file saved before chains were exported along the bone (nodes without ``along_bone``):
+    an unedited chain gets the panel's values in its signs, an edited one only the flag, so the export
+    jiggles as Simulate shows (Simulate always runs them along the bone)."""
+    if not build.sourceio_current():
+        return
+    tree = settings.tree
+    stale = [row for row in settings.jiggle_chains
+             if any(not node.along_bone for node in jiggle.chain_nodes(tree, row.uid))]
+    if not stale:
+        return
+    _write_chains(settings, [row for row in stale if not row.node_edited])
+    with build._updates_paused(tree):
+        for row in stale:
+            if row.node_edited:
+                for node in jiggle.chain_nodes(tree, row.uid):
+                    node.along_bone = True
+
+
 def reset_jiggle_chain(settings, row) -> None:
     """Reset to Panel: the panel's values into ``row``'s nodes, its flag cleared, taken as synced."""
     row.node_edited = False
@@ -363,11 +382,12 @@ def snapshot(settings, reconcile=False) -> None:
             except Exception as exc:  # the materials must still be taken
                 print(f'SourceIO UI: sync Model Setup: {exc}')
         _take_model(scene, settings, output)
-    if reconcile:
-        try:
+    try:
+        _bring_along_the_bone(settings)
+        if reconcile:
             _write_chains(settings, [row for row in settings.jiggle_chains if not row.node_edited])
-        except Exception as exc:  # the materials must still be taken
-            print(f'SourceIO UI: sync Jiggle Bones: {exc}')
+    except Exception as exc:  # the materials must still be taken
+        print(f'SourceIO UI: sync Jiggle Bones: {exc}')
     _take_jiggle(scene, settings)
     for row in settings.materials:
         if row.mat is None:
