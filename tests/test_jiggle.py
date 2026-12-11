@@ -373,7 +373,7 @@ class JiggleUiTest(unittest.TestCase):
         row.node_edited = True
         panel = SimpleNamespace(layout=Layout())
         ui.SCB_PT_jiggle.draw(panel, SimpleNamespace(scene=self.scene))
-        self.assertTrue({'start_bone', 'motion', 'bounce', 'bend_limit', 'allow_stretch',
+        self.assertTrue({'jiggle_simulate', 'start_bone', 'motion', 'bounce', 'bend_limit', 'allow_stretch',
                          'bounce_range_forward', 'bounce_friction_up'} <= set(drawn))
 
     def test_panel_order(self):

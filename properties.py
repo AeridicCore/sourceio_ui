@@ -474,6 +474,11 @@ class SCB_JiggleChain(bpy.types.PropertyGroup):
     node_edited: BoolProperty(options={'HIDDEN'})
 
 
+def _jiggle_simulate_changed(settings, context):
+    from .jiggle_sim import simulate_toggled
+    simulate_toggled(settings, context)
+
+
 def _is_armature(_self, obj):
     return obj.type == 'ARMATURE'
 
@@ -595,6 +600,10 @@ class SCB_Settings(bpy.types.PropertyGroup):
                     'is left to you, so a helper can be posed by hand and recorded')
     jiggle_chains: CollectionProperty(type=SCB_JiggleChain)
     jiggle_index: IntProperty()
+    jiggle_simulate: BoolProperty(
+        name='Simulate', update=_jiggle_simulate_changed, options=set(),
+        description="Jiggle the chains live on the rig the way Source does, from the panel's values "
+                    '(no Build or compile needed); turning it off puts the bones back as they were')
 
 
 classes = (SCB_MeshRow, SCB_PhongWarpRow, SCB_NodeOverride, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup,

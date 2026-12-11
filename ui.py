@@ -12,7 +12,7 @@ from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flag_flex_limit,
                     flex_controller_count, new_warp_ramp, other_armatures, sourceio_available,
                     sourceio_current)
-from . import derive, hlmv_preview, links, live_preview, phong_preview, sync
+from . import derive, hlmv_preview, jiggle_sim, links, live_preview, phong_preview, sync
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
@@ -1129,6 +1129,10 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         if rig is None:
             layout.label(text='Pick the rig in Model Setup', icon='ERROR')
             return
+        layout.prop(settings, 'jiggle_simulate', toggle=True, icon='FORCE_HARMONIC')
+        skipped = jiggle_sim.skipped(context.scene) if settings.jiggle_simulate else 0
+        if skipped:
+            layout.label(text=f'{skipped} bones not simulated: constraints drive them', icon='INFO')
         line = layout.row()
         line.template_list('SCB_UL_jiggle_chains', '', settings, 'jiggle_chains', settings, 'jiggle_index', rows=3)
         col = line.column(align=True)

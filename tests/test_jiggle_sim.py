@@ -3,11 +3,15 @@
 import math
 import unittest
 
+import bpy
 import numpy as np
+from mathutils import Matrix
 
 from SourceIO.blender_bindings.source1.model_export.procedural_bones import JiggleBoneRecipe, jiggle_rule_values
-from sourceio_ui import jiggle_sim
+from sourceio_ui import jiggle_presets, jiggle_sim
+from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
 from sourceio_ui.jiggle_sim import Frame, PythonSimulator
+from sourceio_ui.tests import test_build, test_jiggle
 
 LENGTH = 10.0
 
@@ -115,6 +119,146 @@ class SimulatorTest(unittest.TestCase):
         goal = rotation('X', 60)
         simulator.step(1 / 60, one_bone(goal))
         np.testing.assert_allclose(simulator.step(3.0, one_bone(goal))[0], goal, atol=1e-9)
+
+
+STEP = 1 / 60
+
+
+class DriverTest(unittest.TestCase):
+    """The driver on the chain-bone fixture: a hair chain with the Ears preset (stiff, no weight)."""
+
+    def setUp(self):
+        test_jiggle.JiggleTest.setUp(self)
+        self.settings.rig = self.rig
+        self.row = test_jiggle.JiggleTest.add(self, 'hair.1')
+        jiggle_presets.apply_preset(self.row, 'ears')
+
+    def tearDown(self):
+        jiggle_sim.stop_all()
+
+    def bone(self, name):
+        return self.rig.pose.bones[name]
+
+    def bases(self):
+        return {name: self.bone(name).matrix_basis.copy() for name in ('hair.1', 'hair.2', 'hair.3')}
+
+    def advance(self, seconds):
+        for _ in range(round(seconds / STEP)):
+            jiggle_sim.advance(self.scene, STEP)
+
+    def assert_bases(self, expected):
+        for name, basis in expected.items():
+            np.testing.assert_allclose(np.array(self.bone(name).matrix_basis), np.array(basis), atol=1e-5,
+                                       err_msg=name)
+
+    def test_start_stop_restores_pose(self):
+        self.bone('hair.2').matrix_basis = Matrix.Rotation(math.radians(15), 4, 'X')
+        before = self.bases()
+        jiggle_sim.start(self.scene)
+        self.advance(STEP)
+        self.rig.location.x += 0.5  # a sudden move: the chain lags behind
+        bpy.context.view_layer.update()
+        self.advance(10 * STEP)
+        moved = np.abs(np.array(self.bone('hair.3').matrix_basis) - np.array(before['hair.3'])).max()
+        self.assertGreater(moved, 1e-3)
+        jiggle_sim.stop(self.scene)
+        self.assert_bases(before)
+        self.assertFalse(any(jiggle_sim.BASIS_PROP in self.bone(name) for name in before))
+
+    def test_still_rig_stays_put(self):
+        """Weightless chains on a rig that doesn't move keep their pose (no drift or spin)."""
+        self.bone('hair.2').matrix_basis = Matrix.Rotation(math.radians(25), 4, 'Z')
+        before = self.bases()
+        jiggle_sim.start(self.scene)
+        self.advance(2.0)
+        self.assert_bases(before)
+
+    def test_hand_pose_becomes_goal(self):
+        jiggle_sim.start(self.scene)
+        self.advance(STEP)
+        posed = Matrix.Rotation(math.radians(40), 4, 'X')
+        self.bone('hair.1').matrix_basis = posed
+        self.advance(5.0)
+        bpy.context.view_layer.update()
+        rest = self.rig.data.bones['hair.1'].matrix_local
+        goal = (self.rig.matrix_world @ rest @ posed).col[2].xyz.normalized()
+        now = (self.rig.matrix_world @ self.bone('hair.1').matrix).col[2].xyz.normalized()
+        self.assertLess(math.degrees(goal.angle(now)), 1.0)
+        jiggle_sim.stop(self.scene)
+        np.testing.assert_allclose(np.array(self.bone('hair.1').matrix_basis), np.array(posed), atol=1e-5)
+
+    def test_removed_chain_restores_its_bones(self):
+        before = self.bases()
+        jiggle_sim.start(self.scene)
+        self.rig.location.x += 0.5
+        bpy.context.view_layer.update()
+        self.advance(5 * STEP)
+        self.settings.jiggle_chains.remove(0)
+        self.advance(STEP)
+        self.assert_bases(before)
+
+    def test_constrained_bone_skipped(self):
+        target = bpy.data.objects.new('target', None)
+        self.scene.collection.objects.link(target)
+        self.bone('hair.3').constraints.new('COPY_LOCATION').target = target
+        before = self.bases()
+        jiggle_sim.start(self.scene)
+        self.rig.location.x += 0.5
+        bpy.context.view_layer.update()
+        self.advance(5 * STEP)
+        self.assertEqual(jiggle_sim.skipped(self.scene), 1)
+        self.assert_bases({'hair.3': before['hair.3']})
+
+    def test_load_restores_pose(self):
+        before = self.bases()
+        self.settings.jiggle_simulate = True
+        self.rig.location.x += 0.5
+        bpy.context.view_layer.update()
+        self.advance(5 * STEP)
+        jiggle_sim.load_pre(None)
+        self.assert_bases(before)
+        self.assertFalse(self.settings.jiggle_simulate)
+
+    def test_file_saved_while_simulating_is_restored_on_load(self):
+        """A file saved mid-simulation holds jiggled poses and the stored ones: load_post restores them."""
+        before = self.bases()
+        jiggle_sim.start(self.scene)
+        self.rig.location.x += 0.5
+        bpy.context.view_layer.update()
+        self.advance(5 * STEP)
+        jiggle_sim._runs.clear()  # what a reload leaves: the data, not the run
+        jiggle_sim.load_post(None)
+        self.assert_bases(before)
+        self.assertFalse(any(jiggle_sim.BASIS_PROP in self.bone(name) for name in before))
+
+    def test_toggle_property_starts_and_stops(self):
+        self.settings.jiggle_simulate = True
+        self.assertTrue(bpy.app.timers.is_registered(jiggle_sim.tick))
+        self.settings.jiggle_simulate = False
+        self.assertFalse(bpy.app.timers.is_registered(jiggle_sim.tick))
+
+
+class DriverHlmvTest(unittest.TestCase):
+    """HLMV's own jiggle on SourceIO's compiled preview stays off while the rig simulates."""
+    add = test_jiggle.JiggleTest.add
+
+    def setUp(self):
+        test_jiggle.JiggleBuildTest.setUp(self)
+        self.output = build_tree(self.scene).nodes[OUTPUT_NODE_NAME]
+
+    def tearDown(self):
+        jiggle_sim.stop_all()
+        test_build.BuildTest.tearDown(self)
+
+    def test_hlmv_flag_off_while_simulating(self):
+        self.output.compiled_preview_jiggle = True
+        jiggle_sim.start(self.scene)
+        self.assertFalse(self.output.compiled_preview_jiggle)
+        self.output.compiled_preview_jiggle = True
+        jiggle_sim.advance(self.scene, STEP)
+        self.assertFalse(self.output.compiled_preview_jiggle)
+        jiggle_sim.stop(self.scene)
+        self.assertTrue(self.output.compiled_preview_jiggle)
 
 
 if __name__ == '__main__':

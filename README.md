@@ -301,6 +301,7 @@ panel starts closed; click its title to open it.
 
 | Control | What it does |
 |---|---|
+| **Simulate** | Jiggles the chains on the rig live, the way Source does, while you pose, play the animation or move the rig. It reads the panel directly, so every change shows at once, with no Build or compile. Turning it off puts the bones back as they were. Bones driven by constraints aren't simulated (the panel says how many). |
 | **+** / **−** | Add a chain starting at the bone selected in Pose Mode (with the Hair preset) / remove the selected chain. |
 | Start bone, **Preset** | The chain's first bone, and a preset to start from: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Dangling (earrings, straps). A preset replaces all of the chain's values. |
 | The line below | Which bones jiggle, and where the chain stopped at a split. |

@@ -531,6 +531,27 @@ preset sets every value; those it doesn't list go back to the defaults.
 **Build refuses** a chain whose start bone is missing, Motion Off without
 Bounce, a bone in two chains, or a bone that is also a Procedural Bones helper.
 
+**Simulate** (`jiggle_sim.py`) runs a Python port of Valve's
+`CJiggleBones::BuildJiggleTransformations` (Source SDK 2013) on the rig's pose
+bones from a 60 Hz timer, with the panel's recipes (no Build or compile). As in
+the engine, the bone's local Z is its forward axis (the tip is at base + length
+· Z), and gravity pulls along world −Z. SourceIO exports joints with Blender's
+rest frames, so a chain swings around its bones' Z axes in SFM too. Steps are cut
+into 1/60 s sub-steps, and a gap over 0.5 s restarts every bone at its pose. The
+engine's 20 fps cut-off isn't copied, because it depends on the machine running
+Blender. Friction and bounce at the yaw and pitch limits do nothing: Valve
+removed them in 2010, and the tip just stops at a limit.
+
+Each bone's own pose is stored on it (`sio_jiggle_basis`) before it's first
+written. Turning Simulate off, or loading a file saved while simulating, puts it
+back. A pose set by hand or by keyframes while simulating becomes the bone's
+target. Bones with enabled constraints are skipped. While Simulate runs,
+SourceIO's *Simulate jiggle bones* on the compiled preview is kept off (the
+compiled model follows the rig's pose, so it shows this simulation), and it gets
+its value back afterwards. The simulator sits behind `jiggle_sim.Simulator`
+(`SIMULATOR`), so an HLMV-backed one can replace it once SourceIO's viewer can
+return the jiggled bones.
+
 ### Build
 
 - **Build Nodes** creates (or replaces) the generated node tree. Its model output

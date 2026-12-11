@@ -8,7 +8,8 @@ nodes by hand. Requires SourceIO (REDxEYE) to be installed and enabled.
 
 import bpy
 
-from . import bake, build, derive, eyes, live_preview, material_editor, procedural, properties, scan, sync, ui
+from . import (bake, build, derive, eyes, jiggle_sim, live_preview, material_editor, procedural, properties, scan,
+               sync, ui)
 
 classes = (*properties.classes, *scan.classes, *eyes.classes, *bake.classes, *procedural.classes,
            *build.classes, *live_preview.classes, *ui.classes, *material_editor.classes)
@@ -24,10 +25,12 @@ def register():
     procedural.register()
     sync.register()
     material_editor.register()
+    jiggle_sim.register()
 
 
 def unregister():
     """Unregister everything ``register`` added, in reverse order, and stop the sync worker."""
+    jiggle_sim.unregister()
     derive.unregister()
     material_editor.unregister()
     sync.unregister()
