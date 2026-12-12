@@ -391,25 +391,11 @@ def scan_scene(scene):
     objects = [obj for obj in scene.objects
                if obj.type == 'MESH' and rig is not None and _armature_of(obj) == rig]
 
-    for index in reversed(range(len(settings.meshes))):
-        if settings.meshes[index].obj not in objects:
-            settings.meshes.remove(index)
+    _remove_meshes(settings, [i for i, row in enumerate(settings.meshes) if row.obj not in objects])
 
     # Bodygroups, before new rows join theirs: every $bodygroup mesh is in
-    # exactly one, and none is empty. Drop choices whose object left or is no
-    # longer $bodygroup (0.5.0 kept them greyed), delete emptied groups, then
-    # group the meshes in none by their row name (0.4.0 files keep their
-    # grouping this way).
-    switchable = {row.obj for row in settings.meshes if row.role == 'BODYGROUP'}
-    for group_index in reversed(range(len(settings.bodygroups))):
-        group = settings.bodygroups[group_index]
-        for index in reversed(range(len(group.choices))):
-            if group.choices[index].obj not in switchable:
-                group.choices.remove(index)
-        if not group.choices:
-            remove_bodygroup(settings, group_index)
-        else:
-            group.choice_index = min(group.choice_index, len(group.choices) - 1)
+    # exactly one, and none is empty. Group the meshes in none by their row
+    # name (0.4.0 files keep their grouping this way).
     grouped = {choice.obj for group in settings.bodygroups for choice in group.choices}
     for row in settings.meshes:
         if row.role == 'BODYGROUP' and row.obj not in grouped:
@@ -445,6 +431,39 @@ def scan_scene(scene):
     for row in settings.materials:
         if not row.phong_initialized:  # new rows, and rows from before these values existed
             init_phong(row)
+
+
+def _remove_meshes(settings, indices):
+    """Remove the mesh rows at ``indices`` (ascending), keeping the same row selected. Then drop
+    bodygroup choices whose object left or is no longer $bodygroup (0.5.0 kept them greyed) and
+    delete emptied groups."""
+    for index in reversed(indices):
+        settings.meshes.remove(index)
+    selected = settings.mesh_index - sum(index < settings.mesh_index for index in indices)
+    settings.mesh_index = max(min(selected, len(settings.meshes) - 1), 0)
+    switchable = {row.obj for row in settings.meshes if row.role == 'BODYGROUP'}
+    for group_index in reversed(range(len(settings.bodygroups))):
+        group = settings.bodygroups[group_index]
+        for index in reversed(range(len(group.choices))):
+            if group.choices[index].obj not in switchable:
+                group.choices.remove(index)
+        if not group.choices:
+            remove_bodygroup(settings, group_index)
+        else:
+            group.choice_index = min(group.choice_index, len(group.choices) - 1)
+
+
+def drop_deleted(scene):
+    """Remove the Models rows (and bodygroup choices) of meshes deleted from ``scene``, as
+    ``depsgraph_update_post`` sees them go. Returns whether any went."""
+    settings = getattr(scene, 'sio_character', None)
+    if settings is None:
+        return False
+    gone = [index for index, row in enumerate(settings.meshes)
+            if row.obj is None or row.obj.name not in scene.objects]
+    if gone:
+        _remove_meshes(settings, gone)
+    return bool(gone)
 
 
 def mesh_shapes(rows):

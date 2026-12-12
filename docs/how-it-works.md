@@ -91,7 +91,8 @@ which is how you pick hidden alternatives. When no selected mesh is a
 
 Every `$bodygroup` mesh is in exactly one bodygroup. Setting a mesh to
 `$bodygroup` (or scanning it) puts it in the bodygroup named after it. A
-bodygroup left empty is deleted.
+bodygroup left empty is deleted. A mesh deleted from the scene leaves the
+Models list and its bodygroup at once, without a new scan.
 
 ### Materials
 

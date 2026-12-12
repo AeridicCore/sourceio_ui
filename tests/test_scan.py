@@ -5,7 +5,7 @@ import unittest
 import bpy
 
 from sourceio_ui.scan import (
-    mesh_shapes, scan_scene, trace_base, trace_normal, trace_scalar)
+    drop_deleted, mesh_shapes, scan_scene, trace_base, trace_normal, trace_scalar)
 from sourceio_ui.tests import fixtures
 
 
@@ -131,6 +131,17 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self.material_row('head').base_image, override)
         self.assertEqual(len(self.settings.meshes), 3)
         self.assertFalse([r for r in self.settings.meshes if r.obj is None])
+
+    def test_deleted_mesh_leaves_models_and_its_bodygroup(self):
+        s = self.s
+        self.settings.mesh_index = [r.obj for r in self.settings.meshes].index(s['eye'])
+        self.assertFalse(drop_deleted(self.scene))
+        bpy.data.objects.remove(s['shirt'])  # pointer cleared
+        self.scene.collection.objects.unlink(s['body'])  # still in bpy.data, not in the scene
+        self.assertTrue(drop_deleted(self.scene))
+        self.assertEqual({r.obj for r in self.settings.meshes}, {s['head'], s['eye']})
+        self.assertEqual(self.settings.meshes[self.settings.mesh_index].obj, s['eye'])
+        self.assertEqual(len(self.settings.bodygroups), 0)
 
     def test_material_rows(self):
         names = {r.mat.name for r in self.settings.materials}
@@ -322,13 +333,13 @@ class ScanTest(unittest.TestCase):
         self.settings.bodygroup_index = 0
         self.select('head')
         self.edit('ASSIGN')  # shirt: [shirt, head]; body_x: [body]
-        bpy.data.objects.remove(self.s['body'])  # no rescan: body_x keeps a deleted choice
-        bpy.data.objects.remove(self.s['head'])  # and so does shirt
+        bpy.data.objects.remove(self.s['body'])  # no rescan: the depsgraph handler drops body_x
+        bpy.data.objects.remove(self.s['head'])  # and shirt's head choice
         self.settings.bodygroup_index = next(i for i, g in enumerate(self.settings.bodygroups)
                                              if g.name == 'shirt')
         self.edit('DELETE')
-        self.assertEqual([g.name for g in self.settings.bodygroups], ['body_x', 'shirt'])
-        self.assertEqual([c.obj.name for c in self.settings.bodygroups[1].choices], ['shirt'])
+        self.assertEqual([g.name for g in self.settings.bodygroups], ['shirt'])
+        self.assertEqual([c.obj.name for c in self.settings.bodygroups[0].choices], ['shirt'])
 
     def test_select_and_deselect(self):
         self.settings.bodygroup_index = 0
