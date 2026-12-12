@@ -299,10 +299,8 @@ their own. Pick the first bone of a chain and a preset; every bone below it
 jiggles too, down to the first bone with more than one child (a split). The
 panel starts closed; click its title to open it. The bones jiggle along their
 length as Blender draws them: SourceIO exports them turned so Source's jiggle
-axis runs along the bone (needs the SourceIO build with "Along the bone" on
-its Jiggle bone node), and nothing else in the skeleton changes. A Procedural
-Bones helper can't use a jiggle bone (or a bone directly under one) as its
-control or parent.
+axis runs along the bone (SourceIO's "Use +Y as tip" on its Jiggle bone
+node), and nothing else in the skeleton changes.
 
 | Control | What it does |
 |---|---|

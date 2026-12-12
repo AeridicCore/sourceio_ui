@@ -44,7 +44,7 @@ def sourceio_current() -> bool:
     shape keys), the generated-texture nodes (87bdbc42: Solid Color, Color Ramp, Phong Warp) and
     the previews' ambient occlusion toggle (55450520), the rig jiggle toggle Simulate turns off
     (8f1afa5e, ``simulate_rig_jiggle``) and jiggle bones along the bone (the Jiggle bone node's
-    ``along_bone``, cd1f855c on the clone's feat/ambient-occlusion)."""
+    ``y_forward``, 54ed1bca)."""
     module = sourceio_module('source1.model_export.prop_qc')
     recipe = getattr(module, 'ModelRecipe', None)
     output = bpy.types.Node.bl_rna_get_subclass_py('SourceIOPropModelNode')
@@ -53,7 +53,7 @@ def sourceio_current() -> bool:
             and bpy.types.Node.bl_rna_get_subclass_py('SourceIOPhongWarpNode') is not None
             and output is not None and all(name in output.bl_rna.properties
                                            for name in ('compiled_preview_ambient_occlusion', 'simulate_rig_jiggle'))
-            and jiggle is not None and 'along_bone' in jiggle.bl_rna.properties)
+            and jiggle is not None and 'y_forward' in jiggle.bl_rna.properties)
 
 
 def other_armatures(settings) -> dict:

@@ -88,10 +88,10 @@ class SimulatorTest(unittest.TestCase):
             forward = world[:3, 2]
             self.assertLessEqual(abs(math.degrees(math.atan2(forward[0], forward[2]))), 10.0 + 1e-3)
 
-    def test_swing_bone_ignores_its_weight(self):
-        """SFM's engine never integrates a rigid bone's tip: weight doesn't pull it, its goal turning
-        doesn't swing it back."""
-        simulator = self.simulator(rigid=True, tip_mass=200.0)
+    def test_swing_bone_stays_put(self):
+        """SFM's engine never integrates a rigid bone's tip: its goal turning doesn't swing it back
+        (Swing chains send no weight: jiggle._bone_settings)."""
+        simulator = self.simulator(rigid=True)
         start = rotation('Y', 90)  # forward along +X
         simulator.step(1 / 60, one_bone(start))
         for world in self.run_for(simulator, rotation('X', 30) @ start, 1.0):

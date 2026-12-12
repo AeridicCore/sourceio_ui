@@ -337,14 +337,14 @@ def _write_chains(settings, rows):
 
 
 def _bring_along_the_bone(settings) -> None:
-    """Chains of a file saved before chains were exported along the bone (nodes without ``along_bone``):
+    """Chains of a file saved before chains were exported along the bone (nodes without ``y_forward``):
     an unedited chain gets the panel's values in its signs, an edited one only the flag, so the export
     jiggles as Simulate shows (Simulate always runs them along the bone)."""
     if not build.sourceio_current():
         return
     tree = settings.tree
     stale = [row for row in settings.jiggle_chains
-             if any(not node.along_bone for node in jiggle.chain_nodes(tree, row.uid))]
+             if any(not node.y_forward for node in jiggle.chain_nodes(tree, row.uid))]
     if not stale:
         return
     _write_chains(settings, [row for row in stale if not row.node_edited])
@@ -352,7 +352,7 @@ def _bring_along_the_bone(settings) -> None:
         for row in stale:
             if row.node_edited:
                 for node in jiggle.chain_nodes(tree, row.uid):
-                    node.along_bone = True
+                    node.y_forward = True
 
 
 def reset_jiggle_chain(settings, row) -> None:

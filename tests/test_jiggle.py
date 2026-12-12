@@ -115,8 +115,16 @@ class JiggleTest(unittest.TestCase):
         row.bounce_range_up = (2.0, -2.0)
         self.assertIn('Z Range', jiggle.chain_problem(row, self.rig))
 
+    def test_swing_has_no_weight(self):
+        """SFM ignores a Swing bone's tip_mass; SourceIO's simulation would let it pull the bone down."""
+        row = self.add('hair.1')
+        row.weight = 50.0
+        self.assertTrue(all(recipe.tip_mass == 50.0 for recipe in self.recipes(row)))
+        row.motion = 'SWING'
+        self.assertTrue(all(recipe.tip_mass == 0.0 for recipe in self.recipes(row)))
+
     def test_recipes_are_along_the_bone(self):
-        self.assertTrue(all(recipe.along_bone for recipe in self.recipes(self.add('hair.1'))))
+        self.assertTrue(all(recipe.y_forward for recipe in self.recipes(self.add('hair.1'))))
 
     def test_limits_convert_to_engine_signs(self):
         """The panel's ranges are Blender bone rotations (about Z, about X) and offsets (X, Y, Z); along the bone
@@ -186,7 +194,7 @@ class JiggleBuildTest(unittest.TestCase):
     def test_build_marks_nodes_along_the_bone(self):
         nodes = self.jiggle_nodes(build_tree(self.scene))
         self.assertTrue(nodes)
-        self.assertTrue(all(node.along_bone for node in nodes))
+        self.assertTrue(all(node.y_forward for node in nodes))
 
     def test_build_refuses_off_without_bounce(self):
         self.breast.bounce = False
@@ -287,13 +295,13 @@ class JiggleSyncTest(unittest.TestCase):
         hair_nodes = jiggle.chain_nodes(self.tree, self.hair.uid)
         breast_node = jiggle.chain_nodes(self.tree, self.breast.uid)[0]
         for node in (*hair_nodes, breast_node):
-            node.along_bone = False
+            node.y_forward = False
         hair_nodes[0].yaw_constraint = (-10.0, 30.0)  # the old, unconverted sign
         self.breast.node_edited, breast_node.base_mass = True, 7.0  # edited in the nodes: kept
         sync.snapshot(self.settings)
-        self.assertTrue(all(node.along_bone for node in hair_nodes))
+        self.assertTrue(all(node.y_forward for node in hair_nodes))
         self.assertEqual(tuple(hair_nodes[0].yaw_constraint), (-30.0, 10.0))
-        self.assertTrue(breast_node.along_bone)
+        self.assertTrue(breast_node.y_forward)
         self.assertEqual(breast_node.base_mass, 7.0)
 
     def test_node_edit_flags_chain(self):

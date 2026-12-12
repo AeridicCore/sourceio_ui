@@ -319,7 +319,7 @@ def advance(scene, dt: float) -> None:
     pose = rig.pose.bones
     index = {name: i for i, name in enumerate(run.bones)}
     # Chains are exported along the bone: every simulated bone jiggles in its turned frame, as in the model
-    turn = sourceio_module('source1.model_export.procedural_bones').JIGGLE_ALONG_BONE
+    turn = np.array(sourceio_module('source1.model_export.procedural_bones').JIGGLE_Y_FORWARD, float)
     unturn = np.linalg.inv(turn)
     parents, local, anchor = [], [], []
     for name in run.bones:

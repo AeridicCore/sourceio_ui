@@ -516,17 +516,15 @@ per bone, tagged with the chain (`sio_jiggle`), into *Procedural bones* after
 the helper nodes. Values are Source units and degrees, as in the QC; `length`
 is the bone's rest length × Scale.
 
-Every chain bone is exported **along the bone** (the node's *Along the bone*,
-SourceIO's `JiggleBoneRecipe.along_bone`). Source jiggles a bone along its
+Every chain bone is exported **along the bone** (the node's *Use +Y as tip*,
+SourceIO's `JiggleBoneRecipe.y_forward`). Source jiggles a bone along its
 local +Z, and SourceIO exports Blender's rest frames, where a bone runs along
-its +Y. So SourceIO turns these bones' exported frames by `JIGGLE_ALONG_BONE`
+its +Y. So SourceIO turns these bones' exported frames by `JIGGLE_Y_FORWARD`
 (columns X, −Z, Y; the basis of studiomdl_v2's `ReorientMdlJiggle`). Engine
 forward is then the bone's +Y, left its +X and up its −Z. Only those bones
-turn: every other bone keeps its frame and world place. Attachments and
-hitboxes on them are re-expressed to stay put, and the compiled preview and
-SourceIO's Jiggle the rig turn them the same way. A helper bone, axis
-interpolation or aim constraint that uses one (or a bone directly under one) is
-refused at export, as studiomdl_v2 refuses it. Loading a file whose chain
+turn: every other bone keeps its frame and world place. Attachments, hitboxes
+and helper triggers on them are re-expressed to stay put, and the compiled
+preview and SourceIO's Jiggle the rig turn them the same way. Loading a file whose chain
 nodes predate this (`sync._bring_along_the_bone`) writes its unedited chains
 from the panel and turns the frame of edited ones, so the export jiggles as
 Simulate shows. The panel's axes are the

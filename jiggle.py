@@ -79,12 +79,12 @@ def _turned_range(values) -> tuple:
 
 def _bone_settings(row, index: int, count: int) -> dict:
     """The recipe fields of bone ``index`` of ``count`` (start bone: 0), besides the bone and length.
-    The chain is exported along the bone (SourceIO's JIGGLE_ALONG_BONE: engine left = bone +X, up = bone -Z,
+    The chain is exported along the bone (SourceIO's JIGGLE_Y_FORWARD: engine left = bone +X, up = bone -Z,
     forward = bone +Y), and the panel's ranges are in the Blender bone's axes: a turn about Z (Side) toward +X is
     the engine's yaw toward -X, a turn about X (Up/Down) toward +Z its pitch toward -Z, a Z offset minus its up."""
     fields = {}
     if row.motion != 'OFF':
-        fields.update(flexible=row.motion == 'SPRING', rigid=row.motion == 'SWING', tip_mass=row.weight,
+        fields.update(flexible=row.motion == 'SPRING', rigid=row.motion == 'SWING',
                       yaw_friction=row.side_friction, pitch_friction=row.updown_friction,
                       yaw_bounce=row.side_bounciness, pitch_bounce=row.updown_bounciness)
         if row.use_bend_limit:
@@ -95,6 +95,8 @@ def _bone_settings(row, index: int, count: int) -> dict:
             fields['pitch_constraint'] = _turned_range(row.updown_limit)
     if row.motion == 'SPRING':
         falloff = 1.0 - row.looser_tip * index / (count - 1) if count > 1 else 1.0
+        # Spring only: SFM never pulls a Swing (is_rigid) tip, though SourceIO's simulation (54ed1bca) does.
+        fields['tip_mass'] = row.weight
         fields.update(yaw_stiffness=row.side_stiffness * falloff, pitch_stiffness=row.updown_stiffness * falloff,
                       yaw_damping=row.side_damping, pitch_damping=row.updown_damping)
         if row.allow_stretch:
@@ -121,7 +123,7 @@ def chain_recipes(row, rig, scale: float) -> tuple:
     if row.motion == 'OFF':
         names = names[:1]
     recipe = _bones_math().JiggleBoneRecipe
-    return tuple(recipe(name, length=rig.data.bones[name].length * scale, along_bone=True,
+    return tuple(recipe(name, length=rig.data.bones[name].length * scale, y_forward=True,
                         **_bone_settings(row, index, len(names)))
                  for index, name in enumerate(names))
 
