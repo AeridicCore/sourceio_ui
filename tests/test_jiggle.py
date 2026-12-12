@@ -542,11 +542,23 @@ class JiggleUiTest(unittest.TestCase):
         self.settings.rig = self.rig
         row = self.add('hair.1')
         row.node_edited = True
+        row.motion, row.bounce = 'SPRING', True
         panel = SimpleNamespace(layout=Layout())
         ui.SCB_PT_jiggle.draw(panel, SimpleNamespace(scene=self.scene))
         self.assertTrue({'jiggle_simulate', 'jiggle_mirror', 'start_bone', 'motion', 'bounce', 'bend_limit',
-                         'allow_stretch',
+                         'side_stiffness', 'weight', 'allow_stretch',
                          'bounce_range_forward', 'bounce_friction_up'} <= set(drawn))
+        # Settings a motion doesn't use are hidden, not greyed.
+        unused = {'side_stiffness', 'weight', 'looser_tip', 'allow_stretch', 'bounce_stiffness'}
+        drawn.clear()
+        row.motion, row.bounce = 'SWING', False
+        ui.SCB_PT_jiggle.draw(panel, SimpleNamespace(scene=self.scene))
+        self.assertIn('bend_limit', drawn)
+        self.assertFalse(unused & set(drawn))
+        drawn.clear()
+        row.motion = 'OFF'
+        ui.SCB_PT_jiggle.draw(panel, SimpleNamespace(scene=self.scene))
+        self.assertFalse((unused | {'bend_limit', 'side_friction'}) & set(drawn))
 
     def test_panel_order(self):
         order = [cls.__name__ for cls in ui.classes]

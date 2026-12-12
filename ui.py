@@ -1141,10 +1141,6 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
         col.separator()
         col.prop(settings, 'jiggle_mirror', text='', toggle=True, icon='MOD_MIRROR')
-        # Under the list's bottom edge at any list size, as Shape Keys' Clear (Python can't read the size).
-        under = layout.row()
-        under.alignment = 'RIGHT'
-        under.operator('sio_character.jiggle_preset_reset', text='', icon='FILE_REFRESH')
         if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
             return
         row = settings.jiggle_chains[settings.jiggle_index]
@@ -1154,6 +1150,8 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         line.operator_menu_enum('sio_character.jiggle_preset', 'preset', text=label, icon='PRESET')
         line.operator('sio_character.jiggle_copy', text='', icon='COPYDOWN')
         line.operator('sio_character.jiggle_paste', text='', icon='PASTEDOWN')
+        line.separator()
+        line.operator('sio_character.jiggle_preset_reset', text='', icon='FILE_REFRESH')
         text, icon = jiggle_line(row, rig)
         note = layout.row()
         note.alert = icon == 'ERROR'
@@ -1166,49 +1164,42 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         line = layout.row(align=True)
         line.prop(row, 'motion', expand=True)
         line.prop(row, 'bounce', toggle=True)
-        spring, swings = row.motion == 'SPRING', row.motion != 'OFF'
-        col = layout.column()
-        col.active = spring
-        _pair(col, row, 'Stiffness', ('side_stiffness', 'updown_stiffness'))
-        _pair(col, row, 'Damping', ('side_damping', 'updown_damping'))
-        col = layout.column()
-        col.use_property_split = True
-        col.use_property_decorate = False
-        sub = col.column()
-        sub.active = swings
-        sub.prop(row, 'weight')
-        sub = col.column()
-        sub.active = spring
-        sub.prop(row, 'looser_tip')
-
-        header, panel = layout.panel('sio_jiggle_limits', default_closed=True)
-        header.label(text='Limits')
-        if panel is not None:
-            panel.active = swings
-            _limit(panel, row, 'bend_limit', 'Bend Limit')
-            _limit(panel, row, 'side_limit', 'Around Z')
-            _limit(panel, row, 'updown_limit', 'Around X')
-            _pair(panel, row, 'Friction', ('side_friction', 'updown_friction'))
-            _pair(panel, row, 'Bounciness', ('side_bounciness', 'updown_bounciness'))
-        header, panel = layout.panel('sio_jiggle_stretch', default_closed=True)
-        header.active = spring
-        header.prop(row, 'allow_stretch')
-        if panel is not None:
-            panel.active = spring and row.allow_stretch
-            panel.prop(row, 'stretch_stiffness', text='Stiffness')
-            panel.prop(row, 'stretch_damping', text='Damping')
-        header, panel = layout.panel('sio_jiggle_bounce', default_closed=True)
-        header.active = row.bounce
-        header.label(text='Bounce')
-        if panel is not None:
-            panel.active = row.bounce
-            for name, text in (('bounce_stiffness', 'Stiffness'), ('bounce_damping', 'Damping'),
-                               ('bounce_mass', 'Mass')):
-                panel.prop(row, name, text=text)
-            for side in ('left', 'forward', 'up'):  # the bone's X, Y (along it) and Z
-                line = panel.split(factor=0.65, align=True)
-                line.prop(row, f'bounce_range_{side}')
-                line.prop(row, f'bounce_friction_{side}', text='Friction')
+        # Settings a motion (or Bounce off) doesn't use are hidden, not greyed.
+        if row.motion == 'SPRING':
+            _pair(layout, row, 'Stiffness', ('side_stiffness', 'updown_stiffness'))
+            _pair(layout, row, 'Damping', ('side_damping', 'updown_damping'))
+            col = layout.column()
+            col.use_property_split = True
+            col.use_property_decorate = False
+            col.prop(row, 'weight')  # SFM ignores it on Swing
+            col.prop(row, 'looser_tip')
+        if row.motion != 'OFF':
+            header, panel = layout.panel('sio_jiggle_limits', default_closed=True)
+            header.label(text='Limits')
+            if panel is not None:
+                _limit(panel, row, 'bend_limit', 'Bend Limit')
+                _limit(panel, row, 'side_limit', 'Around Z')
+                _limit(panel, row, 'updown_limit', 'Around X')
+                _pair(panel, row, 'Friction', ('side_friction', 'updown_friction'))
+                _pair(panel, row, 'Bounciness', ('side_bounciness', 'updown_bounciness'))
+        if row.motion == 'SPRING':
+            header, panel = layout.panel('sio_jiggle_stretch', default_closed=True)
+            header.prop(row, 'allow_stretch')
+            if panel is not None:
+                panel.active = row.allow_stretch
+                panel.prop(row, 'stretch_stiffness', text='Stiffness')
+                panel.prop(row, 'stretch_damping', text='Damping')
+        if row.bounce:
+            header, panel = layout.panel('sio_jiggle_bounce', default_closed=True)
+            header.label(text='Bounce')
+            if panel is not None:
+                for name, text in (('bounce_stiffness', 'Stiffness'), ('bounce_damping', 'Damping'),
+                                   ('bounce_mass', 'Mass')):
+                    panel.prop(row, name, text=text)
+                for side in ('left', 'forward', 'up'):  # the bone's X, Y (along it) and Z
+                    line = panel.split(factor=0.65, align=True)
+                    line.prop(row, f'bounce_range_{side}')
+                    line.prop(row, f'bounce_friction_{side}', text='Friction')
 
 
 class SCB_OT_JiggleEdit(bpy.types.Operator):
