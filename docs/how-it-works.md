@@ -664,7 +664,8 @@ they restored as the snapshot and sync nothing. A shader change rebuilds that
 material (`build.rebuild_material`) and clears its overrides; switching to or
 from an eye shader needs Build Nodes. Not seen by the depsgraph, so no sync of
 their own: image painting after the first stroke, edits inside a node group a
-material uses.
+material uses. A VTF Output's folder changed in the nodes isn't read back: it
+goes back to the Material Folder the next time that changes.
 
 **Worker** (`derive.py`). Derived values are gathered from Blender on the main
 thread (pixels, traced sources, the B-spline basis), computed on one worker
