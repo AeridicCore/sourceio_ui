@@ -9,7 +9,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty,
                        FloatProperty, FloatVectorProperty, IntProperty,
                        PointerProperty, StringProperty)
 
-from .eyes import eye_bone, eye_centre, eye_diameter, iris_coverage
+from .eyes import eye_bone, eye_centre, eye_diameter, iris_coverage, no_iris_pairing, pair_other_eye
 from .scan import join_bodygroup, leave_bodygroup, trace_base
 
 #: VMT shader choice → SourceIO VMT node type.
@@ -116,12 +116,18 @@ def _shader_changed(row, _context):
     becomes the iris and the eyeball white. Switching back to a non-eye shader
     undoes that, so a mistaken switch costs nothing."""
     eye = row.shader in ('EYES', 'EYEREFRACT')
-    if eye and row.iris_image is None:
-        row.iris_image, row.base_image = row.base_image, None
-        row.base_color, row.needs_check = (1.0, 1.0, 1.0, 1.0), False
-    elif not eye and row.iris_image is not None and row.base_image is None:
-        row.base_image, row.base_color, row.needs_check = trace_base(row.mat)
-        row.iris_image = None
+    with no_iris_pairing():
+        if eye and row.iris_image is None:
+            row.iris_image, row.base_image = row.base_image, None
+            row.base_color, row.needs_check = (1.0, 1.0, 1.0, 1.0), False
+        elif not eye and row.iris_image is not None and row.base_image is None:
+            row.base_image, row.base_color, row.needs_check = trace_base(row.mat)
+            row.iris_image = None
+
+
+def _iris_changed(row, _context):
+    """An iris texture picked for one eye: the other eye gets its mirror (eyes.pair_other_eye)."""
+    pair_other_eye(row.id_data.sio_character, row)
 
 
 class SCB_MeshRow(bpy.types.PropertyGroup):
@@ -226,9 +232,10 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
         description='The base color or normal mixes several images or adjusts them; '
                     'only the first image is exported unless the material is baked')
     iris_image: PointerProperty(
-        name='Iris Texture', type=bpy.types.Image,
-        description='Front view of the iris (Eyes shader); bake it from the material if '
-                    'the eye has no texture')
+        name='Iris Texture', type=bpy.types.Image, update=_iris_changed,
+        description='Front view of the iris (Eyes shader); bake it from the material if the eye has no '
+                    'texture. The other eye gets one too, unless it has its own: the image named as its '
+                    'mirror, else a copy under that name (and its own copy of a material both eyes use)')
     # Phong (VertexLitGeneric): the VMT values themselves, set from the material when the row
     # is first scanned (scan.init_phong) and the user's afterwards. SourceIO's PBR to Phong
     # writes the normal map with the phong mask; metal also goes into the base alpha, where

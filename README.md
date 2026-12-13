@@ -120,7 +120,7 @@ An eye material shows its own fields instead:
 | Setting | What it does |
 |---|---|
 | **Eye Bone** | The bone the eye moves with, usually the head. |
-| **Iris Texture** | The iris picture. **Bake from Material** makes it from a procedural eye shader. |
+| **Iris Texture** | The iris picture. **Bake from Material** makes it from a procedural eye shader. Picking one also gives the other eye a mirrored copy (`iris.L` → `iris.R`), unless it has its own; if both eyes share this material, the other eye gets its own copy of it too. |
 | **Separate Eyeball Color** | For an iris picture with the eyeball painted around it: cuts the eyeball out and uses its color. |
 | **Eyeball Texture** / **Color** | The rest of the eye (Eyes shader only), white by default. |
 
@@ -280,7 +280,7 @@ Build changes nothing and tells you why:
 | New materials | **Scan Scene** again. |
 | Two meshes or materials with the same file name | Rename one. |
 | Both eyes in one mesh | Split them: Edit Mode › **P** › *By Loose Parts*. |
-| Both eyes share a material | Give each eye its own. |
+| Both eyes share a material | Pick the eye material's **Iris Texture** again: the other eye gets its own copy. |
 | An eye with no iris texture | Select the eye material › **Bake from Material**, or pick a texture. |
 | Bone Renames | Fix the line it names. |
 | A helper bone | It's missing from the rig, has no triggers, or has a dot in its name. |

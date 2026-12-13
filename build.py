@@ -948,8 +948,8 @@ def build_tree(scene):
     eye_names = {}
     for _row, material, _centre, side in eyes:
         if eye_names.setdefault(material, EYE_FILE_NAMES[side]) != EYE_FILE_NAMES[side]:
-            raise PlanError(f'{material.name}: both eyes use it; give each eye its own material '
-                            '(they export as eyeball_l and eyeball_r)')
+            raise PlanError(f'{material.name}: both eyes use it; pick its Iris Texture again in Materials '
+                            'to give the other eye its own copy (they export as eyeball_l and eyeball_r)')
     file_names.update(eye_names)
     by_file = {}
     for material, name in file_names.items():  # Source file names ignore case

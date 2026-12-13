@@ -118,7 +118,8 @@ Files are named after the material, in `materials/<material folder>/`:
 `eyeball_L`). Source cuts a name at its last dot, so the model would ask for a
 missing material and show a checker. The meshes use the same dot-free name.
 Eye materials always export as `eyeball_l` (left eye) and `eyeball_r` (right
-eye), whatever their Blender names are. So each eye needs its own material.
+eye), whatever their Blender names are. So each eye needs its own material
+(picking an Iris Texture splits a shared one, see Eyes).
 Build stops if two materials end up with the same file name, ignoring case.
 
 A warning icon means the material's color, normal, roughness or metallic is
@@ -396,6 +397,16 @@ bone belongs to the eye mesh using that material).
   texture has no transparent area. It saves the .blend first (when it has a
   path), renders 512×512 with CPU Cycles in a temporary scene, and doesn't
   change your mesh or material.
+- Picking an *Iris Texture* in the panel (also again, the same image) pairs
+  the other eye (`eyes.pair_other_eye`): if its material has no iris texture it gets the
+  image under the mirrored name (`bpy.utils.flip_name`, extension kept;
+  `<name>.R`/`.L` when the name has no side), or a copy of the picked one
+  under that name. When both eyes use the picked material, the other eye's
+  slots first get a copy of it under the mirrored name (an existing material
+  with that name is used instead), with a material row holding the same
+  settings; mesh-linked slots shared by both eyes switch to Object links.
+  Scans, shader switches, bakes, Separate Eyeball Color and node read-back
+  don't pair.
 - **Separate Eyeball Color**: for an iris texture with the eyeball painted
   around it (a bake, or a texture that came that way). The eyeball color is
   the median of the image's border. Pixels within a small tolerance of it

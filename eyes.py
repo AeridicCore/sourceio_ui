@@ -171,6 +171,95 @@ def eye_side(obj, centre) -> str:
     return 'lefteye' if centre.x >= 0 else 'righteye'
 
 
+#: Extensions kept at the end of a mirrored image name (``pupil_l.png`` → ``pupil_r.png``).
+_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.tga', '.tif', '.tiff', '.exr', '.bmp', '.hdr', '.webp', '.dds'}
+_pairing_paused = 0
+
+
+@contextmanager
+def no_iris_pairing():
+    """Iris textures set inside aren't paired with the other eye (scans, shader switches, bakes:
+    not a texture the user picked)."""
+    global _pairing_paused
+    _pairing_paused += 1
+    try:
+        yield
+    finally:
+        _pairing_paused -= 1
+
+
+def mirrored_name(name, side, image=False) -> str:
+    """``name`` for the eye on ``side`` (``'L'``/``'R'``): Blender's flipped name (``iris.L`` →
+    ``iris.R``, ``pupil_l.png`` → ``pupil_r.png``), else ``<name>.<side>``."""
+    stem, ext = os.path.splitext(name) if image else (name, '')
+    if ext.lower() not in _IMAGE_EXTENSIONS:
+        stem, ext = name, ''
+    flipped = bpy.utils.flip_name(stem)
+    return (flipped if flipped != stem else f'{stem}.{side}') + ext
+
+
+def _split_material(settings, row, obj, side):
+    """Give ``obj`` its own copy of ``row``'s material (the material under the mirrored name if
+    there is one) with a material row holding ``row``'s settings; returns that row."""
+    material = row.mat
+    name = mirrored_name(material.name, side)
+    copy = bpy.data.materials.get(name)
+    if copy is None:
+        copy = material.copy()
+        copy.name = name
+    for slot in obj.material_slots:
+        if slot.material == material:
+            if slot.link == 'DATA' and obj.data.users > 1:  # linked duplicates: the other eye keeps it
+                slot.link = 'OBJECT'
+            slot.material = copy
+    new = next((r for r in settings.materials if r.mat == copy), None)
+    if new is None:
+        new = settings.materials.add()
+        new.mat = copy
+        with no_iris_pairing():
+            new.shader = row.shader  # first: its update moves images around
+            for prop in row.bl_rna.properties:
+                if (prop.identifier not in {'rna_type', 'name', 'mat', 'shader'} and not prop.is_readonly
+                        and prop.type != 'COLLECTION'):
+                    setattr(new, prop.identifier, getattr(row, prop.identifier))
+    return new
+
+
+def pair_other_eye(settings, material_row):
+    """After an iris texture is picked for one eye's material, the other eye gets one too, unless
+    its material already has one: the image under the mirrored name if there is one, else a copy
+    of this one under that name. Eyes sharing the material are split first (Source needs one
+    material per eye): the other eye gets a copy of it under its mirrored name. Returns the other
+    eye's material row, or ``None`` when nothing changed."""
+    image, material = material_row.iris_image, material_row.mat
+    eyes = [row.obj for row in settings.meshes if row.obj is not None and row.role == 'EYE']
+    if _pairing_paused or image is None or material is None or len(eyes) != 2:
+        return None
+    sides = {obj: eye_side(obj, eye_centre(obj)) for obj in eyes}
+    users = [obj for obj in eyes if any(slot.material == material for slot in obj.material_slots)]
+    if not users or len(set(sides.values())) != 2:
+        return None
+    if len(users) == 2:
+        # The material stays on the eye its name points at (left when it names none).
+        keep = 'righteye' if _RIGHT.search(material.name) and not _LEFT.search(material.name) else 'lefteye'
+        other = next(obj for obj in eyes if sides[obj] != keep)
+        other_row = _split_material(settings, material_row, other, 'R' if keep == 'lefteye' else 'L')
+    else:
+        other = next(obj for obj in eyes if obj not in users)
+        other_material = next((slot.material for slot in other.material_slots if slot.material), None)
+        other_row = next((r for r in settings.materials if r.mat is not None and r.mat == other_material), None)
+        if other_row is None or other_row.iris_image is not None or other_row.shader not in {'EYES', 'EYEREFRACT'}:
+            return None
+    name = mirrored_name(image.name, 'R' if sides[other] == 'righteye' else 'L', image=True)
+    mirror = bpy.data.images.get(name)
+    if mirror is None:
+        mirror = image.copy()
+        mirror.name = name
+    with no_iris_pairing():
+        other_row.iris_image = mirror
+    return other_row
+
+
 def front_uv(point, centre, size) -> tuple[float, float]:
     """Image UV of ``point`` in the ``$iris`` projection ``size`` wide around ``centre``."""
     offset = Vector(point) - Vector(centre)
@@ -465,7 +554,8 @@ def bake_iris(scene, row, resolution=512):
         bpy.data.meshes.remove(mesh)
         bpy.data.materials.remove(temp_material)
         shutil.rmtree(folder, ignore_errors=True)
-    material_row.iris_image = image
+    with no_iris_pairing():
+        material_row.iris_image = image
     return image
 
 
@@ -525,7 +615,8 @@ class SCB_OT_SeparateEyeball(bpy.types.Operator):
         image = _iris_image(row, width, height)
         image.pixels.foreach_set(iris.ravel())
         image.pack()
-        row.iris_image = image
+        with no_iris_pairing():
+            row.iris_image = image
         # An 8-bit sRGB image holds sRGB values; Eyeball color is linear.
         color = Color(eyeball.tolist())
         if not source.is_float and source.colorspace_settings.name == 'sRGB':

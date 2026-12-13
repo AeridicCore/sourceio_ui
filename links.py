@@ -866,7 +866,8 @@ def apply_inverse(row, values: dict) -> None:
         if _holds(row, field, value):
             continue
         if field != 'phong_warp_rows':
-            setattr(row, field, value)
+            with eyes.no_iris_pairing():  # a timer write: no materials made outside an undo step
+                setattr(row, field, value)
         elif all(isinstance(item, tuple) for item in value):  # () too: no linked row is left
             _set_warp_rows(row, value)
         else:

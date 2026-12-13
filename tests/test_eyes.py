@@ -9,6 +9,7 @@ from mathutils import Color, Vector
 
 from sourceio_ui.eyes import (
     eye_bone, eye_centre, eye_diameter, eye_side, front_uv, iris_coverage, separate_eyeball)
+from sourceio_ui.build import PlanError, build_tree
 from sourceio_ui.scan import scan_scene
 from sourceio_ui.tests import fixtures
 
@@ -122,6 +123,76 @@ def _combined_eye(size=64, sclera=(0.9, 0.85, 0.8), iris=(0.7, 0.15, 0.15)):
     rgb[c:c + 3, c:c + 3] = sclera  # catchlight: eyeball color, but part of the iris
     pixels = np.concatenate((rgb, np.ones((size, size, 1))), axis=2).astype(np.float32)
     return pixels, coverage
+
+
+class IrisPairingTest(unittest.TestCase):
+    """Picking one eye's iris texture gives the other eye one too (unless it has its own)."""
+
+    def setUp(self):
+        self.s = fixtures.make_eye_scene()
+        self.scene = bpy.context.scene
+        scan_scene(self.scene)
+        self.settings = self.scene.sio_character
+
+    def row(self, name):
+        return next(r for r in self.settings.materials if r.mat is not None and r.mat.name == name)
+
+    def test_scan_pairs_nothing(self):
+        self.assertEqual((self.row('eyeball_l').iris_image.name, self.row('eyeball_r').iris_image.name),
+                         ('pupil_l.png', 'pupil_r.png'))
+
+    def test_other_eye_with_its_own_texture_keeps_it(self):
+        self.row('eyeball_l').iris_image = bpy.data.images['pupil_r.png']
+        self.assertEqual(self.row('eyeball_r').iris_image.name, 'pupil_r.png')
+
+    def test_other_eye_without_texture_gets_a_mirrored_copy(self):
+        self.row('eyeball_r').iris_image = None
+        picked = bpy.data.images.new('iris.L', 4, 4)
+        self.row('eyeball_l').iris_image = picked
+        mirror = self.row('eyeball_r').iris_image
+        self.assertEqual(mirror.name, 'iris.R')
+        self.assertIsNot(mirror, picked)
+        self.assertEqual(self.row('eyeball_l').iris_image, picked)
+
+    def test_existing_mirror_image_is_used(self):
+        self.row('eyeball_r').iris_image = None
+        count = len(bpy.data.images)
+        self.row('eyeball_l').iris_image = bpy.data.images['pupil_l.png']
+        self.assertEqual(self.row('eyeball_r').iris_image, bpy.data.images['pupil_r.png'])
+        self.assertEqual(len(bpy.data.images), count)
+
+    def test_one_material_on_both_eyes_is_split_and_builds(self):
+        shared = bpy.data.materials['eyeball_l']
+        shared.name = 'eye'  # names no side: stays on the left eye, the copy is 'eye.R'
+        self.s['eye_r'].material_slots[0].material = shared
+        scan_scene(self.scene)
+        with self.assertRaisesRegex(PlanError, 'both eyes use it'):
+            build_tree(self.scene)
+        self.row('eye').iris_image = bpy.data.images.new('iris', 4, 4)
+        own = self.s['eye_r'].material_slots[0].material
+        self.assertEqual((self.s['eye_l'].material_slots[0].material, own.name), (shared, 'eye.R'))
+        right = self.row('eye.R')
+        self.assertEqual((right.shader, right.iris_image.name), (self.row('eye').shader, 'iris.R'))
+        tree = build_tree(self.scene)
+        paths = {n.mat.name: n.vmt_path for n in tree.nodes if n.bl_idname == 'SourceIOEyesVMTNode'}
+        self.assertEqual(paths, {'eye': 'models/character/eyeball_l.vmt', 'eye.R': 'models/character/eyeball_r.vmt'})
+
+    def test_repicking_the_same_texture_splits_a_shared_material(self):
+        """What Build's refusal asks for: pick the iris texture it already has again."""
+        shared = bpy.data.materials['eyeball_l']
+        shared.name = 'eye'
+        self.s['eye_r'].material_slots[0].material = shared
+        scan_scene(self.scene)
+        row = self.row('eye')
+        row.iris_image = row.iris_image
+        self.assertEqual(self.s['eye_r'].material_slots[0].material.name, 'eye.R')
+
+    def test_shared_material_takes_the_existing_mirror_material(self):
+        self.s['eye_r'].material_slots[0].material = bpy.data.materials['eyeball_l']
+        scan_scene(self.scene)
+        self.row('eyeball_l').iris_image = bpy.data.images['pupil_l.png']
+        self.assertEqual(self.s['eye_r'].material_slots[0].material, bpy.data.materials['eyeball_r'])
+        self.assertEqual(self.row('eyeball_r').iris_image, bpy.data.images['pupil_r.png'])
 
 
 class SeparateEyeballTest(unittest.TestCase):
