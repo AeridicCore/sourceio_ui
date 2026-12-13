@@ -968,6 +968,17 @@ class EyeBuildTest(_EyeScene):
         bpy.ops.sio_character.place_eye_position()
         self.assertEqual(self.settings.pupil_angle, 5.0)
 
+    def test_placing_measures_the_eyes_again(self):
+        """Eyes are measured once at Scan; a mesh edited since then (here: scaled up) is measured
+        again when the eye position is placed."""
+        row = self.row(self.s['eye_l'])
+        before = (row.eye_diameter, row.iris_size)
+        self.s['eye_l'].data.transform(Matrix.Scale(2.0, 4))
+        self.assertEqual((row.eye_diameter, row.iris_size), before)
+        bpy.ops.sio_character.place_eye_position()
+        self.assertGreater(row.eye_diameter, before[0] * 1.5)
+        self.assertGreater(row.iris_size, before[1])
+
     def test_one_iris_angle_and_diameter_for_both_eyes(self):
         self.settings.eyes_iris_angle = 4.0
         self.settings.eyes_diameter = 0.03

@@ -629,7 +629,7 @@ class SCB_OT_SeparateEyeball(bpy.types.Operator):
 class SCB_OT_PlaceEyePosition(bpy.types.Operator):
     """Place the eye position with an empty (usually on the bridge of the nose), then press again
     to store it: the eyes attachment the viewTarget follows sits there, facing it from between the
-    eyes, and $eyeposition copies it"""
+    eyes, and $eyeposition copies it. Placing also measures both eyes' diameter and iris width again"""
     bl_idname = 'sio_character.place_eye_position'
     bl_label = 'Place Eye Position'
     bl_options = {'REGISTER', 'UNDO'}
@@ -650,6 +650,10 @@ class SCB_OT_PlaceEyePosition(bpy.types.Operator):
         if not eyes:
             self.report({'ERROR'}, 'Set the eye meshes to Eye in Models first')
             return {'CANCELLED'}
+        for row in eyes:  # measured once at Scan; the meshes may have changed since (split, edited)
+            centre = eye_centre(row.obj)
+            row.eye_diameter = eye_diameter(row.obj, centre)
+            row.iris_size = iris_coverage(row.obj, centre, settings.rig)
         point = (Vector(settings.eye_position) if settings.use_eye_position
                  else sum((eye_centre(row.obj) for row in eyes), Vector()) / len(eyes))
         empty = bpy.data.objects.new('eye position', None)

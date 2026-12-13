@@ -349,7 +349,9 @@ the eyeball diameter, iris size and eye bone.
 **Eye Position (viewTarget)**
 
 1. **Place Eye Position** adds an empty, parented to the eye bone, between
-   the eyes.
+   the eyes. It first measures every Eye mesh again (Diameter and the iris
+   width, otherwise measured once when the mesh is first set to Eye), so
+   meshes edited or split since then are measured as they are now.
 2. Move it where the viewTarget should aim from, usually the bridge of the
    nose.
 3. **Store Eye Position** keeps the point and deletes the empty. The first
