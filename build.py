@@ -56,6 +56,19 @@ def sourceio_current() -> bool:
             and jiggle is not None and 'y_forward' in jiggle.bl_rna.properties)
 
 
+def ao_tint_supported() -> bool:
+    """SourceIO's VertexLitGeneric node has ``$ambientocclusiontint`` (AeridicCore's PR, not upstream yet)."""
+    node = bpy.types.Node.bl_rna_get_subclass_py('SourceIOVertexLitGenericVMTNode')
+    return node is not None and 'ambient_occlusion_tint' in node.bl_rna.properties
+
+
+def set_ambient_occlusion(vmt, row) -> None:
+    """The row's ambient occlusion onto its VMT node (0 when unticked); the tint only where SourceIO has it."""
+    vmt.ambient_occlusion = row.ambient_occlusion if row.use_ambient_occlusion else 0.0
+    if row.use_ambient_occlusion and 'ambient_occlusion_tint' in vmt.bl_rna.properties:
+        vmt.ambient_occlusion_tint = row.ambient_occlusion_tint
+
+
 def other_armatures(settings) -> dict:
     """``{armature name: [mesh names]}`` of exported meshes parented to or deformed by an armature
     other than Model Setup's rig (a Rigify control rig, the rig being its game copy). SourceIO
@@ -656,10 +669,7 @@ def _build_material(tree, row, name, material_dir, y):
                        'vmt')
     vmt.mat = row.mat
     if row.shader == 'VERTEXLIT':  # SFM's screen space AO works with or without phong
-        if row.use_ambient_occlusion:
-            vmt.ambient_occlusion, vmt.ambient_occlusion_tint = row.ambient_occlusion, row.ambient_occlusion_tint
-        else:
-            vmt.ambient_occlusion = 0.0
+        set_ambient_occlusion(vmt, row)
     sources = material_sources(row)
     values = derive.compute(derive.gather(row)) if sources is not None else None
     write_phong(vmt, row, sources is not None)

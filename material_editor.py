@@ -550,7 +550,8 @@ class SCB_PT_material_editor(bpy.types.Panel):
             if panel is not None:
                 col = _split(panel)
                 col.prop(vmt, 'ambient_occlusion', slider=True)
-                col.prop(vmt, 'ambient_occlusion_tint')
+                if 'ambient_occlusion_tint' in vmt.bl_rna.properties:
+                    col.prop(vmt, 'ambient_occlusion_tint')
         SCB_PT_material_editor._draw_light_warp(layout, vmt)
         SCB_PT_material_editor._draw_phong_warp(layout, vmt)
 

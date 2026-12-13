@@ -9,7 +9,7 @@ from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
 from .bip_names import bip_names
-from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flag_flex_limit,
+from .build import (OUTPUT_NODE_NAME, TREE_TYPE, ao_tint_supported, apply_output_settings, flag_flex_limit,
                     flex_controller_count, new_warp_ramp, other_armatures, sourceio_available,
                     sourceio_current)
 from . import derive, hlmv_preview, jiggle_sim, links, live_preview, phong_preview, sync
@@ -655,7 +655,8 @@ def _draw_phong(layout, row, greyed):
         panel.active = row.use_ambient_occlusion
         col = _split(panel)
         col.prop(row, 'ambient_occlusion', slider=True)
-        col.prop(row, 'ambient_occlusion_tint')
+        if ao_tint_supported():
+            col.prop(row, 'ambient_occlusion_tint')
     lightwarp = row.phong and 'use_lightwarp' not in greyed
     header, panel = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
     header.active = lightwarp

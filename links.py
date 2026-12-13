@@ -103,10 +103,7 @@ def _ao_forward(row, nodes):
     if vmt is None or not _vertexlit(row):
         return
     with _paused(row):
-        if row.use_ambient_occlusion:
-            vmt.ambient_occlusion, vmt.ambient_occlusion_tint = row.ambient_occlusion, row.ambient_occlusion_tint
-        else:
-            vmt.ambient_occlusion = 0.0
+        build.set_ambient_occlusion(vmt, row)
 
 
 def _ao_inverse(row, nodes):
@@ -115,8 +112,10 @@ def _ao_inverse(row, nodes):
         return {}
     if vmt.ambient_occlusion <= 0.0:
         return {'use_ambient_occlusion': False}
-    return {'use_ambient_occlusion': True, 'ambient_occlusion': vmt.ambient_occlusion,
-            'ambient_occlusion_tint': tuple(vmt.ambient_occlusion_tint)}
+    values = {'use_ambient_occlusion': True, 'ambient_occlusion': vmt.ambient_occlusion}
+    if 'ambient_occlusion_tint' in vmt.bl_rna.properties:
+        values['ambient_occlusion_tint'] = tuple(vmt.ambient_occlusion_tint)
+    return values
 
 
 def _base_color_forward(row, nodes):
