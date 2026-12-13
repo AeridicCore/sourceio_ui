@@ -353,7 +353,8 @@ the eyeball diameter, iris size and eye bone.
    width, otherwise measured once when the mesh is first set to Eye), so
    meshes edited or split since then are measured as they are now.
 2. Move it where the viewTarget should aim from, usually the bridge of the
-   nose.
+   nose. The ↺ button beside **Store Eye Position** puts it back between the
+   eyes (the spot Build uses when it was never placed).
 3. **Store Eye Position** keeps the point and deletes the empty. The first
    Store also sets *Pupil Angle* to the centred value.
 

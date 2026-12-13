@@ -156,7 +156,7 @@ Only for separate eye meshes set to **Eye** in Models.
 
 | Setting | What it does |
 |---|---|
-| **Place Eye Position** | Adds a marker for where the eyes look from (the bridge of the nose). Move it, then press **Store Eye Position**. Skipped, Build puts it between the eyes. It also measures the eyes again: press it after editing or splitting the eye meshes. |
+| **Place Eye Position** | Adds a marker for where the eyes look from (the bridge of the nose). Move it, then press **Store Eye Position**; the ↺ button beside it puts the marker back between the eyes. Skipped, Build puts it between the eyes. It also measures the eyes again: press it after editing or splitting the eye meshes. |
 | **Shader** | **Eyes** (what most SFM models use) or the more realistic **EyeRefract**. |
 | **Eye Range** | How far the eyes turn. |
 | **Pupil Angle** | Fixes cross-eyed or wall-eyed pupils; the line under it suggests a value. |

@@ -935,10 +935,12 @@ class SCB_PT_eyes(_Panel, bpy.types.Panel):
         box = layout.box()
         box.label(text='Eye Position (viewTarget)', icon='EMPTY_AXIS')
         placing = settings.eye_position_empty is not None
-        box.operator('sio_character.place_eye_position', icon='CHECKMARK' if placing else 'EMPTY_AXIS',
-                     text='Store Eye Position' if placing
-                     else 'Move Eye Position' if settings.use_eye_position else 'Place Eye Position')
+        line = box.row(align=True)
+        line.operator('sio_character.place_eye_position', icon='CHECKMARK' if placing else 'EMPTY_AXIS',
+                      text='Store Eye Position' if placing
+                      else 'Move Eye Position' if settings.use_eye_position else 'Place Eye Position')
         if placing:
+            line.operator('sio_character.reset_eye_position', text='', icon='LOOP_BACK')
             box.label(text='Move the empty (e.g. to the bridge of the nose), then Store', icon='INFO')
         elif settings.use_eye_position:
             x, y, z = settings.eye_position

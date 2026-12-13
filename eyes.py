@@ -626,6 +626,26 @@ class SCB_OT_SeparateEyeball(bpy.types.Operator):
         return {'FINISHED'}
 
 
+def default_eye_position(eye_rows) -> Vector:
+    """Between the eyes: the mean of the Eye meshes' centres, rig at rest."""
+    return sum((eye_centre(row.obj) for row in eye_rows), Vector()) / len(eye_rows)
+
+
+def _put_empty(empty, rig, bone, point):
+    """Place the eye position ``empty`` at ``point`` (rig at rest), parented to ``bone`` when the
+    rig has it, so it follows the head."""
+    if rig is not None and bone in rig.data.bones:
+        # Sits at ``point`` while the rig is at rest (bone parents sit at the tail).
+        pose_bone = rig.pose.bones[bone]
+        rest = rig.matrix_world @ pose_bone.bone.matrix_local
+        pose = rig.matrix_world @ pose_bone.matrix
+        empty.parent, empty.parent_type, empty.parent_bone = rig, 'BONE', bone
+        empty.matrix_basis = ((pose @ Matrix.Translation((0, pose_bone.bone.length, 0))).inverted()
+                              @ pose @ rest.inverted() @ Matrix.Translation(point))
+    else:
+        empty.matrix_basis = Matrix.Translation(point)
+
+
 class SCB_OT_PlaceEyePosition(bpy.types.Operator):
     """Place the eye position with an empty (usually on the bridge of the nose), then press again
     to store it: the eyes attachment the viewTarget follows sits there, facing it from between the
@@ -654,24 +674,13 @@ class SCB_OT_PlaceEyePosition(bpy.types.Operator):
             centre = eye_centre(row.obj)
             row.eye_diameter = eye_diameter(row.obj, centre)
             row.iris_size = iris_coverage(row.obj, centre, settings.rig)
-        point = (Vector(settings.eye_position) if settings.use_eye_position
-                 else sum((eye_centre(row.obj) for row in eyes), Vector()) / len(eyes))
+        point = Vector(settings.eye_position) if settings.use_eye_position else default_eye_position(eyes)
         empty = bpy.data.objects.new('eye position', None)
         empty.empty_display_type = 'PLAIN_AXES'
         empty.empty_display_size = max(eyes[0].eye_diameter / 2, 0.001)
         empty.show_in_front = True
         context.scene.collection.objects.link(empty)
-        rig, bone = settings.rig, eyes[0].eye_bone
-        if rig is not None and bone in rig.data.bones:
-            # Follows the head; sits at ``point`` while the rig is at rest (bone parents sit at the tail).
-            pose_bone = rig.pose.bones[bone]
-            rest = rig.matrix_world @ pose_bone.bone.matrix_local
-            pose = rig.matrix_world @ pose_bone.matrix
-            empty.parent, empty.parent_type, empty.parent_bone = rig, 'BONE', bone
-            empty.matrix_basis = ((pose @ Matrix.Translation((0, pose_bone.bone.length, 0))).inverted()
-                                  @ pose @ rest.inverted() @ Matrix.Translation(point))
-        else:
-            empty.matrix_basis = Matrix.Translation(point)
+        _put_empty(empty, settings.rig, eyes[0].eye_bone, point)
         settings.eye_position_empty = empty
         for obj in context.view_layer.objects:
             obj.select_set(obj == empty)
@@ -680,4 +689,25 @@ class SCB_OT_PlaceEyePosition(bpy.types.Operator):
         return {'FINISHED'}
 
 
-classes = (SCB_OT_BakeIris, SCB_OT_SeparateEyeball, SCB_OT_PlaceEyePosition)
+class SCB_OT_ResetEyePosition(bpy.types.Operator):
+    """Put the eye position empty back between the eyes, where Build places it when it was never
+    placed; Store keeps it there"""
+    bl_idname = 'sio_character.reset_eye_position'
+    bl_label = 'Reset Eye Position'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.sio_character.eye_position_empty is not None
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        eyes = [row for row in settings.meshes if row.obj is not None and row.role == 'EYE']
+        if not eyes:
+            self.report({'ERROR'}, 'Set the eye meshes to Eye in Models first')
+            return {'CANCELLED'}
+        _put_empty(settings.eye_position_empty, settings.rig, eyes[0].eye_bone, default_eye_position(eyes))
+        return {'FINISHED'}
+
+
+classes = (SCB_OT_BakeIris, SCB_OT_SeparateEyeball, SCB_OT_PlaceEyePosition, SCB_OT_ResetEyePosition)

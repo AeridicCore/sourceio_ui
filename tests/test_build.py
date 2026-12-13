@@ -968,6 +968,19 @@ class EyeBuildTest(_EyeScene):
         bpy.ops.sio_character.place_eye_position()
         self.assertEqual(self.settings.pupil_angle, 5.0)
 
+    def test_reset_puts_the_empty_back_between_the_eyes(self):
+        bpy.ops.sio_character.place_eye_position()
+        empty = self.settings.eye_position_empty
+        bpy.context.view_layer.update()
+        start = empty.matrix_world.translation.copy()
+        empty.matrix_world.translation += Vector((0.0, -0.1, 0.05))
+        bpy.ops.sio_character.reset_eye_position()
+        bpy.context.view_layer.update()
+        self.assertLess((empty.matrix_world.translation - start).length, 1e-6)
+        bpy.ops.sio_character.place_eye_position()  # store
+        self.assertIsNone(self.settings.eye_position_empty)
+        self.assertFalse(bpy.ops.sio_character.reset_eye_position.poll())  # only while placing
+
     def test_placing_measures_the_eyes_again(self):
         """Eyes are measured once at Scan; a mesh edited since then (here: scaled up) is measured
         again when the eye position is placed."""
