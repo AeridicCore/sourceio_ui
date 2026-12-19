@@ -41,15 +41,8 @@ class ScanTest(unittest.TestCase):
         self.scene.collection.objects.link(rig)
         return rig
 
-    def test_rig_deform_wins_over_the_most_used_rig(self):
-        deform = self.rig('rig_deform')
-        fixtures.add_mesh('only_mesh', deform)
-        self.settings.rig = None
-        scan_scene(self.scene)
-        self.assertEqual(self.settings.rig, deform)
-
-    def test_rig_counts_parents_and_armature_modifiers(self):
-        # Parented to one rig, deformed by another: the mesh counts for both.
+    def test_rig_counts_armature_modifiers_not_parents(self):
+        # Parented to one rig, deformed by another: the mesh counts for the deforming one.
         other, shared = self.rig('other'), self.rig('shared')
         for index in range(5):
             mesh = fixtures.add_mesh(f'twin{index}', shared)
@@ -58,10 +51,12 @@ class ScanTest(unittest.TestCase):
             fixtures.add_mesh(f'solo{index}', other)
         self.settings.rig = None
         scan_scene(self.scene)
-        self.assertEqual(self.settings.rig, other)  # 8 meshes; 'shared' and the fixture's rig fewer
+        self.assertEqual(self.settings.rig, shared)  # 5 modifiers; 'other' 3, the fixture's rig 4
 
     def test_scan_keeps_a_picked_rig(self):
-        self.rig('rig_deform')
+        other = self.rig('other')
+        for index in range(5):
+            fixtures.add_mesh(f'more{index}', other)
         scan_scene(self.scene)
         self.assertEqual(self.settings.rig, self.s['rig'])
 

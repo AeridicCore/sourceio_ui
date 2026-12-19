@@ -10,7 +10,10 @@ Naming conventions, as used by ReVAmped and Blender Source Tools:
   parts stay mono.
 - ``=== ... ===``: a divider key, never exported.
 
-A shape-key name muted on any mesh is skipped on every mesh.
+A shape-key name muted on any mesh is skipped on every mesh. Flexes muted in the
+panel (by controller name) are skipped too, with every corrective they drive, but
+only for the export: the plan lists those keys in ``run_mutes`` instead of
+``to_mute``.
 """
 
 import re
@@ -91,6 +94,10 @@ class FlexPlan:
     skipped_names: frozenset[str]
     to_mute: tuple[tuple[str, str], ...]
     renamed: tuple[tuple[str, str], ...]
+    #: ``(controller, source)``: the shape key a controller is named after (a stereo one: the stem).
+    sources: tuple[tuple[str, str], ...] = ()
+    #: ``(object, shape)`` keys left out by panel mutes: muted on the mesh only while SourceIO runs.
+    run_mutes: tuple[tuple[str, str], ...] = ()
 
     @property
     def slider_count(self) -> int:
@@ -117,13 +124,41 @@ def _mirror(name: str) -> str:
     return name[:-2] + _SIDES[name[-2:]]
 
 
-def plan_flex(meshes: Sequence[MeshShapes]) -> FlexPlan:
-    """Plan controllers and rules for ``meshes``; raises :class:`PlanError`."""
-    skipped = frozenset(name for mesh in meshes for name, muted in mesh.shapes
-                        if muted or _DIVIDER.match(name))
+def _rule_shapes(rule: Rule) -> tuple[str, ...]:
+    return (rule.left, rule.right) if isinstance(rule, StereoRule) else (rule.shape,)
+
+
+def rule_controllers(rule: Rule, stereo: set[str]) -> set[str]:
+    """The controllers ``rule`` reads (``left_X``/``right_X`` as stereo controller ``X``)."""
+    if isinstance(rule, (ShapeRule, StereoRule)):
+        return {rule.controller}
+    names = rule.drivers if isinstance(rule, CorrectiveRule) else rule.factors
+    return {name.split('_', 1)[1] if name.startswith(('left_', 'right_')) and name.split('_', 1)[1] in stereo
+            else name for name in names}
+
+
+def plan_flex(meshes: Sequence[MeshShapes], muted: frozenset[str] = frozenset()) -> FlexPlan:
+    """Plan controllers and rules for ``meshes``, leaving out the controllers in ``muted`` (panel
+    mutes) and every rule reading them; raises :class:`PlanError`."""
+    plan = _plan(meshes, frozenset())
+    if not muted:
+        return plan
+    stereo = {controller.name for controller in plan.controllers if controller.stereo}
+    names = frozenset(shape for rule in plan.rules if rule_controllers(rule, stereo) & muted
+                      for shape in _rule_shapes(rule))
+    return _plan(meshes, names)
+
+
+def _plan(meshes: Sequence[MeshShapes], panel_skipped: frozenset[str]) -> FlexPlan:
+    """:func:`plan_flex` with the shape keys ``panel_skipped`` left out for the run."""
+    mesh_skipped = frozenset(name for mesh in meshes for name, muted in mesh.shapes
+                             if muted or _DIVIDER.match(name))
+    skipped = mesh_skipped | panel_skipped
     to_mute = tuple((mesh.object_name, name) for mesh in meshes
                     for name, muted in mesh.shapes
-                    if name in skipped and not muted)
+                    if name in mesh_skipped and not muted)
+    run_mutes = tuple((mesh.object_name, name) for mesh in meshes
+                      for name, muted in mesh.shapes if name in panel_skipped and not muted)
 
     controllers: dict[str, tuple[bool, str]] = {}
     renamed: dict[str, str] = {}
@@ -193,4 +228,6 @@ def plan_flex(meshes: Sequence[MeshShapes]) -> FlexPlan:
         controllers=tuple(Controller(name, stereo) for name, (stereo, _)
                           in sorted(controllers.items())),
         rules=tuple(rules), skipped_names=skipped, to_mute=to_mute,
-        renamed=tuple(renamed.items()))
+        renamed=tuple(renamed.items()),
+        sources=tuple((name, source) for name, (_, source) in sorted(controllers.items())),
+        run_mutes=run_mutes)

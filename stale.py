@@ -6,9 +6,9 @@ Build panel compares it with the signatures now (:func:`changed_parts`)."""
 import hashlib
 import json
 
-from .flex_plan import PlanError, plan_flex
+from .flex_plan import PlanError
+from .flex_rows import scene_flex_plan
 from .jiggle import chain_bones
-from .scan import mesh_shapes
 
 #: Tree custom property: JSON ``{part: signature}`` of what Build Nodes built the tree from.
 STALE_TAG = 'sio_built_from'
@@ -35,7 +35,7 @@ def _bodygroups(settings) -> tuple:
 def _flexes(settings):
     """The flex plan (what the Flexes panel shows), or why there is none."""
     try:
-        plan = plan_flex(mesh_shapes(settings.meshes))
+        plan = scene_flex_plan(settings)
     except PlanError as exc:
         return str(exc)
     return plan.controllers, plan.rules, plan.renamed, plan.to_mute

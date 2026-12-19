@@ -7,6 +7,7 @@ panel, not the nodes, is where the user edits the setup.
 import functools
 import json
 import re
+import shutil
 from contextlib import contextmanager, nullcontext
 from pathlib import PurePosixPath
 
@@ -17,12 +18,12 @@ from mathutils import Vector
 from . import chains, derive, jiggle
 from .eyes import (eye_centre, eye_side, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
                    temporal_axis)
-from .flex_plan import (HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, PlanError, ShapeRule, SidedRule,
-                        StereoRule, plan_flex)
+from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, PlanError, ShapeRule, SidedRule, StereoRule
+from .flex_rows import scene_flex_plan
 from .model_plan import MeshRow, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
-from .scan import drop_warp_rows, init_phong, mesh_shapes, phong_sources, shifted
+from .scan import drop_warp_rows, init_phong, phong_sources, shifted
 from .sourceio_api import sourceio_module
 from .stale import STALE_TAG, part_signatures
 
@@ -43,29 +44,25 @@ def sourceio_current() -> bool:
     ``ModelRecipe.eye_range``, with 9b9a0ac's eyeballs and eye controllers and 44e2cf0's muted
     shape keys), the generated-texture nodes (87bdbc42: Solid Color, Color Ramp, Phong Warp) and
     the previews' ambient occlusion toggle (55450520), the rig jiggle toggle Simulate turns off
-    (8f1afa5e, ``simulate_rig_jiggle``) and jiggle bones along the bone (the Jiggle bone node's
-    ``y_forward``, 54ed1bca)."""
+    (8f1afa5e, ``simulate_rig_jiggle``), jiggle bones along the bone (the Jiggle bone node's
+    ``y_forward``, 54ed1bca) and VertexLitGeneric's ``$ambientocclusiontint`` (2e7a2294)."""
     module = sourceio_module('source1.model_export.prop_qc')
     recipe = getattr(module, 'ModelRecipe', None)
     output = bpy.types.Node.bl_rna_get_subclass_py('SourceIOPropModelNode')
     jiggle = bpy.types.Node.bl_rna_get_subclass_py('SourceIOJiggleBoneNode')
+    vertexlit = bpy.types.Node.bl_rna_get_subclass_py('SourceIOVertexLitGenericVMTNode')
     return ('eye_range' in getattr(recipe, '__dataclass_fields__', {})
             and bpy.types.Node.bl_rna_get_subclass_py('SourceIOPhongWarpNode') is not None
             and output is not None and all(name in output.bl_rna.properties
                                            for name in ('compiled_preview_ambient_occlusion', 'simulate_rig_jiggle'))
-            and jiggle is not None and 'y_forward' in jiggle.bl_rna.properties)
-
-
-def ao_tint_supported() -> bool:
-    """SourceIO's VertexLitGeneric node has ``$ambientocclusiontint`` (AeridicCore's PR, not upstream yet)."""
-    node = bpy.types.Node.bl_rna_get_subclass_py('SourceIOVertexLitGenericVMTNode')
-    return node is not None and 'ambient_occlusion_tint' in node.bl_rna.properties
+            and jiggle is not None and 'y_forward' in jiggle.bl_rna.properties
+            and vertexlit is not None and 'ambient_occlusion_tint' in vertexlit.bl_rna.properties)
 
 
 def set_ambient_occlusion(vmt, row) -> None:
-    """The row's ambient occlusion onto its VMT node (0 when unticked); the tint only where SourceIO has it."""
+    """The row's ambient occlusion onto its VMT node (0 when unticked)."""
     vmt.ambient_occlusion = row.ambient_occlusion if row.use_ambient_occlusion else 0.0
-    if row.use_ambient_occlusion and 'ambient_occlusion_tint' in vmt.bl_rna.properties:
+    if row.use_ambient_occlusion:
         vmt.ambient_occlusion_tint = row.ambient_occlusion_tint
 
 
@@ -805,6 +802,25 @@ def flag_flex_limit(qc_path, count: int) -> None:
     qc_path.write_bytes(warning.encode('utf-8') + qc_path.read_bytes())  # bytes: keep SourceIO's LF endings
 
 
+def package_rig_script(output):
+    """Copy the SFM IK rig script of ``output``'s graph from the game root into the content root, at
+    the same place under it (``scripts/sfm/animset/<name>.py``); returns the copy, or ``None`` when
+    the graph has no IK rig. Raises ``FileNotFoundError`` when the compile left no script."""
+    links = output.inputs['SFM rig'].links
+    if not links:
+        return None
+    plan = sourceio_module('source1.export_graph.plan')
+    relative = PurePosixPath(sourceio_module('source1.model_export.sfm_rig').SCRIPT_DIRECTORY,
+                             f'{links[0].from_node.script_name}.py')
+    source = plan.root(output.game_root, 'game root').joinpath(*relative.parts)
+    if not source.is_file():
+        raise FileNotFoundError(f'No rig script at {source}: compile first')
+    target = plan.root(output.content_root, 'content root').joinpath(*relative.parts)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, target)
+    return target
+
+
 def apply_output_settings(output, settings):
     """Write Model Setup and the eye settings into the tree of model output ``output``: every
     model link's forward (:data:`links.MODEL_LINKS`: paths, Material Folder, scale, compiler, eye
@@ -935,7 +951,7 @@ def build_tree(scene):
          for group in settings.bodygroups])
     if not parts.models:
         raise PlanError('Set at least one mesh to $model')
-    flex = plan_flex(mesh_shapes(rows))
+    flex = scene_flex_plan(settings, rows)
     exported = [row.obj for row in rows if row.role != 'SKIP']
     used = list(dict.fromkeys(slot.material for obj in exported
                               for slot in obj.material_slots if slot.material))
@@ -1097,7 +1113,7 @@ class SCB_OT_Build(bpy.types.Operator):
         for row in settings.jiggle_chains:
             row.node_edited = False
         sync.snapshot(settings)  # the new nodes are the panel's: nothing to sync
-        plan = plan_flex(mesh_shapes(settings.meshes))
+        plan = scene_flex_plan(settings)
         self.report({'INFO'}, f'Built: {plan.slider_count} sliders, '
                               f'{flex_controller_count(settings, plan)} flex controllers')
         return {'FINISHED'}

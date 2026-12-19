@@ -40,7 +40,7 @@ SourceIO first. The add-on appears in the 3D Viewport sidebar (**N**) under
 3. **Materials**: if any has a ⚠, press **Bake All Layered**.
 4. **Eyes**: only if the eyes are separate meshes.
 5. Optional: **Procedural Bones** (twist helpers) and **Jiggle Bones** (hair,
-   tails, breasts…).
+   tails, breasts…). In both, **A** sets them up from the bone names.
 6. **Build**: press **Build Nodes**, then **Compile**.
 7. In SFM, load the model from your Model Path.
 
@@ -59,16 +59,16 @@ Where the model goes and how it's compiled.
 
 | Setting | What it does |
 |---|---|
-| **Rig** | Your character's armature. Scan Scene fills it in (it prefers one named `rig_deform`). |
-| **Bone Renames** | Optional new bone names for SFM, like `bip_` names. **A** fills it the way ReVAmped's `bip_ify.qci` does (`DEF-forearm.L` → `bip_lowerArm_L`); the folder button reads a `.qci` file. |
-| **Model Path** | Where the model appears in SFM's model browser. |
-| **Material Folder** | Where the textures go. Follows Model Path. |
+| **Rig** | Your character's armature. If it's empty, Scan Scene fills in the armature most meshes' Armature modifiers use. |
+| **Bone Renames** | Optional new bone names for SFM, like `bip_` names. **A** fills in SFM's `bip_` names for the bones it recognizes (`DEF-forearm.L` → `bip_lowerArm_L`); the folder button reads the `$RenameBone` lines of a `.qci` file. |
 | **Game Root** | Your SFM mod folder, usually `…\SourceFilmmaker\game\usermod\`. Also fills Content Root. |
 | **Content Root** | Where the source files go, usually `…\SourceFilmmaker\content\usermod\`. |
-| **Keep Existing VMTs** | Don't overwrite `.vmt` files you edited by hand. |
-| **Package to Content Root** | After each compile, copy the model with its materials and source files into Content Root, ready to share. |
+| **Model Path** | Where the model appears in SFM's model browser. Type it, or pick/name the `.mdl` with the folder button; `models/` and `.mdl` are added if you leave them out. |
+| **Material Folder** | Where the textures go. Follows Model Path. Type it, or pick a folder under `materials\` with the folder button. |
 | **Scale** | Blender-to-SFM size. Leave it at 39.37. |
 | **Compiler** | Leave it on **Direct Export**: no QC needed and no 128-slider limit. The others use Valve's studiomdl. |
+| **Keep Existing VMTs** | Don't overwrite `.vmt` files you edited by hand. |
+| **Package to Content Root** | After each compile, copy the model with its materials and source files (and the IK rig script, if made) into Content Root, ready to share. |
 | **Create IK Rig Script** | Also makes an SFM rig script for IK (in SFM: right-click the animation set › *Rig* › `<model name>_rig`). |
 | **Scan Scene** | Finds your character's meshes and materials. |
 
@@ -171,10 +171,16 @@ Facial expressions, made from your shape keys.
 
 It shows how many sliders your model gets in SFM. Over 128 is fine with
 **Direct Export** (only HLMV's preview can't show it); other compilers fail,
-so mute shape keys until it's 128 or fewer.
+so untick flexes in the list until it's 128 or fewer.
 
 `Name.L` and `Name.R` become one left/right slider. `First_Second` (when both
 are shape keys) is a corrective and gets no slider.
+
+The list has one row per SFM slider. Drag its slider to try it: it moves that
+shape key on every mesh that has it (a left/right slider has an **L** and an
+**R** half). Untick a row to leave that flex, and the correctives it drives,
+out of the model without muting anything on your meshes. Below the list: the
+meshes the selected flex is on, and its correctives.
 
 ### Procedural Bones
 
@@ -186,7 +192,7 @@ how each helper moves when its *control* bone turns.
 
 - **Twist helpers** (bones renamed to `hlp_…`): press **A**. Each gets three
   poses: rest, and its control twisted 90° either way with the helper at 45°.
-- **A `.vrd` file** (ReVAmped models have one): press ⤓ and pick it.
+- **A `.vrd` file** (some models come with one): press the folder button and pick it.
 - **Your own**: press **+**, pick the **Helper** and its **Control**. For each
   pose, add a trigger (**+** under the lower list), pose the rig, press ●.
   To pose the helper by hand, turn on **Live Preview** first and click the
@@ -206,9 +212,13 @@ how each helper moves when its *control* bone turns.
 Optional. Hair, ears, tails, cloth or breasts swing and bounce in SFM on their
 own.
 
-1. Select the first bone of a chain in Pose Mode and press **+**. Every bone
-   below it jiggles too, down to the first fork.
-2. Pick a **Preset**: Hair, Ponytail, Ears, Tail, Cloth, Breasts or Dangling.
+![Jiggle Bones panel](docs/images/jiggle.png)
+
+1. Press **A** to add a chain for every bone named like hair, a tail, ears,
+   breasts, a butt or cloth, each with its preset. Or select the first bone of
+   a chain in Pose Mode and press **+**. Every bone below it jiggles too, down
+   to the first fork.
+2. Pick a **Preset**: Hair, Ponytail, Ears, Tail, Cloth, Breasts, Butt or Dangling.
 3. Turn on **Simulate** and pose or play the rig: it jiggles as in SFM, and
    every change shows at once. Adjust to taste.
 

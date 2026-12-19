@@ -10,6 +10,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty,
                        PointerProperty, StringProperty)
 
 from .eyes import eye_bone, eye_centre, eye_diameter, iris_coverage, no_iris_pairing, pair_other_eye
+from .flex_rows import slider_get, slider_set
 from .scan import join_bodygroup, leave_bodygroup, trace_base
 
 #: VMT shader choice → SourceIO VMT node type.
@@ -511,6 +512,14 @@ def _is_armature(_self, obj):
     return obj.type == 'ARMATURE'
 
 
+def game_model_path(path: str) -> str:
+    """``path`` the way SourceIO takes it, ``models/…/name.mdl``, whatever of that was left out
+    (``models\\char`` → ``models/char.mdl``); ``''`` stays empty."""
+    path = re.sub(r'(?i)\.mdl$', '', path.strip().replace('\\', '/').strip('/'))
+    path = re.sub(r'(?i)^models(/|$)', '', path)
+    return f'models/{path}.mdl' if path else ''
+
+
 def _model_path_changed(settings, _context):
     """The material folder follows the model path: ``models/x/name.mdl`` → ``models/x/name``."""
     settings.material_dir = re.sub(r'(?i)\.mdl$', '', settings.model_path.strip())
@@ -537,6 +546,28 @@ def _game_root_changed(settings, _context):
         pass  # an unwritable path shows up when exporting, with the OS error
 
 
+def _slider(side, name):
+    """A Flexes row slider: reads and writes the row's shape key (``side``) on the meshes, stores nothing."""
+    return FloatProperty(
+        name=name, min=-10.0, max=10.0, soft_min=0.0, soft_max=1.0,
+        get=lambda row: slider_get(row, side), set=lambda row, value: slider_set(row, side, value),
+        description='Sets the shape key on every exported mesh that has it, to try the flex')
+
+
+class SCB_FlexRow(bpy.types.PropertyGroup):
+    """One SFM slider of the Flexes panel; ``name`` is its controller."""
+    shape: StringProperty(description='Shape key the controller is made from (a stereo one: the name '
+                                      'without .L/.R)')
+    stereo: BoolProperty()
+    mute: BoolProperty(
+        name='Export',
+        description='Leave this flex, and the correctives it drives, out of Build and the export. The '
+                    'shape keys on the meshes stay as they are (muted only while SourceIO runs)')
+    value: _slider('', 'Value')
+    left: _slider('.L', 'Left')
+    right: _slider('.R', 'Right')
+
+
 class SCB_Settings(bpy.types.PropertyGroup):
     """Everything the Build step needs, stored on the scene."""
     rig: PointerProperty(name='Rig', type=bpy.types.Object, poll=_is_armature)
@@ -544,10 +575,13 @@ class SCB_Settings(bpy.types.PropertyGroup):
         name='Bone Renames', type=bpy.types.Text,
         description="Text with 'Blender name = exported name' lines (SourceIO's bone "
                     'rename table); empty: bones keep their names')
+    # Read through game_model_path, so paths typed (or saved) without models/ or .mdl still compile.
     model_path: StringProperty(name='Model Path', default='models/character.mdl',
                                update=_model_path_changed,
-                               description='Path of the compiled .mdl, starting with models/ '
-                                           '(the material folder follows it)')
+                               get_transform=lambda _settings, value, _is_set: game_model_path(value),
+                               description='Path of the compiled .mdl under models/; models/ and '
+                                           '.mdl are added when left out (the material folder '
+                                           'follows it)')
     material_dir: StringProperty(name='Material Folder', default='models/character',
                                  description='Folder under materials/ for VMT and VTF files')
     content_root: StringProperty(name='Content Root', subtype='DIR_PATH',
@@ -626,6 +660,8 @@ class SCB_Settings(bpy.types.PropertyGroup):
         description="Pose every helper from its control bone the way the game will, muting the "
                     "helpers' constraints until it is turned off. The active bone in Pose Mode "
                     'is left to you, so a helper can be posed by hand and recorded')
+    flexes: CollectionProperty(type=SCB_FlexRow)
+    flex_index: IntProperty()
     jiggle_chains: CollectionProperty(type=SCB_JiggleChain)
     jiggle_index: IntProperty()
     jiggle_mirror: BoolProperty(
@@ -639,4 +675,4 @@ class SCB_Settings(bpy.types.PropertyGroup):
 
 
 classes = (SCB_MeshRow, SCB_PhongWarpRow, SCB_NodeOverride, SCB_MaterialRow, SCB_BodygroupChoice, SCB_Bodygroup,
-           SCB_HelperTrigger, SCB_Helper, SCB_JiggleChain, SCB_Settings)
+           SCB_HelperTrigger, SCB_Helper, SCB_JiggleChain, SCB_FlexRow, SCB_Settings)

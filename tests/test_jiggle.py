@@ -148,6 +148,13 @@ class JiggleTest(unittest.TestCase):
             self.assertTrue(self.recipes(row), key)
             self.assertEqual(row.preset, key)
 
+    def test_bone_names_ask_for_presets_by_whole_word(self):
+        cases = {'DEF-hair.L.001': 'hair', 'DEF-hairback': 'hair', 'LeftEarTip': 'ears', 'DEF-forearm.L': None,
+                 'DEF-breast.Inn.R': 'breasts', 'DEF-butt.B.L': 'butt', 'DEF-buttcrack': None,
+                 'ponytail.001': 'ponytail', 'DEF-tail.002': 'tail', 'DEF-dress.L.004': 'cloth',
+                 'Earring_L': 'dangling', 'DEF-spine.003': None}
+        self.assertEqual({name: jiggle_presets.preset_for(name) for name in cases}, cases)
+
     def test_preset_resets_unlisted_fields(self):
         row = self.add('hair.1')
         row.allow_stretch = True
@@ -366,6 +373,19 @@ class JiggleUiTest(unittest.TestCase):
         row = self.settings.jiggle_chains[self.settings.jiggle_index]
         self.assertEqual((row.start_bone, row.preset), ('tail.1', 'hair'))
         self.assertTrue(row.uid)
+
+    def test_auto_adds_named_chains_and_leaves_existing_ones(self):
+        self.settings.rig = self.rig
+        uid = self.add('hair.2').uid  # inside the hair.1 strand: that strand is taken
+        self.assertEqual(bpy.ops.sio_character.jiggle_auto(), {'FINISHED'})
+        rows = list(self.settings.jiggle_chains)
+        self.assertEqual((rows[0].uid, rows[0].start_bone), (uid, 'hair.2'))
+        # tail.3a/b start their own chains: tail.2 branches; the ears' .001 bones continue them
+        self.assertEqual(sorted((row.start_bone, row.preset) for row in rows[1:]),
+                         [('breast.L', 'breasts'), ('ear.L', 'ears'), ('ear.R', 'ears'), ('tail.1', 'tail'),
+                          ('tail.3a', 'tail'), ('tail.3b', 'tail')])
+        self.assertTrue(all(row.uid for row in rows))
+        self.assertEqual(bpy.ops.sio_character.jiggle_auto(), {'CANCELLED'})  # nothing new the second time
 
     def test_add_without_active_rig_leaves_start_empty(self):
         self.settings.rig = self.rig

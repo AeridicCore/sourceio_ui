@@ -8,16 +8,16 @@ The full rules behind every panel, for when the [README](../README.md) is not en
 
 | Setting | Meaning |
 |---|---|
-| Rig | The armature. Scan fills it when empty: `rig_deform` if the scene has it, else the armature the most meshes use (as their parent or in an Armature modifier). |
+| Rig | The armature. Scan fills it when empty with the armature in the most meshes' Armature modifiers (parenting doesn't count). A rig already in the field is kept. |
 | Bone Renames | Optional Text of `Blender name = exported name` lines (SourceIO's bone rename table). |
-| Model Path | Compiled `.mdl` path, starting with `models/`. Editing it sets Material Folder to the same path without `.mdl`. |
-| Material Folder | Folder under `materials/` for the VMTs and VTFs. Editing it changes nothing else. |
 | Game Root | Game folder (with `gameinfo.txt`) that receives the materials and the compiled model. Picking `…/SourceFilmmaker/game/usermod` sets Content Root to `…/SourceFilmmaker/content/usermod` and creates that folder if it's missing. |
 | Content Root | Folder that receives the compile sources in `sourcefiles/<model name>/` (QC, meshes, VRD, SourceIO's export cache; *Direct Export* writes only the cache and VRD unless *Package to Content Root* is on), and the packaged model. |
-| Keep Existing VMTs | SourceIO's *Keep existing VMTs* on the output node: VMTs already in the game folder are not written over; VTFs are, and missing VMTs are created. |
-| Package to Content Root | After a successful **Compile**, SourceIO's *Package* copies the `.mdl` with its sidecars and the VMTs and VTFs it uses into the content root, in the game layout (`models/…`, `materials/…`). With *Direct Export*, SourceIO's *Export* also writes the QC and DMX meshes into `sourcefiles/<model name>/`, so the model can be compiled from them. Over 128 flex controllers, the QC's first line is a warning comment: stock studiomdl can't compile it; use [REDxEYE's studiomdl_v2](https://github.com/REDxEYE/studiomdl_v2). |
+| Model Path | Compiled `.mdl` path, starting with `models/`. Read as SourceIO needs it: `\` becomes `/`, a missing `models/` or `.mdl` is added (`models/a/b` → `models/a/b.mdl`). Editing it sets Material Folder to the same path without `.mdl`. The folder button opens the game root's `models/` (the file may be new) and keeps the path from the last `models` folder on. |
+| Material Folder | Folder under `materials/` for the VMTs and VTFs. Editing it changes nothing else. The folder button opens the game root's `materials/` and keeps the path below the last `materials` folder. |
 | Scale | Blender units to Source units; 39.37 (metres to inches) by default. Never add `$scale` yourself. |
 | Compiler | *Direct Export* (default; in memory, no QC files), *Built-in studiomdl* (SourceIO's), *Blender Source Tools* (folder containing `studiomdl.exe`), or *Custom Command*. |
+| Keep Existing VMTs | SourceIO's *Keep existing VMTs* on the output node: VMTs already in the game folder are not written over; VTFs are, and missing VMTs are created. |
+| Package to Content Root | After a successful **Compile**, SourceIO's *Package* copies the `.mdl` with its sidecars and the VMTs and VTFs it uses into the content root, in the game layout (`models/…`, `materials/…`). With *Direct Export*, SourceIO's *Export* also writes the QC and DMX meshes into `sourcefiles/<model name>/`, so the model can be compiled from them. With *Create IK Rig Script* on, the rig script is copied too, from the game root's `scripts/sfm/animset/<name>.py` to the same place under the content root. Over 128 flex controllers, the QC's first line is a warning comment: stock studiomdl can't compile it; use [REDxEYE's studiomdl_v2](https://github.com/REDxEYE/studiomdl_v2). |
 | Create IK Rig Script | Also write an SFM rig script named `<mdl name>_rig` (characters other than letters, digits and `_` become `_`). Build adds SourceIO's *SFM IK rig* node with *Detect bones* applied: pelvis, chest, head and an IK chain per arm and leg found in the rig. Build refuses when no pelvis is found. In SFM: right-click the model's animation set, *Rig* › `<mdl name>_rig`. |
 
 A custom command takes `{game}` and `{qc}`, for example:
@@ -181,8 +181,8 @@ written only when changed from 1 and black; with its checkbox off (on by default
 the VMT gets `$ambientocclusion 0` and no tint. They're SFM VertexLitGeneric's own
 (stdshader_dx9: "Amount of screen space ambient occlusion to use (0..1
 range)", "Ambient occlusion tint"); `$AmbientOcclColor` is EyeRefract's. Needs
-SourceIO's VertexLitGeneric node with both (`Code\sourceio_fingerprint_ambient_occlusion.diff`,
-not upstream yet); the HLMV and numpy spheres don't show SSAO. The panel holds the VMT values
+SourceIO's VertexLitGeneric node with both (upstream since 2e7a2294); the HLMV and numpy
+spheres don't show SSAO. The panel holds the VMT values
 themselves. They are set from the material once, when the row is first scanned
 (or built, for rows from before), and stay the user's afterwards; the refresh
 button on *Phong* sets them again, Phong Warp included (*Phong Warp* below:
@@ -440,6 +440,25 @@ keys Build will mute, and the controllers it will rename.
 - Keep it at 128 flex controllers or fewer: SFM's studiomdl and HLMV crash at
   129. A stereo controller counts as two, and the eyes add their own.
 
+**The list** (`settings.flexes`, `flex_rows.py`) has a row per controller of the
+plan made without panel mutes (Scan and the depsgraph handler refresh it when a
+mesh row, its role, or its shape keys' names or mutes change; a row's tick
+follows its name). Its sliders store nothing: they read the key's value on the
+first exported mesh that has it and write it on every one (a stereo row's Left
+and Right: `X.L`, `X.R`). Below the list, the selected row's meshes and the
+correctives (`A_B`, `A.L_B`) whose rule reads it.
+
+**Unticked rows** (panel mutes): `plan_flex(…, muted)` skips their keys and
+every rule reading them, so Build makes no rule nodes, and the counts and the
+stale check see it. Unticking `JawOpen` drops `Smile.L_JawOpen` too, where a
+mesh mute would turn it into a slider of its own. The meshes are left as they
+are, except while **Run** (Preview / Export / Compile, and Package's export)
+calls SourceIO: SourceIO's `complete_flex_rules` gives every unmuted shape key
+without a rule an automatic controller, so those keys (`FlexPlan.run_mutes`)
+are muted for the call and unmuted after, also when it fails. Running SourceIO
+from the node editor doesn't do this: the unticked flexes come back as
+automatic controllers there.
+
 ### Procedural Bones
 
 Quaternion helper bones (`$proceduralbones`): the game poses a *helper* bone
@@ -455,7 +474,7 @@ helper, and SourceIO writes the `.vrd` next to the QC.
 | **Restore** | Turn Live Preview off and unmute the constraints it muted. |
 | List, **+** / **−** | The helpers, in VRD order. Removing one restores its constraints. Selecting a helper or control bone in the viewport selects its helper here. |
 | Record (beside the list, ●) | Store the current pose of the control and helper in the selected trigger. |
-| Import (beside the list) | Add the helpers of a `.vrd` (see below). |
+| Import (beside the list, folder button) | Add the helpers of a `.vrd` (see below). |
 | Auto (beside the list, A) | Add a twist helper for every bone the bone rename table exports as `hlp_…` (see below). |
 | Helper / Control | The two bones, picked from the rig. |
 | Trigger list, **+** / **−** | Add a copy of the selected trigger / remove it. Beside each trigger: its part of the blend for the current pose. Double-click a trigger to pose its control and helper like it (their constraints are muted until Restore). |
@@ -560,13 +579,24 @@ Z range → `up_constraint`).
 A setting whose section is off isn't written (studiomdl's default stays). A
 preset sets every value; those it doesn't list go back to the defaults.
 
+**A** (`sio_character.jiggle_auto`, `jiggle.auto_chains`) adds a chain for each
+bone whose name has a preset's word (`jiggle_presets.preset_for`; whole words, so
+`DEF-forearm` has no ear and `DEF-buttcrack` is no butt): ponytail/pigtail/braid →
+Ponytail, hair… /bangs/fringe → Hair, tail → Tail, ear → Ears, breast/boob/bust →
+Breasts, butt/buttock/glute → Butt, dress/skirt/cloth/cape/cloak/coat/scarf/sleeve
+→ Cloth, earring/pendant/tassel/charm → Dangling. On a rig with `DEF-` bones only
+those count. A bone starts a chain unless it is its parent's only child with the
+same preset (then it continues the parent's chain). Chains sharing a bone with an
+existing chain are skipped, so existing rows are never changed and pressing it
+again adds nothing new. Auto-Mirror doesn't run (both sides are found by name).
+
 **Build refuses** a chain whose start bone is missing, Motion Off without
 Bounce, a bone in two chains, or a bone that is also a Procedural Bones helper.
 
 **Auto-Mirror** (`jiggle.mirror_chain`, on by default): an edit to a chain row whose
 start bone has an opposite (`bpy.utils.flip_name`: `.L`/`.R`, `Left`/`Right`, …)
 copies every value onto the opposite start bone's row, adding that row when
-there's none (Add adds both). As for the helper bones, the rig is taken as
+there's none (+ adds both). As for the helper bones, the rig is taken as
 symmetric across X: the opposite bone's frame is mirrored with its X axis
 flipped, so the Around Z limit and the bounce X Range turn over (`(min, max)` →
 `(−max, −min)`), and the rest is copied unchanged.

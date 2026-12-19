@@ -7,7 +7,7 @@ from pathlib import Path
 import bpy
 
 from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
-from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, sfm_rig_name
+from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, package_rig_script, sfm_rig_name
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.scan import scan_scene
 from sourceio_ui.tests import fixtures
@@ -54,6 +54,25 @@ class SfmRigTest(unittest.TestCase):
             for side in 'LR'})
         scripts = [path for path, _ in plan_model(output).assets if path.suffix == '.py']
         self.assertEqual([path.stem for path in scripts], ['Loona_rig'])
+
+    def test_package_copies_the_rig_script_to_the_same_place_in_the_content_root(self):
+        scene, _ = self.scene()
+        output = build_tree(scene).nodes[OUTPUT_NODE_NAME]
+        with self.assertRaises(FileNotFoundError):  # not compiled yet
+            package_rig_script(output)
+        script = self.root / 'game' / 'scripts' / 'sfm' / 'animset' / 'Loona_rig.py'
+        (written,) = [path for path, _ in plan_model(output).assets if path.suffix == '.py']
+        self.assertEqual(written.resolve(), script.resolve())  # where the compile writes it
+        script.parent.mkdir(parents=True)
+        script.write_text('# rig')
+        copy = package_rig_script(output)
+        self.assertEqual(copy, self.root / 'content' / 'scripts' / 'sfm' / 'animset' / 'Loona_rig.py')
+        self.assertEqual(copy.read_text(), '# rig')
+
+    def test_package_without_ik_rig_copies_nothing(self):
+        scene, settings = self.scene()
+        settings.sfm_rig = False
+        self.assertIsNone(package_rig_script(build_tree(scene).nodes[OUTPUT_NODE_NAME]))
 
     def test_rig_name_keeps_only_letters_digits_and_underscores(self):
         self.assertEqual(sfm_rig_name('models/reVAmped v5/Loona-SFM v2.mdl'), 'Loona_SFM_v2_rig')

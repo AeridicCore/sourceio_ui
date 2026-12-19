@@ -16,7 +16,7 @@ from contextlib import contextmanager
 
 import bpy
 
-from .jiggle_presets import chain_values
+from .jiggle_presets import chain_values, preset_for
 from .sourceio_api import sourceio_module
 
 #: Custom property of a generated Jiggle bone node: the ``uid`` of the chain row it belongs to.
@@ -46,6 +46,25 @@ def chain_bones(rig, start: str) -> tuple[list[str], str | None]:
         bone = bone.children[0]
         names.append(bone.name)
     return names, f'stops at {bone.name}: {len(bone.children)} children' if bone.children else None
+
+
+def auto_chains(rig, taken: set) -> list[tuple[str, str]]:
+    """``[(start bone, preset)]`` of the chains ``rig``'s bone names ask for. A bone whose name
+    gives a preset starts a chain unless it continues its parent's (the parent's only child, same
+    preset); on a rig with ``DEF-`` bones only those count. Chains with a bone in ``taken`` are
+    left out, and the bones of each found chain are added to it."""
+    deform = any(bone.name.startswith('DEF-') for bone in rig.data.bones)
+    found = []
+    for bone in rig.data.bones:
+        key = None if deform and not bone.name.startswith('DEF-') else preset_for(bone.name)
+        parent = bone.parent
+        if key is None or (parent is not None and len(parent.children) == 1 and preset_for(parent.name) == key):
+            continue
+        names = chain_bones(rig, bone.name)[0]
+        if taken.isdisjoint(names):
+            found.append((bone.name, key))
+            taken.update(names)
+    return found
 
 
 def chain_problem(row, rig) -> str | None:

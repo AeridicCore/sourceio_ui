@@ -9,14 +9,15 @@ from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
 from .bip_names import bip_names
-from .build import (OUTPUT_NODE_NAME, TREE_TYPE, ao_tint_supported, apply_output_settings, flag_flex_limit,
-                    flex_controller_count, new_warp_ramp, other_armatures, sourceio_available,
-                    sourceio_current)
+from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flag_flex_limit,
+                    flex_controller_count, new_warp_ramp, other_armatures, package_rig_script,
+                    sourceio_available, sourceio_current)
 from . import derive, hlmv_preview, jiggle_sim, links, live_preview, phong_preview, sync
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
-from .jiggle import chain_bones, chain_problem, mirror_chain, new_uid, no_mirroring
+from .flex_rows import muted_for_run, row_info, scene_flex_plan
+from .jiggle import auto_chains, chain_bones, chain_problem, mirror_chain, new_uid, no_mirroring
 from .jiggle_presets import ITEMS as JIGGLE_PRESETS, PRESETS as JIGGLE_PRESET_DATA, apply_preset, chain_values
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
@@ -284,14 +285,20 @@ class SCB_PT_setup(_Panel, bpy.types.Panel):
         row.prop(settings, 'bone_table')
         row.operator('sio_character.auto_bone_table', text='', icon='AUTO')
         row.operator('sio_character.import_qci', text='', icon='FILEBROWSER')
-        for name in ('model_path', 'material_dir', 'game_root', 'content_root', 'keep_vmts',
-                     'package_to_content', 'model_scale', 'compiler'):
-            layout.prop(settings, name)
+        layout.prop(settings, 'game_root')
+        layout.prop(settings, 'content_root')
+        for name, browse in (('model_path', 'pick_model_path'), ('material_dir', 'pick_material_dir')):
+            row = layout.row(align=True)
+            row.prop(settings, name)
+            row.operator(f'sio_character.{browse}', text='', icon='FILEBROWSER')
+        layout.prop(settings, 'model_scale')
+        layout.prop(settings, 'compiler')
         if settings.compiler == 'COMMAND':
             layout.prop(settings, 'compiler_command')
         elif settings.compiler == 'STUDIOMDL':
             layout.prop(settings, 'bst_engine_root')
-        layout.prop(settings, 'sfm_rig')
+        for name in ('keep_vmts', 'package_to_content', 'sfm_rig'):
+            layout.prop(settings, name)
         layout.operator('sio_character.scan', icon='VIEWZOOM')
 
 
@@ -332,8 +339,8 @@ def parse_qci_renames(text):
 
 
 class SCB_OT_AutoBoneTable(bpy.types.Operator):
-    """Fill the bone rename table with bip_ names by the pattern of ReVAmped's
-    bip_ify.qci (on a Rigify rig only the DEF- bones); renames already in the table are kept"""
+    """Fill the bone rename table with SFM's bip_ names for the bones it recognizes
+    (on a Rigify rig only the DEF- bones); renames already in the table are kept"""
     bl_idname = 'sio_character.auto_bone_table'
     bl_label = 'Auto bip_ Names'
     bl_options = {'REGISTER', 'UNDO'}
@@ -354,6 +361,73 @@ class SCB_OT_AutoBoneTable(bpy.types.Operator):
             self.report({'WARNING'}, f'{table.name}: several bones export as {", ".join(clashes)}')
         else:
             self.report({'INFO'}, f'{table.name}: {len(bones)} bones')
+        return {'FINISHED'}
+
+
+def _below(path, folder):
+    """``path`` below its last folder named ``folder``, with ``/`` separators; ``None`` when it is
+    not inside one or is that folder."""
+    parts = Path(path).parts
+    index = next((i for i in reversed(range(len(parts))) if parts[i].casefold() == folder), None)
+    if index is None:
+        return None
+    return '/'.join(parts[index + 1:]) or None
+
+
+def _existing(path):
+    """``path``, or its nearest folder that exists (the browser can't open a missing one)."""
+    return next((folder for folder in (path, *path.parents) if folder.is_dir()), path)
+
+
+class SCB_OT_PickModelPath(bpy.types.Operator):
+    """Pick the .mdl in a models folder (a new name is fine); the path from models/ on is kept"""
+    bl_idname = 'sio_character.pick_model_path'
+    bl_label = 'Use as Model Path'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    filepath: bpy.props.StringProperty(subtype='FILE_PATH', options={'SKIP_SAVE'})
+    filter_glob: bpy.props.StringProperty(default='*.mdl', options={'HIDDEN'})
+
+    def invoke(self, context, _event):
+        settings = context.scene.sio_character
+        if settings.game_root:
+            target = Path(bpy.path.abspath(settings.game_root), settings.model_path)
+            self.filepath = str(_existing(target.parent) / target.name)
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        below = None if self.filepath.endswith(('/', '\\')) else _below(self.filepath, 'models')
+        if below is None:
+            self.report({'ERROR'}, 'Pick or name a .mdl inside a models folder')
+            return {'CANCELLED'}
+        context.scene.sio_character.model_path = f'models/{below}'
+        return {'FINISHED'}
+
+
+class SCB_OT_PickMaterialDir(bpy.types.Operator):
+    """Pick a folder inside a materials folder (it may be new); the path below materials/ is kept"""
+    bl_idname = 'sio_character.pick_material_dir'
+    bl_label = 'Use as Material Folder'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    directory: bpy.props.StringProperty(subtype='DIR_PATH', options={'SKIP_SAVE'})
+    filter_folder: bpy.props.BoolProperty(default=True, options={'HIDDEN'})
+
+    def invoke(self, context, _event):
+        settings = context.scene.sio_character
+        if settings.game_root:
+            self.directory = str(_existing(Path(bpy.path.abspath(settings.game_root), 'materials',
+                                                settings.material_dir)))
+        context.window_manager.fileselect_add(self)
+        return {'RUNNING_MODAL'}
+
+    def execute(self, context):
+        below = _below(self.directory, 'materials')
+        if below is None:
+            self.report({'ERROR'}, 'Pick a folder inside a materials folder')
+            return {'CANCELLED'}
+        context.scene.sio_character.material_dir = below
         return {'FINISHED'}
 
 
@@ -655,8 +729,7 @@ def _draw_phong(layout, row, greyed):
         panel.active = row.use_ambient_occlusion
         col = _split(panel)
         col.prop(row, 'ambient_occlusion', slider=True)
-        if ao_tint_supported():
-            col.prop(row, 'ambient_occlusion_tint')
+        col.prop(row, 'ambient_occlusion_tint')
     lightwarp = row.phong and 'use_lightwarp' not in greyed
     header, panel = body.panel(f'sio_lightwarp_{row.mat.name}', default_closed=row.lightwarp is None)
     header.active = lightwarp
@@ -998,18 +1071,45 @@ def _draw_eye_material(layout, settings, row, custom, greyed):
     _draw_node_state(layout, row, custom)
 
 
+class SCB_UL_flexes(bpy.types.UIList):
+    """SFM sliders: name, the slider (a stereo one split in Left and Right), export checkbox."""
+
+    def draw_item(self, context, layout, data, item, icon, active_data, active_property, index=0, flt_flag=0):
+        line = layout.row(align=True)
+        split = line.split(factor=0.45, align=True)
+        split.label(text=item.name, icon='SHAPEKEY_DATA')
+        sliders = split.row(align=True)
+        sliders.active = not item.mute
+        if item.stereo:
+            sliders.prop(item, 'left', text='L', slider=True)
+            sliders.prop(item, 'right', text='R', slider=True)
+        else:
+            sliders.prop(item, 'value', text='', slider=True)
+        line.separator(factor=0.5)
+        # As Blender's shape key list: an icon toggle sits flush with the row's right edge.
+        line.prop(item, 'mute', text='', emboss=False, icon='CHECKBOX_DEHLT' if item.mute else 'CHECKBOX_HLT')
+
+
 class SCB_PT_flexes(_Panel, bpy.types.Panel):
-    """Flex counts and what Build will mute or rename."""
+    """Flex counts, the SFM sliders (try them, leave them out), and what Build will mute or rename."""
     bl_label = 'Flexes'
 
     def draw(self, context):
         layout = self.layout
         settings = context.scene.sio_character
         try:
-            plan = plan_flex(mesh_shapes(settings.meshes))
+            unmuted = plan_flex(mesh_shapes(settings.meshes))
+            plan = scene_flex_plan(settings)
         except PlanError as exc:
             layout.label(text=str(exc), icon='ERROR')
             return
+        layout.template_list('SCB_UL_flexes', '', settings, 'flexes', settings, 'flex_index', rows=5)
+        if 0 <= settings.flex_index < len(settings.flexes):
+            row = settings.flexes[settings.flex_index]
+            meshes, correctives = row_info(settings, row, unmuted)
+            layout.label(text='On: ' + (', '.join(meshes) or 'no exported mesh'), icon='INFO')
+            self._list(layout, 'Correctives it drives' + (' (left out with it):' if row.mute else ':'),
+                       correctives)
         total = flex_controller_count(settings, plan)
         eyes = total - plan.mdl_count
         layout.label(text=f'{plan.slider_count} sliders, {total} flex controllers (stereo counts '
@@ -1019,7 +1119,7 @@ class SCB_PT_flexes(_Panel, bpy.types.Panel):
             box.alert = True
             box.label(text=f'Over {HLMV_FLEX_CONTROLLER_LIMIT}: SFM\'s studiomdl '
                            'fails to compile', icon='ERROR')
-            box.label(text=f'Mute shape keys to remove {total - HLMV_FLEX_CONTROLLER_LIMIT} '
+            box.label(text=f'Untick flexes above to remove {total - HLMV_FLEX_CONTROLLER_LIMIT} '
                            'controllers (stereo counts as 2)')
         mutes = Counter(shape for _, shape in plan.to_mute)
         self._list(layout, 'Will be muted (muted elsewhere or a divider):',
@@ -1063,7 +1163,7 @@ class SCB_PT_procedural(_Panel, bpy.types.Panel):
         col.operator(edit, text='', icon='REMOVE').action = 'REMOVE'
         col.separator()
         col.operator('sio_character.helper_trigger', text='', icon='REC').action = 'RECORD'
-        col.operator('sio_character.import_vrd', text='', icon='IMPORT')
+        col.operator('sio_character.import_vrd', text='', icon='FILEBROWSER')
         col.operator('sio_character.auto_helpers', text='', icon='AUTO')
         row = active_helper(settings)
         if row is None:
@@ -1143,6 +1243,7 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         col.operator('sio_character.jiggle_edit', text='', icon='ADD').action = 'ADD'
         col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
         col.separator()
+        col.operator('sio_character.jiggle_auto', text='', icon='AUTO')
         col.prop(settings, 'jiggle_mirror', text='', toggle=True, icon='MOD_MIRROR')
         if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
             return
@@ -1244,6 +1345,41 @@ class SCB_OT_JiggleEdit(bpy.types.Operator):
             self.report({'ERROR'}, 'Select a jiggle chain')
             return {'CANCELLED'}
         sync.mark(context.scene)
+        return {'FINISHED'}
+
+
+class SCB_OT_JiggleAuto(bpy.types.Operator):
+    """Add a chain with its preset for every bone named like hair, tail, ears, breasts, butt or
+    cloth that starts one; bones already in a chain are left alone"""
+    bl_idname = 'sio_character.jiggle_auto'
+    bl_label = 'Auto Jiggle Chains'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.sio_character.rig is not None
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        rig, chains = settings.rig, settings.jiggle_chains
+        taken = set()
+        for row in chains:
+            if rig.data.bones.get(row.start_bone) is not None:
+                taken.update(chain_bones(rig, row.start_bone)[0])
+        found = auto_chains(rig, taken)
+        if not found:
+            self.report({'INFO'}, 'No new chains: every bone named for a preset is in a chain already')
+            return {'CANCELLED'}
+        with no_mirroring():  # both sides are found by name
+            for start, key in found:
+                row = chains.add()
+                row.uid, row.start_bone = new_uid(), start
+                apply_preset(row, key)
+        settings.jiggle_index = len(chains) - len(found)
+        sync.mark(context.scene)
+        counts = Counter(JIGGLE_PRESET_DATA[key][0] for _, key in found)
+        self.report({'INFO'}, f'{len(found)} chains added: '
+                              + ', '.join(f'{count} {label}' for label, count in counts.items()))
         return {'FINISHED'}
 
 
@@ -1404,7 +1540,7 @@ class SCB_PT_build(_Panel, bpy.types.Panel):
             layout.label(text='Enable the SourceIO add-on first', icon='ERROR')
             return
         if not sourceio_current():
-            layout.label(text='Update SourceIO (needs jiggle bones along the bone)', icon='ERROR')
+            layout.label(text='Update SourceIO (needs the ambient occlusion tint)', icon='ERROR')
             return
         layout.operator('sio_character.build', icon='NODETREE')
         text, icon = build_note(settings)
@@ -1490,7 +1626,8 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
         window, area = _show_tree(context, settings.tree)
         region = next(r for r in area.regions if r.type == 'WINDOW')
         operator = getattr(bpy.ops.sourceio, _SOURCEIO_ACTIONS[self.action])
-        with context.temp_override(window=window, area=area, region=region):
+        # Panel-muted flexes: muted on the meshes for the run, or SourceIO gives them automatic controllers.
+        with muted_for_run(settings), context.temp_override(window=window, area=area, region=region):
             result = operator(output_node=OUTPUT_NODE_NAME)
             if result == {'FINISHED'} and self.action == 'COMPILE' and settings.package_to_content:
                 result = self._package(settings, output)
@@ -1500,7 +1637,7 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
         """Fill sourcefiles/<model name>/ with the QC route's sources (QC, DMX meshes), then copy
         the compiled model into the content root."""
         try:
-            count = flex_controller_count(settings, plan_flex(mesh_shapes(settings.meshes)))
+            count = flex_controller_count(settings, scene_flex_plan(settings))
         except PlanError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
@@ -1511,15 +1648,21 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
         plan = sourceio_module('source1.export_graph.plan')
         flag_flex_limit(plan.source_qc_path(plan.root(output.content_root, 'content root'),
                                             output.model_path), count)
-        return bpy.ops.sourceio.package_model(output_node=OUTPUT_NODE_NAME,
-                                              directory=settings.content_root)
+        result = bpy.ops.sourceio.package_model(output_node=OUTPUT_NODE_NAME, directory=settings.content_root)
+        if result == {'FINISHED'} and settings.sfm_rig:
+            try:
+                package_rig_script(output)
+            except FileNotFoundError as exc:
+                self.report({'WARNING'}, str(exc))
+        return result
 
 
-classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers,
+classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, SCB_UL_helpers, SCB_UL_flexes,
            SCB_UL_triggers, SCB_UL_jiggle_chains, SCB_OT_BodygroupEdit, SCB_PT_setup, SCB_OT_AutoBoneTable,
-           SCB_OT_ImportQci, SCB_PT_meshes, SCB_PT_bodygroups, SCB_PT_materials, SCB_PT_eyes,
+           SCB_OT_ImportQci, SCB_OT_PickModelPath, SCB_OT_PickMaterialDir, SCB_PT_meshes, SCB_PT_bodygroups,
+           SCB_PT_materials, SCB_PT_eyes,
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_jiggle, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
            SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset, SCB_OT_ResetNodeOverride,
-           SCB_OT_JiggleEdit, SCB_OT_JigglePreset, SCB_OT_JigglePresetReset, SCB_OT_JiggleCopy, SCB_OT_JigglePaste,
-           SCB_OT_JiggleReset)
+           SCB_OT_JiggleEdit, SCB_OT_JiggleAuto, SCB_OT_JigglePreset, SCB_OT_JigglePresetReset, SCB_OT_JiggleCopy,
+           SCB_OT_JigglePaste, SCB_OT_JiggleReset)

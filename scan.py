@@ -28,18 +28,12 @@ def _armature_of(obj):
 
 
 def detect_rig(scene):
-    """``rig_deform`` when the scene has that armature, else the armature the most meshes
-    of ``scene`` use (as their parent or in an Armature modifier), or ``None``."""
-    preferred = scene.objects.get('rig_deform')
-    if preferred is not None and preferred.type == 'ARMATURE':
-        return preferred
+    """The armature in the most meshes' Armature modifiers of ``scene``, or ``None``."""
     counts = Counter()
     for obj in scene.objects:
         if obj.type != 'MESH':
             continue
         rigs = {m.object for m in obj.modifiers if m.type == 'ARMATURE' and m.object is not None}
-        if obj.parent is not None and obj.parent.type == 'ARMATURE':
-            rigs.add(obj.parent)
         counts.update(rig for rig in rigs if rig.type == 'ARMATURE')
     return counts.most_common(1)[0][0] if counts else None
 
@@ -431,6 +425,8 @@ def scan_scene(scene):
     for row in settings.materials:
         if not row.phong_initialized:  # new rows, and rows from before these values existed
             init_phong(row)
+    from .flex_rows import refresh  # it imports this module
+    refresh(settings)
 
 
 def _remove_meshes(settings, indices):

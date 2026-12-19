@@ -112,10 +112,8 @@ def _ao_inverse(row, nodes):
         return {}
     if vmt.ambient_occlusion <= 0.0:
         return {'use_ambient_occlusion': False}
-    values = {'use_ambient_occlusion': True, 'ambient_occlusion': vmt.ambient_occlusion}
-    if 'ambient_occlusion_tint' in vmt.bl_rna.properties:
-        values['ambient_occlusion_tint'] = tuple(vmt.ambient_occlusion_tint)
-    return values
+    return {'use_ambient_occlusion': True, 'ambient_occlusion': vmt.ambient_occlusion,
+            'ambient_occlusion_tint': tuple(vmt.ambient_occlusion_tint)}
 
 
 def _base_color_forward(row, nodes):

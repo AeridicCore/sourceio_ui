@@ -23,6 +23,7 @@ from bpy.app.handlers import persistent
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Euler, Matrix
 
+from .flex_rows import refresh_if_changed
 from .jiggle import chain_bones
 from .scan import drop_deleted
 from .sourceio_api import sourceio_module
@@ -443,7 +444,7 @@ def sync_active_rows(scene):
 
 @persistent
 def _on_update(scene, *_):
-    if not (sync_active_rows(scene) | update_previews(scene) | drop_deleted(scene)):
+    if not (sync_active_rows(scene) | update_previews(scene) | drop_deleted(scene) | refresh_if_changed(scene)):
         return
     for window in getattr(bpy.context.window_manager, 'windows', ()):
         for area in window.screen.areas:

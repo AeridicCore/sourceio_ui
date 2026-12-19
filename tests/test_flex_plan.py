@@ -97,6 +97,34 @@ class FlexPlanTest(unittest.TestCase):
         self.assertEqual(plan.rules, (ShapeRule('head', 'Key 1', 'Key_1'),))
         self.assertIn(('Key 1', 'Key_1'), plan.renamed)
 
+    def test_panel_mute_drops_mono_controller_and_its_correctives(self):
+        # Correctives of a muted part are left out, not turned into sliders of their own.
+        head = m('head', 'Smile.L', 'Smile.R', 'JawOpen', 'Smile.L_JawOpen', 'Smile.R_JawOpen')
+        plan = plan_flex([head], frozenset({'JawOpen'}))
+        self.assertEqual(plan.controllers, (Controller('Smile', True),))
+        self.assertEqual(plan.rules, (StereoRule('head', 'Smile.L', 'Smile.R', 'Smile'),))
+        self.assertEqual(plan.run_mutes, (('head', 'JawOpen'), ('head', 'Smile.L_JawOpen'),
+                                          ('head', 'Smile.R_JawOpen')))
+        self.assertEqual(plan.to_mute, ())
+
+    def test_panel_mute_drops_stereo_pair(self):
+        head = m('head', 'Smile.L', 'Smile.R', 'JawOpen', 'Smile.L_JawOpen', 'Smile.R_JawOpen')
+        plan = plan_flex([head, m('patch', 'Smile.L')], frozenset({'Smile'}))
+        self.assertEqual(plan.controllers, (Controller('JawOpen', False),))
+        self.assertEqual(set(plan.run_mutes), {('head', 'Smile.L'), ('head', 'Smile.R'), ('head', 'Smile.L_JawOpen'),
+                                               ('head', 'Smile.R_JawOpen'), ('patch', 'Smile.L')})
+
+    def test_panel_mute_leaves_mesh_mutes_alone(self):
+        plan = plan_flex([m('body', 'BodyCurvy', 'Belly', muted={'Belly'}), m('shirt', 'BodyCurvy', 'Belly')],
+                         frozenset({'BodyCurvy'}))
+        self.assertEqual((plan.controllers, plan.rules), ((), ()))
+        self.assertEqual(plan.run_mutes, (('body', 'BodyCurvy'), ('shirt', 'BodyCurvy')))
+        self.assertEqual(plan.to_mute, (('shirt', 'Belly'),))
+
+    def test_sources_name_the_keys_behind_controllers(self):
+        plan = plan_flex([m('head', 'Key 1', 'Wide Smile.L', 'Wide Smile.R')])
+        self.assertEqual(plan.sources, (('Key_1', 'Key 1'), ('Wide_Smile', 'Wide Smile')))
+
     def test_stereo_mono_conflict(self):
         with self.assertRaises(PlanError):
             plan_flex([m('a', 'X'), m('b', 'X.L', 'X.R')])
