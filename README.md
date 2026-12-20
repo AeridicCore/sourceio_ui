@@ -304,8 +304,7 @@ replaces them.
 
 ## For developers
 
-Tests, full rules and design notes: [How it works](docs/how-it-works.md#development)
-and `docs/superpowers/`.
+Tests and the full rules: [How it works](docs/how-it-works.md#development).
 
 ## License
 

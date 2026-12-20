@@ -2,8 +2,7 @@
 
 Source's ``Eyes`` shader projects ``$iris`` flat along the eye's forward
 axis. For SourceIO's DMX the compiled eyeball's forward is Blender -Y and up
-is Blender +Z (checked on a compiled model). See
-``docs/superpowers/specs/2026-11-27-eyes-design.md``.
+is Blender +Z (checked on a compiled model).
 """
 
 import os
