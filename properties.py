@@ -606,7 +606,7 @@ class SCB_Settings(bpy.types.PropertyGroup):
     sfm_rig: BoolProperty(
         name='Create IK Rig Script',
         description="Build an SFM IK rig script named after the .mdl (<mdl name>_rig), with "
-                    "its bones found by SourceIO's Detect bones")
+                    "its bones found by SourceIO's Detect bones. Needs a Rig")
     compiler: EnumProperty(name='Compiler', items=_COMPILERS, default='DIRECT')
     compiler_command: StringProperty(
         name='Compiler Command',

@@ -916,13 +916,12 @@ def sfm_rig_name(model_path):
 
 
 def _plan_sfm_rig(settings):
-    """Script name of the SFM IK rig, or ``None`` when it is off; raises :class:`PlanError` when
-    SourceIO's bone detection finds no pelvis, which every SFM IK rig needs."""
-    if not settings.sfm_rig:
-        return None
+    """Script name of the SFM IK rig, or ``None`` when it is off or there is no rig (the option is
+    greyed out then); raises :class:`PlanError` when SourceIO's bone detection finds no pelvis,
+    which every SFM IK rig needs."""
     rig = settings.rig
-    if rig is None:
-        raise PlanError('The SFM IK rig needs the rig; pick it in Model Setup')
+    if not settings.sfm_rig or rig is None:
+        return None
     detect = sourceio_module('source1.model_export.sfm_rig').detect_biped
     if not detect({bone.name: bone.parent.name if bone.parent else None for bone in rig.data.bones})['pelvis']:
         raise PlanError(f'SFM IK rig: no pelvis found in {rig.name} (the common parent of the thighs, '

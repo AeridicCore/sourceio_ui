@@ -34,6 +34,43 @@ def nodes_of(tree, bl_idname):
     return [n for n in tree.nodes if n.bl_idname == bl_idname]
 
 
+class StaticPropTest(unittest.TestCase):
+    """A prop with no armature: Scan takes every mesh as $model and it compiles without a rig."""
+
+    def setUp(self):
+        bpy.ops.wm.read_homefile(use_empty=True)
+        self.crate = fixtures.add_mesh('crate', None, [fixtures.color_material('wood', (0.5, 0.3, 0.1, 1.0))])
+        self.lid = fixtures.add_mesh('lid', None, [fixtures.color_material('metal', (0.6, 0.6, 0.6, 1.0))])
+        self.scene = bpy.context.scene
+        settings = self.settings = self.scene.sio_character
+        settings.model_path = 'models/test/crate.mdl'
+        settings.material_dir = 'models/test'
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / 'game').mkdir()
+        (root / 'game' / 'gameinfo.txt').write_text(  # studiomdl reads it
+            '"GameInfo"\n{\n game "test"\n FileSystem\n {\n  SteamAppId 1840\n'
+            '  SearchPaths\n  {\n   Game |gameinfo_path|.\n  }\n }\n}\n')
+        settings.content_root = str(root / 'content')
+        settings.game_root = str(root / 'game')
+        scan_scene(self.scene)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_scan_takes_every_mesh_as_a_model(self):
+        self.assertIsNone(self.settings.rig)
+        self.assertEqual({(row.obj, row.role) for row in self.settings.meshes},
+                         {(self.crate, 'MODEL'), (self.lid, 'MODEL')})
+
+    def test_compiles_without_a_rig_and_ignores_the_ik_rig_script(self):
+        self.settings.sfm_rig = True
+        output = build_tree(self.scene).nodes[OUTPUT_NODE_NAME]
+        self.assertFalse(output.inputs['SFM rig'].links)
+        compile_plan(plan_model(output))
+        self.assertTrue((Path(self.settings.game_root) / 'models' / 'test' / 'crate.mdl').is_file())
+
+
 class BuildTest(unittest.TestCase):
     def setUp(self):
         self.s = fixtures.make_scene()

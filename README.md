@@ -1,6 +1,6 @@
 # SourceIO UI
 
-Export a rigged Blender character to **Source Filmmaker** in a few clicks:
+Export a rigged Blender character, or a static prop, to **Source Filmmaker** in a few clicks:
 model, materials, bodygroups, eyes, facial flexes, twist helpers and jiggle
 bones. You never write a QC file or run a command line:
 [SourceIO](https://github.com/REDxEYE/SourceIO) writes and compiles
@@ -19,7 +19,8 @@ Every rule in detail: [How it works](docs/how-it-works.md).
 
 - **Blender 5.2** or newer.
 - **SourceIO** (below). The **Build** panel tells you if it's missing or too old.
-- A character whose meshes are attached to an **armature** (rig).
+- A character whose meshes are attached to an **armature** (rig), or a static
+  prop with no armature at all.
 
 ## Install
 
@@ -59,7 +60,7 @@ Where the model goes and how it's compiled.
 
 | Setting | What it does |
 |---|---|
-| **Rig** | Your character's armature. If it's empty, Scan Scene fills in the armature most meshes' Armature modifiers use. |
+| **Rig** | Your character's armature. If it's empty, Scan Scene fills in the armature most meshes' Armature modifiers use. No armature in the scene: the model is a static prop. |
 | **Bone Renames** | Optional new bone names for SFM, like `bip_` names. **A** fills in SFM's `bip_` names for the bones it recognizes (`DEF-forearm.L` → `bip_lowerArm_L`); the folder button reads the `$RenameBone` lines of a `.qci` file. |
 | **Game Root** | Your SFM mod folder, usually `…\SourceFilmmaker\game\usermod\`. Also fills Content Root. |
 | **Content Root** | Where the source files go, usually `…\SourceFilmmaker\content\usermod\`. |
@@ -69,8 +70,8 @@ Where the model goes and how it's compiled.
 | **Compiler** | Leave it on **Direct Export**: no QC needed and no 128-slider limit. The others use Valve's studiomdl. |
 | **Keep Existing VMTs** | Don't overwrite `.vmt` files you edited by hand. |
 | **Package to Content Root** | After each compile, copy the model with its materials and source files (and the IK rig script, if made) into Content Root, ready to share. |
-| **Create IK Rig Script** | Also makes an SFM rig script for IK (in SFM: right-click the animation set › *Rig* › `<model name>_rig`). |
-| **Scan Scene** | Finds your character's meshes and materials. |
+| **Create IK Rig Script** | Also makes an SFM rig script for IK (in SFM: right-click the animation set › *Rig* › `<model name>_rig`). Greyed out and skipped without a Rig. |
+| **Scan Scene** | Finds your character's meshes and materials. Without a Rig it takes every mesh in the scene, each as a `$model`. |
 
 ### Models
 

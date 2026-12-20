@@ -283,9 +283,10 @@ def needs_bake(material):
             or any(trace_scalar(material, name)[3] for name in ('Roughness', 'Metallic')))
 
 
-def _default_roles(objects):
+def _default_roles(objects, static=False):
     """MODEL for the body with most shape keys and any head; EYE for meshes made
-    only of eye materials; SKIP for other meshes with eye materials (merged eyes)."""
+    only of eye materials; SKIP for other meshes with eye materials (merged eyes).
+    ``static`` (no rig, a prop): every mesh is MODEL."""
     def keys(obj):
         return len(obj.data.shape_keys.key_blocks) if obj.data.shape_keys else 0
 
@@ -294,7 +295,9 @@ def _default_roles(objects):
     roles = {}
     for obj in objects:
         eyes = [_is_eye(slot.material) for slot in obj.material_slots if slot.material]
-        if eyes and all(eyes):
+        if static:
+            roles[obj] = 'MODEL'
+        elif eyes and all(eyes):
             roles[obj] = 'EYE'
         elif any(eyes):
             roles[obj] = 'SKIP'
@@ -382,8 +385,9 @@ def scan_scene(scene):
     if settings.rig is None:
         settings.rig = detect_rig(scene)
     rig = settings.rig
+    # No rig: a static prop, every mesh in the scene.
     objects = [obj for obj in scene.objects
-               if obj.type == 'MESH' and rig is not None and _armature_of(obj) == rig]
+               if obj.type == 'MESH' and (rig is None or _armature_of(obj) == rig)]
 
     _remove_meshes(settings, [i for i, row in enumerate(settings.meshes) if row.obj not in objects])
 
@@ -396,7 +400,7 @@ def scan_scene(scene):
             join_bodygroup(settings, row)
 
     known = {row.obj for row in settings.meshes}
-    roles = _default_roles(objects)
+    roles = _default_roles(objects, static=rig is None)
     for obj in objects:
         if obj not in known:
             row = settings.meshes.add()
@@ -474,7 +478,8 @@ def mesh_shapes(rows):
 
 
 class SCB_OT_Scan(bpy.types.Operator):
-    """Find the character's meshes and materials (keeps your edits)"""
+    """Find the model's meshes and materials (keeps your edits): the meshes on the rig, or every mesh
+    when there is no rig (a static prop)"""
     bl_idname = 'sio_character.scan'
     bl_label = 'Scan Scene'
     bl_options = {'REGISTER', 'UNDO'}
@@ -482,11 +487,11 @@ class SCB_OT_Scan(bpy.types.Operator):
     def execute(self, context):
         scan_scene(context.scene)
         settings = context.scene.sio_character
-        if settings.rig is None:
-            self.report({'WARNING'}, 'No armature-deformed meshes found')
+        if not settings.meshes:
+            self.report({'WARNING'}, 'No meshes found')
         else:
-            self.report({'INFO'}, f'{len(settings.meshes)} meshes, '
-                                  f'{len(settings.materials)} materials')
+            self.report({'INFO'}, f'{len(settings.meshes)} meshes, {len(settings.materials)} materials'
+                                  + ('' if settings.rig else ' (no rig: static prop)'))
         return {'FINISHED'}
 
 

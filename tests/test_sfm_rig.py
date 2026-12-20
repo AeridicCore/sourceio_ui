@@ -74,6 +74,11 @@ class SfmRigTest(unittest.TestCase):
         settings.sfm_rig = False
         self.assertIsNone(package_rig_script(build_tree(scene).nodes[OUTPUT_NODE_NAME]))
 
+    def test_no_rig_builds_without_the_ik_rig(self):
+        scene, settings = self.scene()
+        settings.rig = None
+        self.assertFalse(build_tree(scene).nodes[OUTPUT_NODE_NAME].inputs['SFM rig'].links)
+
     def test_rig_name_keeps_only_letters_digits_and_underscores(self):
         self.assertEqual(sfm_rig_name('models/reVAmped v5/Loona-SFM v2.mdl'), 'Loona_SFM_v2_rig')
         self.assertEqual(sfm_rig_name('models\\chars\\character.mdl'), 'character_rig')

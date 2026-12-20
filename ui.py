@@ -297,8 +297,11 @@ class SCB_PT_setup(_Panel, bpy.types.Panel):
             layout.prop(settings, 'compiler_command')
         elif settings.compiler == 'STUDIOMDL':
             layout.prop(settings, 'bst_engine_root')
-        for name in ('keep_vmts', 'package_to_content', 'sfm_rig'):
+        for name in ('keep_vmts', 'package_to_content'):
             layout.prop(settings, name)
+        row = layout.row()
+        row.enabled = settings.rig is not None  # Build ignores it without a rig
+        row.prop(settings, 'sfm_rig')
         layout.operator('sio_character.scan', icon='VIEWZOOM')
 
 
