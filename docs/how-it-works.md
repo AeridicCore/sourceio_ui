@@ -8,7 +8,7 @@ The full rules behind every panel, for when the [README](../README.md) is not en
 
 | Setting | Meaning |
 |---|---|
-| Rig | The armature. Scan fills it when empty with the armature in the most meshes' Armature modifiers (parenting doesn't count). A rig already in the field is kept. |
+| Rig | The armature. Scan fills it when empty with the armature in the most meshes' Armature modifiers (parenting doesn't count). A rig already in the field is kept. Still empty (no armature in any modifier): a static prop, see Models. |
 | Bone Renames | Optional Text of `Blender name = exported name` lines (SourceIO's bone rename table). |
 | Game Root | Game folder (with `gameinfo.txt`) that receives the materials and the compiled model. Picking `…/SourceFilmmaker/game/usermod` sets Content Root to `…/SourceFilmmaker/content/usermod` and creates that folder if it's missing. |
 | Content Root | Folder that receives the compile sources in `sourcefiles/<model name>/` (QC, meshes, VRD, SourceIO's export cache; *Direct Export* writes only the cache and VRD unless *Package to Content Root* is on), and the packaged model. |
@@ -18,7 +18,7 @@ The full rules behind every panel, for when the [README](../README.md) is not en
 | Compiler | *Direct Export* (default; in memory, no QC files), *Built-in studiomdl* (SourceIO's), *Blender Source Tools* (folder containing `studiomdl.exe`), or *Custom Command*. |
 | Keep Existing VMTs | SourceIO's *Keep existing VMTs* on the output node: VMTs already in the game folder are not written over; VTFs are, and missing VMTs are created. |
 | Package to Content Root | After a successful **Compile**, SourceIO's *Package* copies the `.mdl` with its sidecars and the VMTs and VTFs it uses into the content root, in the game layout (`models/…`, `materials/…`). With *Direct Export*, SourceIO's *Export* also writes the QC and DMX meshes into `sourcefiles/<model name>/`, so the model can be compiled from them. With *Create IK Rig Script* on, the rig script is copied too, from the game root's `scripts/sfm/animset/<name>.py` to the same place under the content root. Over 128 flex controllers, the QC's first line is a warning comment: stock studiomdl can't compile it; use [REDxEYE's studiomdl_v2](https://github.com/REDxEYE/studiomdl_v2). |
-| Create IK Rig Script | Also write an SFM rig script named `<mdl name>_rig` (characters other than letters, digits and `_` become `_`). Build adds SourceIO's *SFM IK rig* node with *Detect bones* applied: pelvis, chest, head and an IK chain per arm and leg found in the rig. Build refuses when no pelvis is found. In SFM: right-click the model's animation set, *Rig* › `<mdl name>_rig`. |
+| Create IK Rig Script | Also write an SFM rig script named `<mdl name>_rig` (characters other than letters, digits and `_` become `_`). Build adds SourceIO's *SFM IK rig* node with *Detect bones* applied: pelvis, chest, head and an IK chain per arm and leg found in the rig. Build refuses when no pelvis is found. Greyed out without a Rig, and Build leaves it out then. In SFM: right-click the model's animation set, *Rig* › `<mdl name>_rig`. |
 
 A custom command takes `{game}` and `{qc}`, for example:
 
@@ -69,6 +69,17 @@ into `_`.
 
 SFM also lists every `$model` (and each eye) as a bodygroup with one choice:
 studiomdl makes each `$model` a bodypart.
+
+Without a Rig (a static prop), Scan takes every mesh in the scene, each as a
+`$model`, and the model compiles with one `root` bone (SourceIO's).
+
+A ⚠ on a row: Scan found vertices with no weight above 0 in a vertex group
+named after a bone of the rig, which SourceIO's export refuses (a mesh parented
+to a bone of the rig needs none). *Fix Missing Weights* (selected row, not in
+Edit Mode) gives each of those vertices its two nearest bones in the rest
+pose, measured to the bone segment in world space, blended by inverse
+distance. Only bones the mesh already has weights for count; a mesh with none
+uses every deform bone. The count refreshes on Scan and after the fix.
 
 #### Bodygroups
 
