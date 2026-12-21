@@ -232,7 +232,8 @@ own.
 | Setting | What it does |
 |---|---|
 | **Simulate** | Runs SFM's jiggle code on the rig in Blender. Off puts the bones back. |
-| **Auto-Mirror** | Changes to a `.L` / `.R` chain are copied to the other side. |
+| **Auto-Mirror** | Changes to a `.L` / `.R` chain are copied to the other side; removing one removes the other side too. |
+| Folder button (under Auto-Mirror) | Reads the jiggle bones of a `.qc` or `.qci` (through **Bone Renames**) into chains; a chain with the same first bone is replaced. |
 | Copy / Paste / Reset | Copy values between chains (in Pose Mode Paste reaches every chain with a selected bone); Reset goes back to the preset. |
 | **Spring** / **Swing** / **Off** | Spring: swings and springs back. Swing: the tip stays put and the bone turns toward it, held only by its limits. Off: only Bounce moves it. |
 | **Bounce** | The chain's root bounces on a spring (breasts, bellies). |

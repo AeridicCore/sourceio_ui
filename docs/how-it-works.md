@@ -611,10 +611,23 @@ Bounce, a bone in two chains, or a bone that is also a Procedural Bones helper.
 **Auto-Mirror** (`jiggle.mirror_chain`, on by default): an edit to a chain row whose
 start bone has an opposite (`bpy.utils.flip_name`: `.L`/`.R`, `Left`/`Right`, …)
 copies every value onto the opposite start bone's row, adding that row when
-there's none (+ adds both). As for the helper bones, the rig is taken as
+there's none (+ adds both; − removes both). As for the helper bones, the rig is taken as
 symmetric across X: the opposite bone's frame is mirrored with its X axis
 flipped, so the Around Z limit and the bounce X Range turn over (`(min, max)` →
 `(−max, −min)`), and the rest is copied unchanged.
+
+**Import from .qc** (folder button, `sio_character.import_jiggle_qc`, `jiggle.import_qc`)
+reads the `$jigglebone` blocks of a `.qc`/`.qci` (comments and other commands
+skipped; `is_boing` isn't read). Exported names go back to Blender names through
+the bone rename table; a name not in it is taken as a Blender name, and names not in
+the rig are listed as skipped. A chain starts at each jiggle bone whose parent
+isn't a jiggle bone it continues (the parent's only child). The values are
+`jiggle.chain_recipes` reversed: they come from the start bone's block (Motion
+from its sections, Bounce from `has_base_spring`, the Around Z / Around X limits
+and the Z Range turned back), Looser Tip from the stiffness of the chain's last
+jiggle bone; values a block leaves out are studiomdl's defaults. Values are read
+as Build writes them (along the bone, Source units). A row with the same start
+bone is replaced in place (its other values reset); Auto-Mirror doesn't run.
 
 **Simulate** (`jiggle_sim.py`) runs SourceIO's native jiggle bone solver
 (`pylib.studiomdl.JiggleSimulation`) on the rig's pose bones from a 60 Hz timer,

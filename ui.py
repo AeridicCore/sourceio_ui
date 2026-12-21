@@ -18,10 +18,10 @@ from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
 from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, PlanError, plan_flex
 from .flex_rows import muted_for_run, row_info, scene_flex_plan
-from .jiggle import auto_chains, chain_bones, chain_problem, mirror_chain, new_uid, no_mirroring
+from .jiggle import auto_chains, chain_bones, chain_problem, import_qc, mirror_chain, new_uid, no_mirroring
 from .jiggle_presets import ITEMS as JIGGLE_PRESETS, PRESETS as JIGGLE_PRESET_DATA, apply_preset, chain_values
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
-from .procedural import active_helper, posed_by_hand, preview_shares, trigger_shares, vrd_line
+from .procedural import active_helper, bone_names, posed_by_hand, preview_shares, trigger_shares, vrd_line
 from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
                    remove_bodygroup, trace_scalar, split_into_own_bodygroup, unique_bodygroup_name)
 from .stale import changed_parts
@@ -1256,8 +1256,9 @@ class SCB_PT_jiggle(_RigPanel, bpy.types.Panel):
         col.operator('sio_character.jiggle_edit', text='', icon='ADD').action = 'ADD'
         col.operator('sio_character.jiggle_edit', text='', icon='REMOVE').action = 'REMOVE'
         col.separator()
-        col.operator('sio_character.jiggle_auto', text='', icon='AUTO')
         col.prop(settings, 'jiggle_mirror', text='', toggle=True, icon='MOD_MIRROR')
+        col.operator('sio_character.import_jiggle_qc', text='', icon='FILEBROWSER')
+        col.operator('sio_character.jiggle_auto', text='', icon='AUTO')
         if not 0 <= settings.jiggle_index < len(settings.jiggle_chains):
             return
         row = settings.jiggle_chains[settings.jiggle_index]
@@ -1328,7 +1329,7 @@ class SCB_OT_JiggleEdit(bpy.types.Operator):
     action: bpy.props.EnumProperty(items=(
         ('ADD', 'Add', 'Add a Hair chain starting at the active bone of the rig (Pose or Edit Mode), and '
                        'its opposite side with Auto-Mirror on'),
-        ('REMOVE', 'Remove', 'Remove the selected chain'),
+        ('REMOVE', 'Remove', 'Remove the selected chain, and its opposite side with Auto-Mirror on'),
     ))
 
     @classmethod
@@ -1352,12 +1353,44 @@ class SCB_OT_JiggleEdit(bpy.types.Operator):
             if settings.jiggle_mirror:
                 mirror_chain(settings, chains[index])
         elif 0 <= settings.jiggle_index < len(chains):
-            chains.remove(settings.jiggle_index)
-            settings.jiggle_index = max(0, min(settings.jiggle_index, len(chains) - 1))
+            start = chains[settings.jiggle_index].start_bone
+            opposite = bpy.utils.flip_name(start) if settings.jiggle_mirror and start else start
+            gone = sorted({settings.jiggle_index} | {index for index, row in enumerate(chains)
+                                                     if opposite != start and row.start_bone == opposite})
+            for index in reversed(gone):
+                chains.remove(index)
+            kept = settings.jiggle_index - sum(index < settings.jiggle_index for index in gone)
+            settings.jiggle_index = max(0, min(kept, len(chains) - 1))
         else:
             self.report({'ERROR'}, 'Select a jiggle chain')
             return {'CANCELLED'}
         sync.mark(context.scene)
+        return {'FINISHED'}
+
+
+class SCB_OT_ImportJiggleQc(bpy.types.Operator, ImportHelper):
+    """Set jiggle chains from the $jigglebone blocks of a .qc or .qci (names through the bone
+    rename table): a chain per run of jiggle bones, its values from its first bone; a chain already
+    listed with the same start bone is replaced"""
+    bl_idname = 'sio_character.import_jiggle_qc'
+    bl_label = 'Import Jiggle Bones from .qc'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    filter_glob: bpy.props.StringProperty(default='*.qc;*.qci', options={'HIDDEN'})
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        try:
+            text = Path(self.filepath).read_text(encoding='utf-8-sig', errors='replace')
+            imported, skipped = import_qc(settings, text, bone_names(settings))
+        except (OSError, ValueError) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        sync.mark(context.scene)
+        message = f'{len(imported)} jiggle chains imported'
+        if skipped:
+            message += f'; skipped (not in {settings.rig.name}): {", ".join(skipped)}'
+        self.report({'WARNING'} if skipped else {'INFO'}, message)
         return {'FINISHED'}
 
 
@@ -1695,5 +1728,5 @@ classes = (SCB_UL_meshes, SCB_UL_materials, SCB_UL_bodygroups, SCB_UL_choices, S
            SCB_PT_flexes, SCB_PT_procedural, SCB_PT_jiggle, SCB_PT_build, SCB_OT_OpenTree, SCB_OT_RunSourceIO,
            SCB_OT_PhongFromMaterial, SCB_OT_CopyMaterialSettings, SCB_OT_PasteMaterialSettings,
            SCB_OT_PhongWarpAdd, SCB_OT_PhongWarpRemove, SCB_OT_PhongWarpPreset, SCB_OT_ResetNodeOverride,
-           SCB_OT_JiggleEdit, SCB_OT_JiggleAuto, SCB_OT_JigglePreset, SCB_OT_JigglePresetReset, SCB_OT_JiggleCopy,
-           SCB_OT_JigglePaste, SCB_OT_JiggleReset)
+           SCB_OT_JiggleEdit, SCB_OT_JiggleAuto, SCB_OT_ImportJiggleQc, SCB_OT_JigglePreset,
+           SCB_OT_JigglePresetReset, SCB_OT_JiggleCopy, SCB_OT_JigglePaste, SCB_OT_JiggleReset)

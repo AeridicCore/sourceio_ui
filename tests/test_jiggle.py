@@ -3,8 +3,10 @@
 import contextlib
 import io
 import json
+import tempfile
 import unittest
 from concurrent.futures import wait
+from pathlib import Path
 from types import SimpleNamespace
 
 import bpy
@@ -160,6 +162,91 @@ class JiggleTest(unittest.TestCase):
         row.allow_stretch = True
         jiggle_presets.apply_preset(row, 'hair')
         self.assertFalse(row.allow_stretch)
+
+
+class JiggleQcImportTest(unittest.TestCase):
+    """$jigglebone blocks written by SourceIO from panel rows read back into the same rows."""
+
+    def setUp(self):
+        self.s = fixtures.make_scene()
+        self.scene = bpy.context.scene
+        self.settings = self.scene.sio_character
+        self.rig = self.settings.rig = self.s['rig']
+        add_chain_bones(self.rig)
+        self.settings.jiggle_mirror = False
+        table = self.settings.bone_table = bpy.data.texts.new('renames')
+        table.from_string(''.join(f'{name} = {name.replace(".", "_")}_bip\n' for name in CHAIN_BONES))
+
+    def row(self, start, **values):
+        row = self.settings.jiggle_chains.add()
+        row.uid, row.start_bone = jiggle.new_uid(), start
+        for name, value in values.items():
+            setattr(row, name, value)
+        return row
+
+    def qc(self):
+        """The QC the rows make, under their exported names, as Build writes it."""
+        bones_math = procedural._bones_math()
+        renames = procedural.bone_names(self.settings)
+        return '\n'.join(bones_math.render_jiggle(recipe, renames[recipe.bone])
+                         for row in self.settings.jiggle_chains
+                         for recipe in jiggle.chain_recipes(row, self.rig, SCALE))
+
+    def assert_values(self, row, expected):
+        for name, value in expected.items():
+            got = getattr(row, name)
+            if isinstance(value, float):
+                self.assertAlmostEqual(got, value, places=3, msg=name)
+            elif isinstance(value, tuple):
+                for a, b in zip(got, value):
+                    self.assertAlmostEqual(a, b, places=3, msg=name)
+            else:
+                self.assertEqual(got, value, name)
+
+    def test_rows_come_back_from_their_qc(self):
+        chains = {
+            'hair.1': dict(motion='SPRING', side_stiffness=80.0, updown_stiffness=60.0, side_damping=6.0,
+                           updown_damping=4.0, weight=20.0, looser_tip=0.5, use_bend_limit=True, bend_limit=40.0,
+                           use_side_limit=True, side_limit=(-10.0, 30.0), use_updown_limit=True,
+                           updown_limit=(-5.0, 20.0), side_friction=0.2, updown_bounciness=0.3,
+                           allow_stretch=True, stretch_stiffness=50.0, stretch_damping=2.0),
+            'tail.1': dict(motion='SWING', use_bend_limit=True, bend_limit=30.0, side_bounciness=0.1),
+            'breast.L': dict(motion='OFF', bounce=True, bounce_stiffness=120.0, bounce_damping=8.0,
+                             bounce_mass=3.0, bounce_range_left=(-1.0, 3.0), bounce_range_up=(-2.0, 4.0),
+                             bounce_range_forward=(-0.5, 0.5), bounce_friction_up=0.4),
+        }
+        for start, values in chains.items():
+            self.row(start, **values)
+        qc = '// comments and other commands stay out\n$modelname "x.mdl"\n' + self.qc()
+        self.settings.jiggle_chains.clear()
+        self.row('hair.1', motion='SWING', side_stiffness=5.0)  # an existing row is replaced in place
+        imported, skipped = jiggle.import_qc(self.settings, qc, procedural.bone_names(self.settings))
+        self.assertEqual((sorted(imported), skipped), (sorted(chains), []))
+        self.assertEqual([row.start_bone for row in self.settings.jiggle_chains], ['hair.1', 'tail.1', 'breast.L'])
+        for start, values in chains.items():
+            row = next(r for r in self.settings.jiggle_chains if r.start_bone == start)
+            self.assert_values(row, values)
+            self.assertTrue(row.uid)
+
+    def test_import_button_reads_a_qc_file(self):
+        self.row('ear.L', motion='SWING', bend_limit=25.0, use_bend_limit=True)
+        qc = self.qc()
+        self.settings.jiggle_chains.clear()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'char.qc'
+            path.write_text(qc)
+            self.assertEqual(bpy.ops.sio_character.import_jiggle_qc(filepath=str(path)), {'FINISHED'})
+        (row,) = self.settings.jiggle_chains
+        self.assertEqual((row.start_bone, row.motion, row.bend_limit), ('ear.L', 'SWING', 25.0))
+
+    def test_unknown_bones_are_skipped_and_none_is_an_error(self):
+        qc = ('$jigglebone "hair_1_bip" { is_rigid { length 5 } }\n'
+              '$JiggleBone nobody\n{\n is_flexible\n {\n  yaw_stiffness 10\n }\n}\n')
+        imported, skipped = jiggle.import_qc(self.settings, qc, procedural.bone_names(self.settings))
+        self.assertEqual((imported, skipped), (['hair.1'], ['nobody']))
+        self.assertEqual(self.settings.jiggle_chains[0].motion, 'SWING')
+        with self.assertRaisesRegex(ValueError, 'jigglebone'):
+            jiggle.import_qc(self.settings, '$modelname "x.mdl"', {})
 
 
 class JiggleBuildTest(unittest.TestCase):
@@ -483,6 +570,21 @@ class JiggleUiTest(unittest.TestCase):
         self.settings.jiggle_index = 0
         bpy.ops.sio_character.jiggle_preset(preset='tail')
         self.assertEqual(self.chain('ear.R').preset, 'tail')
+
+    def test_mirror_removes_the_opposite_chain_too(self):
+        self.settings.rig = self.rig
+        self.add('hair.1').side_stiffness = 12.0  # a centre chain stays
+        self.add('ear.L').side_stiffness = 12.0  # adds ear.R
+        self.settings.jiggle_index = next(i for i, row in enumerate(self.settings.jiggle_chains)
+                                          if row.start_bone == 'ear.R')
+        bpy.ops.sio_character.jiggle_edit(action='REMOVE')
+        self.assertEqual([row.start_bone for row in self.settings.jiggle_chains], ['hair.1'])
+        self.assertEqual(self.settings.jiggle_index, 0)
+        self.add('ear.L').side_stiffness = 12.0
+        self.settings.jiggle_mirror = False
+        self.settings.jiggle_index = 1
+        bpy.ops.sio_character.jiggle_edit(action='REMOVE')
+        self.assertEqual([row.start_bone for row in self.settings.jiggle_chains], ['hair.1', 'ear.R'])
 
     def test_mirror_off_leaves_the_other_side(self):
         self.settings.rig = self.rig

@@ -11,6 +11,7 @@ The panel's names are plain (Side, Up/Down, Weight, Bounce); each maps to one QC
 studiomdl's default, so a row can keep its Stretch values while it swings.
 """
 
+import re
 import uuid
 from contextlib import contextmanager
 
@@ -145,6 +146,158 @@ def chain_recipes(row, rig, scale: float) -> tuple:
     return tuple(recipe(name, length=rig.data.bones[name].length * scale, y_forward=True,
                         **_bone_settings(row, index, len(names)))
                  for index, name in enumerate(names))
+
+
+# QC import: $jigglebone blocks back into chain rows, the inverse of chain_recipes.
+
+_QC_TOKEN = re.compile(r'"([^"]*)"|([{}])|([^\s{}"]+)')
+#: QC tokens inside ``has_base_spring`` that are recipe fields with ``base_`` in front.
+_BASE_TOKENS = {'stiffness', 'damping', 'left_constraint', 'left_friction', 'up_constraint', 'up_friction',
+                'forward_constraint', 'forward_friction'}
+_SECTIONS = {'is_flexible': 'flexible', 'is_rigid': 'rigid', 'has_base_spring': 'base_spring'}
+
+
+def _qc_tokens(text) -> list[str]:
+    text = re.sub(r'//[^\n]*', '', text)
+    return [match.group(1) if match.group(1) is not None else match.group(2) or match.group(3)
+            for match in _QC_TOKEN.finditer(text)]
+
+
+def _number(token) -> float | None:
+    try:
+        return float(token)
+    except ValueError:
+        return None
+
+
+def parse_qc_jiggles(text) -> dict[str, dict]:
+    """``{QC bone name: settings}`` of the ``$jigglebone`` blocks in QC ``text``: the recipe
+    fields as SourceIO names them (``flexible``, ``rigid``, ``base_spring``, ``allow_length_flex``,
+    ``yaw_stiffness``, ``base_left_constraint`` …), ranges as pairs. Other commands, comments and
+    ``is_boing`` (SourceIO doesn't write it) are left out."""
+    tokens, jiggles, index = _qc_tokens(text), {}, 0
+    while index < len(tokens):
+        if tokens[index].lower() != '$jigglebone' or index + 2 >= len(tokens) or tokens[index + 2] != '{':
+            index += 1
+            continue
+        bone, settings, depth, section = tokens[index + 1], {}, 0, None
+        index += 2
+        while index < len(tokens):
+            token = tokens[index]
+            index += 1
+            if token == '{':
+                depth += 1
+            elif token == '}':
+                depth -= 1
+                section = None if depth == 1 else section
+                if depth == 0:
+                    break
+            elif depth == 1:
+                section = token.lower()
+                if section in _SECTIONS:
+                    settings[_SECTIONS[section]] = True
+            elif depth == 2 and section in _SECTIONS:
+                key = token.lower()
+                values = []
+                while index < len(tokens) and _number(tokens[index]) is not None:
+                    values.append(_number(tokens[index]))
+                    index += 1
+                if key == 'allow_length_flex':
+                    settings[key] = True
+                elif values:
+                    key = f'base_{key}' if section == 'has_base_spring' and key in _BASE_TOKENS else key
+                    settings[key] = tuple(values[:2]) if len(values) > 1 else values[0]
+        jiggles[bone] = settings
+    return jiggles
+
+
+def _row_values(start, last, last_index, count) -> dict:
+    """Chain row values from the start bone's settings (and the last jiggled bone's, at
+    ``last_index`` of the chain's ``count`` bones, for Looser Tip): :func:`_bone_settings` reversed."""
+    defaults = _bones_math().JIGGLE_DEFAULTS
+    base_range = _bones_math().JIGGLE_BASE_RANGE
+
+    def get(name, settings=start):
+        return settings.get(name, defaults.get(name, base_range))
+
+    motion = 'SPRING' if start.get('flexible') else 'SWING' if start.get('rigid') else 'OFF'
+    values = {'motion': motion, 'bounce': bool(start.get('base_spring'))}
+    if motion != 'OFF':
+        values.update(side_friction=get('yaw_friction'), updown_friction=get('pitch_friction'),
+                      side_bounciness=get('yaw_bounce'), updown_bounciness=get('pitch_bounce'),
+                      use_bend_limit='angle_constraint' in start, use_side_limit='yaw_constraint' in start,
+                      use_updown_limit='pitch_constraint' in start)
+        if 'angle_constraint' in start:
+            values['bend_limit'] = start['angle_constraint']
+        if 'yaw_constraint' in start:
+            values['side_limit'] = _turned_range(start['yaw_constraint'])
+        if 'pitch_constraint' in start:
+            values['updown_limit'] = _turned_range(start['pitch_constraint'])
+    if motion == 'SPRING':
+        stiffness = get('yaw_stiffness')
+        values.update(weight=get('tip_mass'), side_stiffness=stiffness, updown_stiffness=get('pitch_stiffness'),
+                      side_damping=get('yaw_damping'), updown_damping=get('pitch_damping'),
+                      allow_stretch=bool(start.get('allow_length_flex')))
+        if start.get('allow_length_flex'):
+            values.update(stretch_stiffness=get('along_stiffness'), stretch_damping=get('along_damping'))
+        if last_index and stiffness:  # Looser Tip: the last bone's stiffness 1 - tip × index / (count - 1)
+            fade = 1.0 - get('yaw_stiffness', last) / stiffness
+            values['looser_tip'] = min(max(fade * (count - 1) / last_index, 0.0), 1.0)
+    if values['bounce']:
+        values.update(bounce_stiffness=get('base_stiffness'), bounce_damping=get('base_damping'),
+                      bounce_mass=get('base_mass'), bounce_friction_left=get('base_left_friction'),
+                      bounce_friction_up=get('base_up_friction'),
+                      bounce_friction_forward=get('base_forward_friction'),
+                      bounce_range_left=tuple(get('base_left_constraint')),
+                      bounce_range_up=_turned_range(get('base_up_constraint')),
+                      bounce_range_forward=tuple(get('base_forward_constraint')))
+    return values
+
+
+def import_qc(settings, text, renames) -> tuple[list[str], list[str]]:
+    """Set chain rows from the ``$jigglebone`` blocks of QC ``text``, as Build writes them (along the
+    bone, Source units). ``renames``: ``{Blender name: exported name}`` (the bone rename table);
+    a QC name not in it is taken as the Blender name. A chain starts at each jiggled bone whose
+    parent isn't a jiggled bone it continues; its values come from its start bone (Looser Tip from
+    its last jiggled bone). A row with the same start bone is replaced in place. Returns
+    ``(start bones imported, QC names not in the rig)``; raises ``ValueError`` (nothing changed)
+    when the QC has no ``$jigglebone`` of the rig."""
+    rig = settings.rig
+    if rig is None:
+        raise ValueError('Pick the rig in Model Setup first')
+    jiggles = parse_qc_jiggles(text)
+    if not jiggles:
+        raise ValueError('No $jigglebone in this file')
+    to_blender = {exported: blender for blender, exported in renames.items()}
+    bones = rig.data.bones
+    found = {}
+    for name, block in jiggles.items():
+        blender = to_blender.get(name, name)
+        if blender in bones:
+            found[blender] = block
+    skipped = [name for name in jiggles if to_blender.get(name, name) not in bones]
+    if not found:
+        raise ValueError(f'No $jigglebone of this file is in {rig.name}: {", ".join(skipped)}')
+    starts = [name for name in found if not (bones[name].parent is not None and bones[name].parent.name in found
+                                             and len(bones[name].parent.children) == 1)]
+    chains = settings.jiggle_chains
+    with no_mirroring():  # the file has both sides as it wants them
+        for start in starts:
+            names = chain_bones(rig, start)[0]
+            jiggled = [index for index, name in enumerate(names) if name in found]
+            values = _row_values(found[start], found[names[jiggled[-1]]], jiggled[-1], len(names))
+            index = next((i for i, row in enumerate(chains) if row.start_bone == start), None)
+            if index is None:
+                chains.add()
+                index = len(chains) - 1
+            row = chains[index]
+            for prop in row.bl_rna.properties:
+                if prop.identifier not in {'rna_type', 'name', 'uid', 'start_bone'} and not prop.is_readonly:
+                    row.property_unset(prop.identifier)
+            row.uid, row.start_bone = row.uid or new_uid(), start
+            for name, value in values.items():
+                setattr(row, name, value)
+    return starts, skipped
 
 
 # Mirror: the rig is taken as symmetric across X, as for the helper bones (procedural.mirror_helper):
