@@ -88,6 +88,11 @@ What each mesh becomes in SFM. Deleted meshes leave the list by themselves.
 
 **QC Name** is the mesh's name in the files; you rarely need to change it.
 
+A ⚠ on a mesh means some of its vertices have no weight for a bone of the rig,
+and the export would stop on them. Select it and press **Fix Missing Weights**:
+each of those vertices gets the two nearest bones the mesh already uses,
+blended by distance (every deform bone if it uses none). Ctrl+Z undoes it.
+
 **Bodygroups** are the switches in SFM's bodygroup list, each with one or more
 choices (*short hair* / *long hair*). Select meshes in the viewport, then:
 

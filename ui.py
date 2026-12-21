@@ -55,7 +55,7 @@ class SCB_UL_meshes(bpy.types.UIList):
             layout.label(text='(deleted, scan again)', icon='ERROR')
             return
         split = layout.split(factor=0.45, align=True)
-        split.label(text=item.obj.name, icon='MESH_DATA')
+        split.label(text=item.obj.name, icon='ERROR' if item.missing_weights else 'MESH_DATA')
         split = split.split(factor=0.45, align=True)
         split.prop(item, 'role', text='')
         group = _bodygroup_of(data, item.obj) if item.role == 'BODYGROUP' else None
@@ -493,7 +493,13 @@ class SCB_PT_meshes(_Panel, bpy.types.Panel):
         if not 0 <= settings.mesh_index < len(settings.meshes):
             return
         row = settings.meshes[settings.mesh_index]
-        if row.obj is None or row.role == 'SKIP':
+        if row.obj is None:
+            return
+        if row.missing_weights:
+            box = layout.box()
+            box.label(text=f'{row.missing_weights} vertices have no bone weights', icon='ERROR')
+            box.operator('sio_character.fix_missing_weights', icon='MOD_VERTEX_WEIGHT')
+        if row.role == 'SKIP':
             return
         col = layout.column()
         col.use_property_split = True

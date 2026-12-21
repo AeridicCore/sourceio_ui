@@ -147,6 +147,9 @@ class SCB_MeshRow(bpy.types.PropertyGroup):
     iris_angle: FloatProperty(
         name='Iris Angle', soft_min=-10.0, soft_max=10.0,
         description='Degrees the iris is turned outward from straight ahead (Valve uses 2-4)')
+    missing_weights: IntProperty(
+        name='Missing Weights', min=0,
+        description='Vertices with no weight for a bone of the rig at the last Scan (SourceIO refuses them)')
 
 
 def _set_lightwarp(row, value):

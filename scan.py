@@ -9,6 +9,7 @@ import numpy as np
 
 from .flex_plan import MeshShapes
 from .model_plan import default_entry_name
+from .weights import missing_weights
 
 # "eye" as a word, but not eye lashes/brows/lids/liner/shadow.
 _EYE = re.compile(r'(?i)(^|[_.\s])eye(ball)?s?'
@@ -406,6 +407,8 @@ def scan_scene(scene):
             row = settings.meshes.add()
             row.obj, row.entry_name = obj, default_entry_name(obj.name)
             row.role = roles[obj]  # after the name: a $bodygroup joins the group named after it
+    for row in settings.meshes:
+        row.missing_weights = len(missing_weights(row.obj, rig))
 
     materials = list(dict.fromkeys(slot.material for obj in objects
                                    for slot in obj.material_slots if slot.material))

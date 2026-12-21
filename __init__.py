@@ -9,9 +9,9 @@ nodes by hand. Requires SourceIO (REDxEYE) to be installed and enabled.
 import bpy
 
 from . import (bake, build, derive, eyes, jiggle_sim, live_preview, material_editor, procedural, properties, scan,
-               sync, ui)
+               sync, ui, weights)
 
-classes = (*properties.classes, *scan.classes, *eyes.classes, *bake.classes, *procedural.classes,
+classes = (*properties.classes, *scan.classes, *weights.classes, *eyes.classes, *bake.classes, *procedural.classes,
            *build.classes, *live_preview.classes, *ui.classes, *material_editor.classes)
 
 
