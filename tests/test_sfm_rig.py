@@ -7,7 +7,7 @@ from pathlib import Path
 import bpy
 
 from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
-from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, package_rig_script, sfm_rig_name
+from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, feeding, package_rig_script, sfm_rig_name
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.scan import scan_scene
 from sourceio_ui.tests import fixtures
@@ -39,8 +39,7 @@ class SfmRigTest(unittest.TestCase):
     def test_build_adds_the_detected_rig_named_after_the_model(self):
         scene, settings = self.scene()
         output = build_tree(scene).nodes[OUTPUT_NODE_NAME]
-        (link,) = output.inputs['SFM rig'].links
-        rig = link.from_node
+        (rig,) = feeding(output.inputs['SFM rig'])
         self.assertEqual(rig.bl_idname, 'SourceIOSfmIkRigNode')
         self.assertEqual(rig.script_name, 'Loona_rig')
         self.assertEqual(rig.armature, settings.rig)

@@ -13,7 +13,7 @@ from pathlib import PurePosixPath
 import bpy
 
 from .build import (LIGHTWARP_SIZE, OUTPUT_NODE_NAME, TREE_TYPE, _color_ramp, _drop_unused_ramps, _node,
-                    _phong_warp, _untagged, new_lightwarp, new_warp_ramp)
+                    _phong_warp, _untagged, new_lightwarp, new_warp_ramp, warp_ramp_location)
 from . import chains, hlmv_preview, phong_preview
 from .derive import PHONG_WARP_SIZE
 from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
@@ -156,10 +156,10 @@ def add_light_warp(vmt, data=None):
     remove_chain(vmt, LIGHT_WARP_INPUT)
     name, tag = vmt.mat.name if vmt.mat else vmt.name, _tagger(vmt)
     ramp = tag(_color_ramp(vmt.id_data, new_lightwarp(f'{name}_lightwarp'), LIGHTWARP_SIZE,
-                           (vmt.location.x - 600, vmt.location.y - 700), scale=0.5), 'lightwarp_ramp')
+                           (vmt.location.x - 600, vmt.location.y - 840), scale=0.5), 'lightwarp_ramp')
     if data is not None:
         _set_ramp(ramp.ramp.color_ramp, data)
-    vtf = _vtf_node(vmt, ramp.outputs['texture'], '_lightwarp', -700, tag, 'lightwarp_vtf')
+    vtf = _vtf_node(vmt, ramp.outputs['texture'], '_lightwarp', -840, tag, 'lightwarp_vtf')
     vmt.id_data.links.new(vtf.outputs['VTF'], vmt.inputs[LIGHT_WARP_INPUT])
 
 
@@ -174,8 +174,8 @@ def add_phong_warp(vmt, rows=None):
         if data is not None:
             _set_ramp(texture.color_ramp, data)
         ramps.append((fresnel, texture))
-    warp = _phong_warp(vmt.id_data, ramps, (vmt.location.x - 600, vmt.location.y - 1000), tag)
-    vtf = _vtf_node(vmt, warp, '_phongwarp', -1000, tag, 'phongwarp_vtf')
+    warp = _phong_warp(vmt.id_data, ramps, (vmt.location.x - 600, vmt.location.y - 1120), tag)
+    vtf = _vtf_node(vmt, warp, '_phongwarp', -1120, tag, 'phongwarp_vtf')
     vmt.id_data.links.new(vtf.outputs['VTF'], vmt.inputs[PHONG_WARP_INPUT])
 
 
@@ -300,7 +300,7 @@ class SCB_OT_MaterialWarpAdd(_EditOperator, bpy.types.Operator):
                       key=lambda row: abs(row[1].default_value - fresnel), default=None)
         tree = warp.id_data
         ramp = _color_ramp(tree, None, (PHONG_WARP_SIZE[0], 1),
-                           (warp.location.x - 300, warp.location.y - 260 * warp.ramp_count))
+                           warp_ramp_location(tuple(warp.location), warp.ramp_count + 1))
         if chains.MATERIAL_TAG in warp:  # a linked chain's: the ramp is part of it
             chains.tag(ramp, warp[chains.MATERIAL_TAG], 'phongwarp_ramp')
         if nearest is not None:

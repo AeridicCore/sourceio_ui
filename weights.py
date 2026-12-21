@@ -21,6 +21,16 @@ def missing_weights(obj, rig) -> list:
             if not any(item.weight > 0 and item.group in bone_groups for item in vertex.groups)]
 
 
+def weighted_bones(obj) -> set:
+    """Names of ``obj``'s vertex groups with a weight above 0 on some vertex, plus its parent bone
+    when it is bone-parented (every vertex follows that bone)."""
+    used = {item.group for vertex in obj.data.vertices for item in vertex.groups if item.weight > 0}
+    names = {group.name for group in obj.vertex_groups if group.index in used}
+    if obj.parent_type == 'BONE' and obj.parent_bone:
+        names.add(obj.parent_bone)
+    return names
+
+
 def _segment_distances(points, heads, tails):
     """``(len(points), len(heads))`` distances from each point to each bone segment."""
     axis = tails - heads

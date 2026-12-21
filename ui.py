@@ -9,9 +9,10 @@ from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
 from .bip_names import bip_names
-from .build import (OUTPUT_NODE_NAME, TREE_TYPE, apply_output_settings, flag_flex_limit,
-                    flex_controller_count, new_warp_ramp, other_armatures, package_rig_script,
-                    sourceio_available, sourceio_current)
+from .build import (OUTPUT_NODE_NAME, PIECE_TAG, TREE_TYPE, apply_output_settings, apply_piece_settings,
+                    flag_flex_limit, flex_controller_count, new_warp_ramp, other_armatures, package_rig_script,
+                    piece_flex_plan, piece_outputs, sourceio_available, sourceio_current)
+from .model_plan import default_entry_name
 from . import derive, hlmv_preview, jiggle_sim, links, live_preview, phong_preview, sync
 from .chains import CHAINS, TREE_TAG, material_nodes
 from .eyes import eye_centre, eye_side, eyes_centred_pupil_angle
@@ -269,6 +270,14 @@ class _Panel:
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
     bl_category = 'SFM Export'
+
+
+class _RigPanel(_Panel):
+    """A panel only shown once Model Setup has a Rig (a static prop has no bones to set up)."""
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.sio_character.rig is not None
 
 
 class SCB_PT_setup(_Panel, bpy.types.Panel):
@@ -549,6 +558,7 @@ class SCB_PT_bodygroups(_Panel, bpy.types.Panel):
             col.operator(edit, text='', icon='TRIA_UP').action = 'UP'
             col.operator(edit, text='', icon='TRIA_DOWN').action = 'DOWN'
         layout.prop(group, 'blank')
+        layout.prop(group, 'bonemerge')
 
 
 class SCB_PT_materials(_Panel, bpy.types.Panel):
@@ -1003,7 +1013,7 @@ def _eye_rows(settings):
             for side, row in sided]
 
 
-class SCB_PT_eyes(_Panel, bpy.types.Panel):
+class SCB_PT_eyes(_RigPanel, bpy.types.Panel):
     """Eyes: the viewTarget eye position and the settings shared by both eyes."""
     bl_label = 'Eyes'
 
@@ -1149,7 +1159,7 @@ class SCB_PT_flexes(_Panel, bpy.types.Panel):
             box.label(text=f'and {len(lines) - _LIST_PREVIEW} more')
 
 
-class SCB_PT_procedural(_Panel, bpy.types.Panel):
+class SCB_PT_procedural(_RigPanel, bpy.types.Panel):
     """$proceduralbones helpers: import a .vrd, or record triggers from poses; Build writes them."""
     bl_label = 'Procedural Bones'
     bl_options = {'DEFAULT_CLOSED'}
@@ -1181,15 +1191,12 @@ class SCB_PT_procedural(_Panel, bpy.types.Panel):
         col.use_property_split = True
         col.use_property_decorate = False
         for name in ('bone', 'control_bone'):
-            if rig is not None:
-                col.prop_search(row, name, rig.data, 'bones')
-            else:
-                col.prop(row, name)
+            col.prop_search(row, name, rig.data, 'bones')
         _, error = preview_shares(row)
-        shares = trigger_shares(row, rig) if rig is not None else None
+        shares = trigger_shares(row, rig)
         if settings.helper_preview and error:
             layout.label(text=error, icon='ERROR')
-        elif settings.helper_preview and rig is not None and posed_by_hand(row, rig):
+        elif settings.helper_preview and posed_by_hand(row, rig):
             layout.label(text='Posed by hand: Record stores it', icon='HAND')
         elif shares and not any(shares):
             layout.label(text='No trigger in range: the game uses trigger 1', icon='INFO')
@@ -1228,7 +1235,7 @@ def _limit(layout, row, name, text):
     sub.prop(row, name, text=text)
 
 
-class SCB_PT_jiggle(_Panel, bpy.types.Panel):
+class SCB_PT_jiggle(_RigPanel, bpy.types.Panel):
     """$jigglebone chains: a start bone, a preset and a few plain controls; Build makes the nodes,
     the sync keeps them as the panel has them."""
     bl_label = 'Jiggle Bones'
@@ -1238,9 +1245,6 @@ class SCB_PT_jiggle(_Panel, bpy.types.Panel):
         settings = context.scene.sio_character
         layout = self.layout
         rig = settings.rig
-        if rig is None:
-            layout.label(text='Pick the rig in Model Setup', icon='ERROR')
-            return
         line = layout.row(align=True)
         line.prop(settings, 'jiggle_simulate', toggle=True, icon='FORCE_HARMONIC')
         skipped = jiggle_sim.skipped(context.scene) if settings.jiggle_simulate else 0
@@ -1558,6 +1562,10 @@ class SCB_PT_build(_Panel, bpy.types.Panel):
         line.label(text=text, icon=icon)
         for text, icon in armature_notes(settings):
             layout.label(text=text, icon=icon)
+        pieces = [default_entry_name(choice.obj.name) for group in settings.bodygroups if group.bonemerge
+                  for choice in group.choices if choice.obj is not None]
+        if pieces:
+            layout.label(text=f'+ {len(pieces)} bonemergeable models: {", ".join(pieces)}', icon='MOD_ARMATURE')
         if settings.tree is None:
             return
         layout.operator('sio_character.open_tree', icon='WINDOW')
@@ -1632,33 +1640,47 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
         settings = context.scene.sio_character
         output = settings.tree.nodes[OUTPUT_NODE_NAME]
         apply_output_settings(output, settings)  # edits made after Build apply
+        pieces = piece_outputs(settings.tree)
+        for piece in pieces:
+            apply_piece_settings(piece, output)
         window, area = _show_tree(context, settings.tree)
         region = next(r for r in area.regions if r.type == 'WINDOW')
         operator = getattr(bpy.ops.sourceio, _SOURCEIO_ACTIONS[self.action])
         # Panel-muted flexes: muted on the meshes for the run, or SourceIO gives them automatic controllers.
         with muted_for_run(settings), context.temp_override(window=window, area=area, region=region):
-            result = operator(output_node=OUTPUT_NODE_NAME)
-            if result == {'FINISHED'} and self.action == 'COMPILE' and settings.package_to_content:
-                result = self._package(settings, output)
+            for node in (output, *pieces):  # the main model, then each bonemergeable piece
+                result = operator(output_node=node.name)
+                if result == {'FINISHED'} and self.action == 'COMPILE' and settings.package_to_content:
+                    result = self._package(settings, node)
+                if result != {'FINISHED'}:
+                    self.report({'ERROR'}, f'{self.action.title()} stopped at {node.name}')
+                    return result
         return result
 
     def _package(self, settings, output):
         """Fill sourcefiles/<model name>/ with the QC route's sources (QC, DMX meshes), then copy
         the compiled model into the content root."""
         try:
-            count = flex_controller_count(settings, scene_flex_plan(settings))
+            if PIECE_TAG in output:
+                row = next((row for row in settings.meshes if row.obj and row.obj.name == output[PIECE_TAG]), None)
+                if row is None:
+                    raise PlanError(f'{output.name}: mesh {output[PIECE_TAG]} was renamed or removed; '
+                                    'press Build Nodes again')
+                count = piece_flex_plan(settings, row).mdl_count
+            else:
+                count = flex_controller_count(settings, scene_flex_plan(settings))
         except PlanError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         if output.compiler_backend == 'DIRECT':  # it compiled from memory: no QC or meshes on disk yet
-            result = bpy.ops.sourceio.export_model_graph(output_node=OUTPUT_NODE_NAME)
+            result = bpy.ops.sourceio.export_model_graph(output_node=output.name)
             if result != {'FINISHED'}:
                 return result
         plan = sourceio_module('source1.export_graph.plan')
         flag_flex_limit(plan.source_qc_path(plan.root(output.content_root, 'content root'),
                                             output.model_path), count)
-        result = bpy.ops.sourceio.package_model(output_node=OUTPUT_NODE_NAME, directory=settings.content_root)
-        if result == {'FINISHED'} and settings.sfm_rig:
+        result = bpy.ops.sourceio.package_model(output_node=output.name, directory=settings.content_root)
+        if result == {'FINISHED'} and settings.sfm_rig and PIECE_TAG not in output:
             try:
                 package_rig_script(output)
             except FileNotFoundError as exc:

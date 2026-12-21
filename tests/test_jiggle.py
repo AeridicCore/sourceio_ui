@@ -11,7 +11,7 @@ import bpy
 
 from SourceIO.blender_bindings.source1.export_graph.plan import graph_jiggles
 from sourceio_ui import derive, jiggle, jiggle_presets, procedural, stale, sync, ui
-from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
+from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, feeding
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.tests import fixtures, test_build
 
@@ -186,7 +186,7 @@ class JiggleBuildTest(unittest.TestCase):
         nodes = self.jiggle_nodes(tree)
         self.assertEqual(len(nodes), 4)
         target = tree.nodes[OUTPUT_NODE_NAME].inputs['Procedural bones']
-        linked = {link.from_node for link in tree.links if link.to_socket == target}
+        linked = set(feeding(target))
         self.assertTrue(set(nodes) <= linked)
         self.assertEqual(sorted(node[jiggle.JIGGLE_TAG] for node in nodes),
                          sorted([self.hair.uid] * 3 + [self.breast.uid]))
@@ -587,6 +587,14 @@ class JiggleUiTest(unittest.TestCase):
         row.motion = 'OFF'
         ui.SCB_PT_jiggle.draw(panel, SimpleNamespace(scene=self.scene))
         self.assertFalse((unused | {'bend_limit', 'side_friction'}) & set(drawn))
+
+    def test_rig_panels_hide_without_a_rig(self):
+        context = SimpleNamespace(scene=self.scene)
+        panels = (ui.SCB_PT_eyes, ui.SCB_PT_procedural, ui.SCB_PT_jiggle)
+        self.settings.rig = None
+        self.assertEqual([panel.poll(context) for panel in panels], [False] * 3)
+        self.settings.rig = self.rig
+        self.assertEqual([panel.poll(context) for panel in panels], [True] * 3)
 
     def test_panel_order(self):
         order = [cls.__name__ for cls in ui.classes]

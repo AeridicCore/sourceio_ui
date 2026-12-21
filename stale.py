@@ -28,8 +28,9 @@ def _models(settings) -> tuple:
 
 
 def _bodygroups(settings) -> tuple:
+    # The flag only when ticked: trees built before it existed keep their signature.
     return tuple((group.name, tuple(choice.obj.name for choice in group.choices if choice.obj), group.blank)
-                 for group in settings.bodygroups)
+                 + (('bonemerge',) if group.bonemerge else ()) for group in settings.bodygroups)
 
 
 def _flexes(settings):

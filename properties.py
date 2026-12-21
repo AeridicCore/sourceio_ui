@@ -346,6 +346,11 @@ class SCB_Bodygroup(bpy.types.PropertyGroup):
     """A ``$bodygroup``: its ``name``, mesh choices in order, and blank."""
     blank: BoolProperty(name='Blank', default=True,
                         description='Add a switched-off choice after the meshes')
+    bonemerge: BoolProperty(
+        name='Create Bonemergeable .MDL',
+        description='Also compile each mesh choice as its own model (<choice>.mdl next to the main '
+                    'model) with its flexes, jiggle bones and procedural bones, to bonemerge onto '
+                    'any character with the same bone names')
     choices: CollectionProperty(type=SCB_BodygroupChoice)
     choice_index: IntProperty()
 

@@ -119,8 +119,9 @@ def rebuild_chain(settings, row, chain: str, values=None):
             if ROLE_CHAIN.get(role) in rebuilt:
                 for node in role_nodes:
                     tree.nodes.remove(node)
-        for each in rebuilt:
-            getattr(build, f'_chain_{each}')(tree, row, vmt, name, settings.material_dir, y, sources, values)
+        with build.follow(tree, vmt.location.x):
+            for each in rebuilt:
+                getattr(build, f'_chain_{each}')(tree, row, vmt, name, settings.material_dir, y, sources, values)
         record_links(material_nodes(tree, row.mat), rebuilt)
     build._drop_unused_ramps()
     return vmt

@@ -8,7 +8,7 @@ The full rules behind every panel, for when the [README](../README.md) is not en
 
 | Setting | Meaning |
 |---|---|
-| Rig | The armature. Scan fills it when empty with the armature in the most meshes' Armature modifiers (parenting doesn't count). A rig already in the field is kept. Still empty (no armature in any modifier): a static prop, see Models. |
+| Rig | The armature. Scan fills it when empty with the armature in the most meshes' Armature modifiers (parenting doesn't count). A rig already in the field is kept. Still empty (no armature in any modifier): a static prop, see Models. Without a Rig the Eyes, Procedural Bones and Jiggle Bones panels are hidden. |
 | Bone Renames | Optional Text of `Blender name = exported name` lines (SourceIO's bone rename table). |
 | Game Root | Game folder (with `gameinfo.txt`) that receives the materials and the compiled model. Picking `…/SourceFilmmaker/game/usermod` sets Content Root to `…/SourceFilmmaker/content/usermod` and creates that folder if it's missing. |
 | Content Root | Folder that receives the compile sources in `sourcefiles/<model name>/` (QC, meshes, VRD, SourceIO's export cache; *Direct Export* writes only the cache and VRD unless *Package to Content Root* is on), and the packaged model. |
@@ -95,6 +95,7 @@ Inside Models. Works like Blender's bone collections:
 | **Select** / **Deselect** | Select the bodygroup's meshes in the viewport. |
 | Contents list and arrows | Order of the choices. The first is the one SFM shows by default. |
 | **Blank** | A switched-off choice after the meshes (on by default). |
+| **Create Bonemergeable .MDL** | Every mesh choice is also its own model output (`SFM piece <file>`, model path `<Model Path folder>/<file>.mdl`, `<file>` its mesh file name), compiled, exported, previewed and packaged right after the main model by the Build panel's buttons. It has one `$model` (the mesh), only that mesh's materials (the main model's VMT nodes), Bone Renames, and the flexes planned on that mesh alone: only shape keys it has, panel mutes and keys skipped on the character skipped too; a corrective whose parts aren't all on the mesh is its own slider. It gets the helpers whose helper bone, and the jiggle chains of which any bone, has weight on the mesh. The compiler keeps the bones the mesh and its helpers use (with their parents) and drops the rest, which bonemerge doesn't need. Build refuses two models with the same file name. Live preview and Simulate stay on the main model. |
 
 Selection comes from the viewport or any Outliner (with Sync Selection on),
 which is how you pick hidden alternatives. When no selected mesh is a
@@ -661,6 +662,17 @@ the same bones), and it gets its value back afterwards.
   starts with *Ambient occlusion* on (SFM's SSAO in SourceIO's HLMV and GPU previews of
   the compiled model) and *Fit weight poses* 128
   (SourceIO's default is 24). Neither has a panel field: change them on the node.
+- The tree is laid out in labelled frames, top down in the model output's socket order:
+  Models & Eyes, Materials, Bodygroups, Flexes, Bone Renames, IK Rig, Procedural & Jiggle
+  Bones, each holding its models, materials, bodygroups, helpers or jiggle chains in list order,
+  left to right, wrapped into rows as wide as makes the tree about twice as wide as tall
+  (`layout.ASPECT`, at least `MIN_WIDTH`). The model output sits level with the frames' middle,
+  Bonemergeable Models below it (`layout.py`). Links into the outputs run through reroutes
+  (SourceIO looks through them): down to the gap under their row, along it to a lane between
+  the frames and the output, then into the output. Phong Warp ramps sit in rows of three, IK
+  chains in two columns. The frames are backdrops: nodes aren't parented to them. Row heights
+  come from measured node heights (`layout.HEIGHTS`); a material the live sync rebuilds bigger
+  can overlap the next row until Build Nodes.
 - Exported meshes parented to or deformed by an armature other than Model Setup's Rig
   (`build.other_armatures`: a Rigify control rig whose game copy is the Rig) export with
   the Rig: SourceIO captures them before skinning and weights them by bone name, and the

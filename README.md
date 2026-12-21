@@ -60,7 +60,7 @@ Where the model goes and how it's compiled.
 
 | Setting | What it does |
 |---|---|
-| **Rig** | Your character's armature. If it's empty, Scan Scene fills in the armature most meshes' Armature modifiers use. No armature in the scene: the model is a static prop. |
+| **Rig** | Your character's armature. If it's empty, Scan Scene fills in the armature most meshes' Armature modifiers use. No armature in the scene: the model is a static prop, and the Eyes, Procedural Bones and Jiggle Bones panels are hidden. |
 | **Bone Renames** | Optional new bone names for SFM, like `bip_` names. **A** fills in SFM's `bip_` names for the bones it recognizes (`DEF-forearm.L` → `bip_lowerArm_L`); the folder button reads the `$RenameBone` lines of a `.qci` file. |
 | **Game Root** | Your SFM mod folder, usually `…\SourceFilmmaker\game\usermod\`. Also fills Content Root. |
 | **Content Root** | Where the source files go, usually `…\SourceFilmmaker\content\usermod\`. |
@@ -103,6 +103,7 @@ choices (*short hair* / *long hair*). Select meshes in the viewport, then:
 | **Select** / **Deselect** | Select the bodygroup's meshes. |
 | Arrows | Order in SFM's list. In **Contents**, the top choice is the default. |
 | **Blank** | Adds an "off" choice. |
+| **Create Bonemergeable .MDL** | Also compiles each mesh choice as its own model, `<choice>.mdl` next to your model, with its shape-key flexes and the jiggle and procedural bones on its bones. In SFM, bonemerge it onto any character with the same bone names (give your characters SFM's `bip_` names with **Bone Renames** to swap outfits between them). |
 
 ### Materials
 

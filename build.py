@@ -18,18 +18,26 @@ from mathutils import Vector
 from . import chains, derive, jiggle
 from .eyes import (eye_centre, eye_side, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
                    temporal_axis)
-from .flex_plan import HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, PlanError, ShapeRule, SidedRule, StereoRule
-from .flex_rows import scene_flex_plan
-from .model_plan import MeshRow, material_file_name, resolve_parts, vmt_path, vtf_path
+from .flex_plan import (HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, MeshShapes, PlanError, ShapeRule, SidedRule,
+                        StereoRule, plan_flex)
+from .flex_rows import muted_names, scene_flex_plan
+from .model_plan import MeshRow, default_entry_name, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
-from .scan import drop_warp_rows, init_phong, phong_sources, shifted
+from .scan import drop_warp_rows, init_phong, mesh_shapes, phong_sources, shifted
 from .sourceio_api import sourceio_module
 from .stale import STALE_TAG, part_signatures
+from .weights import weighted_bones
+from . import layout
 
 TREE_TYPE = 'sourceio.model_definition'
 TREE_PREFIX = 'SFM character - '
 OUTPUT_NODE_NAME = 'SFM character output'
+#: Custom property of a bonemergeable piece's model output: the object it is made of.
+PIECE_TAG = 'sio_piece'
+#: The main output's settings a piece output copies (its model path is its own).
+_PIECE_PROPS = ('content_root', 'game_root', 'keep_existing_vmts', 'model_scale', 'compiler_backend',
+                'compiler_command', 'bst_engine_root')
 #: Custom property marking images this add-on generated (safe to delete).
 IMAGE_TAG = 'sio_character'
 
@@ -486,6 +494,13 @@ def _metal_base(tree, row, metal, vtf_name, target, y, tag):
     _vtf_output(tree, combine.outputs['texture'], vtf_name, target, y, tag, 'base_vtf')
 
 
+def warp_ramp_location(warp_location, index):
+    """Where Phong Warp ramp ``index`` (from 1) goes for a Phong Warp node at ``warp_location``: rows
+    of three to its left, the first nearest to it."""
+    x, y = warp_location
+    return x - 300 * ((index - 1) % 3 + 1), y - 260 * ((index - 1) // 3)
+
+
 def _phong_warp(tree, ramps, location, tag=_untagged):
     """SourceIO Phong Warp of ``ramps``, ``[(fresnel, ramp)]``, through Color Ramp nodes: ``ramp``
     a Blend texture (a row's own) or ``None``, the node's own ramp, left for the caller to fill;
@@ -497,7 +512,7 @@ def _phong_warp(tree, ramps, location, tag=_untagged):
     warp = tag(_node(tree, 'SourceIOPhongWarpNode', location, ramp_count=len(ramps),
                      texture_width=width, texture_height=height), 'phongwarp')
     for index, (fresnel, ramp) in enumerate(ramps, 1):
-        node = tag(_color_ramp(tree, ramp, (width, 1), (x - 300, y - 260 * (index - 1))), 'phongwarp_ramp')
+        node = tag(_color_ramp(tree, ramp, (width, 1), warp_ramp_location(location, index)), 'phongwarp_ramp')
         tree.links.new(node.outputs['texture'], warp.inputs[f'Ramp {index}'])
         warp.inputs[f'Fresnel {index}'].default_value = fresnel
     return warp.outputs['texture']
@@ -576,18 +591,18 @@ def _chain_normal(tree, row, vmt, name, material_dir, y, sources, values):
     target, vtf_name = vmt.inputs.get('Normal texture'), vtf_path(material_dir, name, '_n')
     if sources is None:
         if row.normal_image is not None and target is not None:
-            _texture_chain(tree, row.normal_image, vtf_name, target, y - 220, tag, 'normal',
+            _texture_chain(tree, row.normal_image, vtf_name, target, y - 280, tag, 'normal',
                            flip_green=row.flip_green, is_normal=True)
         return
     if row.normal_image is not None:
-        normal = _image_texture(tree, row.normal_image, (-600, y - 220), tag, 'normal_image', row.flip_green)
+        normal = _image_texture(tree, row.normal_image, (-600, y - 280), tag, 'normal_image', row.flip_green)
     else:  # PBR to Phong renders it at the channels' size, else 8×8
-        normal = _solid(tree, (*row.normal_color, 1.0), (-600, y - 220), tag, 'flat_normal')
+        normal = _solid(tree, (*row.normal_color, 1.0), (-600, y - 280), tag, 'flat_normal')
     phong = tag(_node(tree, 'SourceIOPBRToPhongNode', (300, y - 330)), 'pbr_to_phong')
     tree.links.new(normal, phong.inputs['Normal'])
     _phong_input(tree, row, sources, phong, 'Roughness', 0, y, tag,
                  ('roughness_image', 'roughness_split', 'roughness_offset', 'roughness_resize'))
-    _vtf_output(tree, phong.outputs['Normal'], vtf_name, target, y - 220, tag, 'normal_vtf', is_normal=True)
+    _vtf_output(tree, phong.outputs['Normal'], vtf_name, target, y - 280, tag, 'normal_vtf', is_normal=True)
 
 
 def _chain_exponent(tree, row, vmt, name, material_dir, y, sources, values):
@@ -604,7 +619,7 @@ def _chain_exponent(tree, row, vmt, name, material_dir, y, sources, values):
     _phong_input(tree, row, sources, phong, 'Metalness', 1, y, tag,
                  ('metal_image_exp', 'metal_split_exp', 'metal_offset_exp', 'metal_resize_exp'))
     _vtf_output(tree, phong.outputs['Phong exponent'], vtf_path(material_dir, name, '_phong'),
-                vmt.inputs['Phong exponent texture'], y - 440, tag, 'exponent_vtf',
+                vmt.inputs['Phong exponent texture'], y - 560, tag, 'exponent_vtf',
                 # Lowered exponents sit in R 0..6/255 on smooth metal: DXT's 5-bit red rounds them away.
                 img_format='RGBA8888')
 
@@ -614,9 +629,9 @@ def _chain_lightwarp(tree, row, vmt, name, material_dir, y, sources, values):
     if sources is None or row.lightwarp is None:
         return
     tag = _tagger(row)
-    ramp = tag(_color_ramp(tree, row.lightwarp, LIGHTWARP_SIZE, (0, y - 660), scale=0.5), 'lightwarp_ramp')
+    ramp = tag(_color_ramp(tree, row.lightwarp, LIGHTWARP_SIZE, (0, y - 840), scale=0.5), 'lightwarp_ramp')
     _vtf_output(tree, ramp.outputs['texture'], vtf_path(material_dir, name, '_lightwarp'),
-                vmt.inputs['Light warp texture'], y - 660, tag, 'lightwarp_vtf',
+                vmt.inputs['Light warp texture'], y - 840, tag, 'lightwarp_vtf',
                 img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
 
 
@@ -634,8 +649,8 @@ def _chain_phongwarp(tree, row, vmt, name, material_dir, y, sources, values):
     else:
         return
     tag = _tagger(row)
-    _vtf_output(tree, _phong_warp(tree, ramps, (0, y - 880), tag), vtf_path(material_dir, name, '_phongwarp'),
-                vmt.inputs['Phong warp texture'], y - 880, tag, 'phongwarp_vtf',
+    _vtf_output(tree, _phong_warp(tree, ramps, (0, y - 1120), tag), vtf_path(material_dir, name, '_phongwarp'),
+                vmt.inputs['Phong warp texture'], y - 1120, tag, 'phongwarp_vtf',
                 img_format='BGR888', generate_mipmaps=False, clamp_s=True, clamp_t=True)
     if not row.use_phong_warp:
         derive.apply(row, {'phongwarp_ramp': chains.material_nodes(tree, row.mat)['phongwarp_ramp']}, values)
@@ -645,7 +660,7 @@ def _chain_iris(tree, row, vmt, name, material_dir, y, sources, values):
     """``<name>_iris.vtf`` into Iris texture, on eye shaders."""
     if row.shader in EYE_SHADERS:
         _texture_chain(tree, row.iris_image, vtf_path(material_dir, name, '_iris'),
-                       vmt.inputs['Iris texture'], y - 220, _tagger(row), 'iris')
+                       vmt.inputs['Iris texture'], y - 280, _tagger(row), 'iris')
 
 
 def write_phong(vmt, row, phong):
@@ -662,7 +677,7 @@ def write_phong(vmt, row, phong):
 def _build_material(tree, row, name, material_dir, y):
     """The VMT node for ``row`` and its chains, exported as ``<material_dir>/<name>``. Phong
     takes the row's values (set from the material by :func:`scan.init_phong`)."""
-    vmt = _tagger(row)(_node(tree, SHADER_NODE[row.shader], (900, y), vmt_path=vmt_path(material_dir, name)),
+    vmt = _tagger(row)(_node(tree, SHADER_NODE[row.shader], (VMT_X, y), vmt_path=vmt_path(material_dir, name)),
                        'vmt')
     vmt.mat = row.mat
     if row.shader == 'VERTEXLIT':  # SFM's screen space AO works with or without phong
@@ -697,6 +712,21 @@ def _upstream(node):
     return found
 
 
+#: Where :func:`_build_material` puts the VMT node; the layout may move the block sideways.
+VMT_X = 900
+
+
+@contextmanager
+def follow(tree, vmt_x):
+    """Shift the nodes made inside to a material block whose VMT the layout moved to ``vmt_x``
+    (they are built at the block's unmoved x, from :data:`VMT_X`)."""
+    before = {node.name for node in tree.nodes}
+    yield
+    for node in tree.nodes:
+        if node.name not in before:
+            node.location.x += vmt_x - VMT_X
+
+
 def rebuild_material(settings, row):
     """Replace the generated tree's nodes of ``row``'s material with ones made from its values now,
     keeping its file name and place; returns the new VMT node, or ``None`` when the tree doesn't
@@ -708,12 +738,15 @@ def rebuild_material(settings, row):
     vmt = material_vmt(tree, row.mat)
     if vmt is None:
         return None
-    name, y = PurePosixPath(vmt.vmt_path).stem, vmt.location.y
+    name, (x, y) = PurePosixPath(vmt.vmt_path).stem, vmt.location
+    targets = [link.to_socket for link in vmt.outputs['Material'].links]  # the main output and its pieces
     with _updates_paused(tree):
         for node in [vmt, *_upstream(vmt)]:
             tree.nodes.remove(node)
-        vmt = _build_material(tree, row, name, settings.material_dir, y)
-        tree.links.new(vmt.outputs['Material'], output.inputs['Materials'])
+        with follow(tree, x):
+            vmt = _build_material(tree, row, name, settings.material_dir, y)
+        for target in targets:
+            tree.links.new(vmt.outputs['Material'], target)
     _drop_unused_ramps()
     return vmt
 
@@ -802,16 +835,28 @@ def flag_flex_limit(qc_path, count: int) -> None:
     qc_path.write_bytes(warning.encode('utf-8') + qc_path.read_bytes())  # bytes: keep SourceIO's LF endings
 
 
+def feeding(socket) -> list:
+    """The nodes linked into input ``socket``, in its link order, looking through reroutes (Build
+    routes the links into the model outputs through them)."""
+    nodes = []
+    for link in socket.links:
+        node = link.from_node
+        while node.type == 'REROUTE' and node.inputs[0].links:
+            node = node.inputs[0].links[0].from_node
+        nodes.append(node)
+    return nodes
+
+
 def package_rig_script(output):
     """Copy the SFM IK rig script of ``output``'s graph from the game root into the content root, at
     the same place under it (``scripts/sfm/animset/<name>.py``); returns the copy, or ``None`` when
     the graph has no IK rig. Raises ``FileNotFoundError`` when the compile left no script."""
-    links = output.inputs['SFM rig'].links
-    if not links:
+    rigs = feeding(output.inputs['SFM rig'])
+    if not rigs:
         return None
     plan = sourceio_module('source1.export_graph.plan')
     relative = PurePosixPath(sourceio_module('source1.model_export.sfm_rig').SCRIPT_DIRECTORY,
-                             f'{links[0].from_node.script_name}.py')
+                             f'{rigs[0].script_name}.py')
     source = plan.root(output.game_root, 'game root').joinpath(*relative.parts)
     if not source.is_file():
         raise FileNotFoundError(f'No rig script at {source}: compile first')
@@ -819,6 +864,33 @@ def package_rig_script(output):
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, target)
     return target
+
+
+def piece_outputs(tree) -> list:
+    """The bonemergeable pieces' model outputs of ``tree``, in the order Build made them."""
+    return [node for node in tree.nodes if node.get(PIECE_TAG)]
+
+
+def piece_model_path(model_path: str, file: str) -> str:
+    """``<file>.mdl`` in the folder of the main model's ``model_path``."""
+    return str(PurePosixPath(model_path).with_name(f'{file}.mdl'))
+
+
+def piece_flex_plan(settings, row):
+    """Flex plan of mesh ``row`` alone: only flexes with shape keys on it, the panel mutes, and the
+    shape keys skipped on the character (muted on some mesh, dividers) skipped here too."""
+    skipped = scene_flex_plan(settings).skipped_names
+    meshes = [MeshShapes(mesh.object_name, tuple((name, mute or name in skipped) for name, mute in mesh.shapes))
+              for mesh in mesh_shapes([row])]
+    return plan_flex(meshes, muted_names(settings))
+
+
+def apply_piece_settings(piece, output):
+    """Copy main model output ``output``'s settings into ``piece``, with the piece's own model path
+    (Build and Run call this after :func:`apply_output_settings`)."""
+    for prop in _PIECE_PROPS:
+        setattr(piece, prop, getattr(output, prop))
+    piece.model_path = piece_model_path(output.model_path, default_entry_name(piece[PIECE_TAG]))
 
 
 def apply_output_settings(output, settings):
@@ -829,6 +901,25 @@ def apply_output_settings(output, settings):
     from . import links  # links imports this module
     for link in links.MODEL_LINKS:
         link.forward(settings, output)
+
+
+def _plan_pieces(settings, parts):
+    """``[(mesh row, flex plan)]`` of every mesh choice of a ticked bodygroup; raises
+    :class:`PlanError` when two models would get the same file name."""
+    ticked = {group.name for group in settings.bodygroups if group.bonemerge}
+    rows = {row.obj.name: row for row in settings.meshes if row.obj is not None}
+    files = {PurePosixPath(settings.model_path).stem.casefold(): f'the model ({settings.model_path})'}
+    planned = []
+    for name, choices, _blank in parts.bodygroups:
+        if name not in ticked:
+            continue
+        for choice in choices:
+            owner = files.setdefault(choice.file.casefold(), choice.key)
+            if owner != choice.key:
+                raise PlanError(f'Bonemergeable {choice.file}.mdl: {choice.key} and {owner} get the same '
+                                'file name; rename one')
+            planned.append((rows[choice.key], piece_flex_plan(settings, rows[choice.key])))
+    return planned
 
 
 def _check_bone_table(table):
@@ -858,18 +949,15 @@ def _plan_helpers(settings):
     return recipes
 
 
-def _build_helpers(tree, rig, recipes):
-    """One SourceIO Helper bone node per recipe; returns their output sockets."""
-    sockets = []
-    for index, recipe in enumerate(recipes):
-        node = _node(tree, 'SourceIOHelperBoneNode', (1200, -800 - 300 * index), armature=rig,
-                     bone=recipe.bone, control_bone=recipe.control, label=recipe.bone)
-        for source in recipe.triggers:
-            trigger = node.triggers.add()
-            for name in ('tolerance', 'control_rotation', 'helper_rotation', 'helper_location'):
-                setattr(trigger, name, getattr(source, name))
-        sockets.append(node.outputs['Helper bone'])
-    return sockets
+def _build_helper(tree, rig, recipe):
+    """SourceIO's Helper bone node of ``recipe``; returns its output socket."""
+    node = _node(tree, 'SourceIOHelperBoneNode', (900, 0), armature=rig,
+                 bone=recipe.bone, control_bone=recipe.control, label=recipe.bone)
+    for source in recipe.triggers:
+        trigger = node.triggers.add()
+        for name in ('tolerance', 'control_rotation', 'helper_rotation', 'helper_location'):
+            setattr(trigger, name, getattr(source, name))
+    return node.outputs['Helper bone']
 
 
 def _plan_jiggles(settings):
@@ -893,19 +981,17 @@ def _plan_jiggles(settings):
     return tuple(planned)
 
 
-def _build_jiggles(tree, rig, planned, top):
-    """One SourceIO Jiggle bone node per recipe, from ``top`` down, tagged with its chain's uid;
-    returns their output sockets."""
-    sockets = []
-    for row, recipes in planned:
-        nodes = []
-        for recipe in recipes:
-            node = _node(tree, 'SourceIOJiggleBoneNode', (1200, top - 700 * len(sockets)), bone=recipe.bone)
-            node[jiggle.JIGGLE_TAG] = row.uid
-            nodes.append(node)
-            sockets.append(node.outputs['Jiggle bone'])
-        jiggle.fill_nodes(nodes, recipes, rig)
-    return sockets
+def _build_jiggle_chain(tree, rig, row, recipes):
+    """One SourceIO Jiggle bone node per recipe of chain ``row``, side by side ending at x 900, tagged
+    with the chain's uid; returns their output sockets."""
+    step = 320  # a jiggle node is 260 wide
+    nodes = []
+    for index, recipe in enumerate(recipes):
+        node = _node(tree, 'SourceIOJiggleBoneNode', (900 - step * (len(recipes) - 1 - index), 0), bone=recipe.bone)
+        node[jiggle.JIGGLE_TAG] = row.uid
+        nodes.append(node)
+    jiggle.fill_nodes(nodes, recipes, rig)
+    return [node.outputs['Jiggle bone'] for node in nodes]
 
 
 def sfm_rig_name(model_path):
@@ -931,8 +1017,14 @@ def _plan_sfm_rig(settings):
 
 def _build_sfm_rig(tree, rig, name, target, y):
     """SourceIO's SFM IK rig node, its bones found by SourceIO's Detect bones, linked to ``target``."""
-    node = _node(tree, 'SourceIOSfmIkRigNode', (1200, y), script_name=name)
+    node = _node(tree, 'SourceIOSfmIkRigNode', (900, y), script_name=name)
     sourceio_module('source1.export_graph.rig_graph').detect_rig_bones(tree, node, rig)
+    ik_chains = [link.from_node for link in reversed(node.inputs['IK chains'].links)]  # in socket order
+    if ik_chains:  # two columns to its left, read left to right
+        step_x = max(chain.width for chain in ik_chains) + layout.ITEM_GAP
+        step_y = max(layout.height(chain) for chain in ik_chains) + layout.ITEM_GAP
+        for index, chain in enumerate(ik_chains):
+            chain.location = (node.location.x - step_x * (2 - index % 2), y - step_y * (index // 2))
     tree.links.new(node.outputs['SFM rig'], target)
 
 
@@ -982,6 +1074,7 @@ def build_tree(scene):
     jiggles = _plan_jiggles(settings)
     helpers = _plan_helpers(settings)
     sfm_rig = _plan_sfm_rig(settings)
+    pieces = _plan_pieces(settings, parts)
 
     # Planning succeeded: from here on data is written.
     objects = {obj.name: obj for obj in exported}
@@ -1002,76 +1095,134 @@ def build_tree(scene):
         # SFM's SSAO on in the compiled previews; weights fitted on 128 sampled poses (SourceIO: 24).
         output = _node(tree, 'SourceIOPropModelNode', (1500, 0), name=OUTPUT_NODE_NAME, geometry_format='DMX',
                        compiled_preview_ambient_occlusion=True, fit_weight_poses=128)
-        if settings.bone_table is not None:
-            renames = _node(tree, 'SourceIOBoneRenameNode', (1200, -500), table=settings.bone_table)
-            tree.links.new(renames.outputs['Bone names'], output.inputs['Bone names'])
 
-        def geometry(row, y):
+        def geometry(row, y=0):
             node = _node(tree, 'SourceIOPropGeometryNode', (0, y), obj=objects[row.key],
                          basename=row.file)
             node.rig = settings.rig
             return node.outputs['Geometry']
 
-        y = 0
-        entries = []
-        for row in parts.models:
-            entry = _node(tree, 'SourceIOModelEntryNode', (300, y), entry_name=row.name,
-                          directive='MODEL')
-            tree.links.new(geometry(row, y), entry.inputs['Geometry'])
-            entries.append(entry.outputs['Model'])
-            y -= 250
-        for row, material, centre, side in eyes:
-            entry = _node(tree, 'SourceIOModelEntryNode', (300, y), entry_name=row.entry_name,
-                          directive='MODEL')
-            tree.links.new(geometry(MeshRow(row.obj.name, row.entry_name, 'EYE'), y),
-                           entry.inputs['Geometry'])
-            # SourceIO takes QC angles (toward the model's right): outward is negative on the left.
-            # Pupil Angle moves the origin sideways; the mesh stays where it is.
-            origin = pupil_pivot(centre, row.eye_diameter / 2,
-                                 temporal_axis(settings.rig, row.eye_bone, centre), settings.pupil_angle)
-            eyeball = _node(tree, 'SourceIOEyeballNode', (0, y - 150), eyeball_name=side,
-                            bone=row.eye_bone, position=origin, diameter=row.eye_diameter,
-                            z_angle=-row.iris_angle if side == 'lefteye' else row.iris_angle,
-                            iris_size=row.iris_size * settings.iris_scale / 100 / row.eye_diameter)
-            eyeball.armature, eyeball.material = settings.rig, material
-            tree.links.new(eyeball.outputs['Eyeball'], entry.inputs['Eyeballs'])
-            entries.append(entry.outputs['Model'])
-            y -= 400
-        _link_in_order(tree, entries, output.inputs['Models'])
-
-        groups = []
-        for name, choices, blank in parts.bodygroups:
-            group = _node(tree, 'SourceIOPropBodygroupNode', (300, y), bodygroup_name=name)
-            sockets = [geometry(row, y - 200 * index) for index, row in enumerate(choices)]
-            if blank:
-                sockets.append(_node(tree, 'SourceIOPropBlankNode',
-                                     (0, y - 200 * len(choices))).outputs['Blank'])
-            _link_in_order(tree, sockets, group.inputs['Choices'])
-            groups.append(group.outputs['Bodygroup'])
-            y -= 200 * (len(choices) + 1) + 50
-        _link_in_order(tree, groups, output.inputs['Bodygroups'])
-
-        # Materials in a band below the geometry.
-        vmts = [_build_material(tree, material_rows[material], file_names[material],
-                                settings.material_dir, y - 400 - index * 900).outputs['Material']
-                for index, material in enumerate(used)]
-        _link_in_order(tree, vmts, output.inputs['Materials'])
-
-        if flex.rules:
-            group = _node(tree, 'SourceIOFlexGroupNode', (1200, 300))
+        def flex_group(plan, location):
+            group = _node(tree, 'SourceIOFlexGroupNode', location)
             # The inner graph's own update skips the flex sync; the model tree's, when the
             # outer block ends, syncs it against the meshes once.
             with _flex_sync_paused(group.node_tree), _updates_paused(group.node_tree):
-                _build_flex(group.node_tree, flex, objects)
-            tree.links.new(group.outputs['Flex Rules'], output.inputs['Flex Rules'])
-        # Jiggle bone nodes below the helper nodes, the SFM rig below both.
-        top = -800 - 300 * len(helpers)
-        jiggle_sockets = _build_jiggles(tree, settings.rig, jiggles, top)
-        _link_in_order(tree, _build_helpers(tree, settings.rig, helpers) + jiggle_sockets,
+                _build_flex(group.node_tree, plan, objects)
+            return group.outputs['Flex Rules']
+
+        # One framed section per input of the main output, top down in its socket order.
+        stack = layout.Stack(tree, 0, 1200)
+        entries = []
+        with stack.section('Models & Eyes'):
+            for row in parts.models:
+                with stack.item():
+                    entry = _node(tree, 'SourceIOModelEntryNode', (300, 0), entry_name=row.name,
+                                  directive='MODEL')
+                    tree.links.new(geometry(row), entry.inputs['Geometry'])
+                    entries.append(entry.outputs['Model'])
+            for row, material, centre, side in eyes:
+                with stack.item():
+                    entry = _node(tree, 'SourceIOModelEntryNode', (300, 0), entry_name=row.entry_name,
+                                  directive='MODEL')
+                    tree.links.new(geometry(MeshRow(row.obj.name, row.entry_name, 'EYE')), entry.inputs['Geometry'])
+                    # SourceIO takes QC angles (toward the model's right): outward is negative on the left.
+                    # Pupil Angle moves the origin sideways; the mesh stays where it is.
+                    origin = pupil_pivot(centre, row.eye_diameter / 2,
+                                         temporal_axis(settings.rig, row.eye_bone, centre), settings.pupil_angle)
+                    eyeball = _node(tree, 'SourceIOEyeballNode', (0, -330), eyeball_name=side,
+                                    bone=row.eye_bone, position=origin, diameter=row.eye_diameter,
+                                    z_angle=-row.iris_angle if side == 'lefteye' else row.iris_angle,
+                                    iris_size=row.iris_size * settings.iris_scale / 100 / row.eye_diameter)
+                    eyeball.armature, eyeball.material = settings.rig, material
+                    tree.links.new(eyeball.outputs['Eyeball'], entry.inputs['Eyeballs'])
+                    entries.append(entry.outputs['Model'])
+        _link_in_order(tree, entries, output.inputs['Models'])
+
+        vmts = {}
+        with stack.section('Materials'):
+            for material in used:
+                with stack.item():
+                    vmts[material] = _build_material(tree, material_rows[material], file_names[material],
+                                                     settings.material_dir, 0).outputs['Material']
+        _link_in_order(tree, list(vmts.values()), output.inputs['Materials'])
+
+        groups = []
+        with stack.section('Bodygroups'):
+            for name, choices, blank in parts.bodygroups:
+                with stack.item():
+                    group = _node(tree, 'SourceIOPropBodygroupNode', (300, 0), bodygroup_name=name)
+                    sockets = [geometry(row, -320 * index) for index, row in enumerate(choices)]
+                    if blank:
+                        sockets.append(_node(tree, 'SourceIOPropBlankNode', (0, -320 * len(choices))).outputs['Blank'])
+                    _link_in_order(tree, sockets, group.inputs['Choices'])
+                    groups.append(group.outputs['Bodygroup'])
+        _link_in_order(tree, groups, output.inputs['Bodygroups'])
+
+        with stack.section('Flexes'):
+            if flex.rules:
+                with stack.item():
+                    tree.links.new(flex_group(flex, (900, 0)), output.inputs['Flex Rules'])
+
+        renames = None
+        with stack.section('Bone Renames'):
+            if settings.bone_table is not None:
+                with stack.item():
+                    renames = _node(tree, 'SourceIOBoneRenameNode', (900, 0), table=settings.bone_table)
+                tree.links.new(renames.outputs['Bone names'], output.inputs['Bone names'])
+
+        with stack.section('IK Rig'):
+            if sfm_rig:  # Detect bones puts its chain nodes to its left
+                with stack.item():
+                    _build_sfm_rig(tree, settings.rig, sfm_rig, output.inputs['SFM rig'], 0)
+
+        helper_sockets, chain_sockets = [], []
+        with stack.section('Procedural & Jiggle Bones'):
+            for recipe in helpers:
+                with stack.item():
+                    helper_sockets.append((recipe, _build_helper(tree, settings.rig, recipe)))
+            for row, recipes in jiggles:  # one row per chain, its bones left to right
+                with stack.item():
+                    chain_sockets.append((recipes, _build_jiggle_chain(tree, settings.rig, row, recipes)))
+        _link_in_order(tree, [socket for _, socket in helper_sockets]
+                       + [socket for _, sockets in chain_sockets for socket in sockets],
                        output.inputs['Procedural bones'])
-        if sfm_rig:  # its chain nodes go to its left
-            _build_sfm_rig(tree, settings.rig, sfm_rig, output.inputs['SFM rig'], top - 700 * len(jiggle_sockets))
         apply_output_settings(output, settings)  # last: sets values on the eye nodes too
+        top, bottom = stack.finish()
+        output.location.y = (top + bottom + layout.height(output)) / 2  # level with the frames' middle
+
+        # Bonemergeable pieces right of the lane, below the main output, sharing its material,
+        # helper and jiggle nodes; one row each: mesh, entry (flexes above it), piece output.
+        pieces_stack = layout.Stack(tree, output.location.y - layout.height(output) - 300, 2800, width=0)
+        with pieces_stack.section('Bonemergeable Models'):
+            for row, plan in pieces:
+                with pieces_stack.item():
+                    obj = row.obj
+                    piece = _node(tree, 'SourceIOPropModelNode', (2500, 0),
+                                  name=f'SFM piece {default_entry_name(obj.name)}', geometry_format='DMX',
+                                  compiled_preview_ambient_occlusion=True, fit_weight_poses=128)
+                    piece[PIECE_TAG] = obj.name
+                    entry = _node(tree, 'SourceIOModelEntryNode', (2200, 0),
+                                  entry_name=default_entry_name(obj.name), directive='MODEL')
+                    mesh = geometry(MeshRow(obj.name, row.entry_name, 'BODYGROUP'))
+                    mesh.node.location.x = 1900
+                    tree.links.new(mesh, entry.inputs['Geometry'])
+                    tree.links.new(entry.outputs['Model'], piece.inputs['Models'])
+                    own = dict.fromkeys(slot.material for slot in obj.material_slots if slot.material)
+                    _link_in_order(tree, [vmts[material] for material in own], piece.inputs['Materials'])
+                    if plan.rules:
+                        tree.links.new(flex_group(plan, (2200, 300)), piece.inputs['Flex Rules'])
+                    bones = weighted_bones(obj)
+                    _link_in_order(tree, [socket for recipe, socket in helper_sockets if recipe.bone in bones]
+                                   + [socket for recipes, sockets in chain_sockets
+                                      if any(recipe.bone in bones for recipe in recipes) for socket in sockets],
+                                   piece.inputs['Procedural bones'])
+                    if renames is not None:
+                        tree.links.new(renames.outputs['Bone names'], piece.inputs['Bone names'])
+                    apply_piece_settings(piece, output)
+        pieces_stack.finish()
+        layout.route(tree, stack, [output, *piece_outputs(tree)])
+        for node in tree.nodes:  # new nodes start selected: the tree opens with none
+            node.select = False
     tree[STALE_TAG] = json.dumps(part_signatures(settings))  # for the Build panel's warning
     return tree
 

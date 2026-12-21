@@ -15,7 +15,7 @@ from SourceIO.blender_bindings.source1.model_export.procedural_bones import (
 from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
 from SourceIO.blender_bindings.source1.export_graph.procedural_graph import armature_rest_bones
 from sourceio_ui import procedural
-from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
+from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree, feeding
 from sourceio_ui.flex_plan import PlanError
 from sourceio_ui.scan import scan_scene
 from sourceio_ui.tests import fixtures
@@ -436,7 +436,7 @@ class BuildHelperTest(ProceduralTest):
     def test_build_writes_the_helpers_in_list_order(self):
         tree = build_tree(self.scene)
         output = tree.nodes[OUTPUT_NODE_NAME]
-        nodes = [link.from_node for link in output.inputs['Procedural bones'].links]
+        nodes = feeding(output.inputs['Procedural bones'])
         self.assertEqual([node.bone for node in nodes], ['DEF-upper_arm.R.001', 'DEF-forearm.R.001'])
         plan = plan_model(output)
         self.assertIn('$proceduralbones', plan.qc_text)
