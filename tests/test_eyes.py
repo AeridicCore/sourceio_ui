@@ -8,7 +8,7 @@ import numpy as np
 from mathutils import Color, Vector
 
 from sourceio_ui.eyes import (
-    eye_bone, eye_centre, eye_diameter, eye_side, front_uv, iris_coverage, separate_eyeball)
+    eye_bone, eye_centre, eye_diameter, eye_side, front_uv, iris_coverage, mirrored_name, separate_eyeball)
 from sourceio_ui.build import PlanError, build_tree
 from sourceio_ui.scan import scan_scene
 from sourceio_ui.tests import fixtures
@@ -161,6 +161,22 @@ class IrisPairingTest(unittest.TestCase):
         self.assertEqual(self.row('eyeball_r').iris_image, bpy.data.images['pupil_r.png'])
         self.assertEqual(len(bpy.data.images), count)
 
+    def test_existing_mirror_with_the_side_mid_name_is_used(self):
+        for picked, existing in (('eyeball_L_color', 'eyeball_R_color'), ('iris_Left_blue', 'iris_Right_blue'),
+                                 ('Eye_L_Iris.png', 'eye_r_iris.png')):  # any letter case
+            with self.subTest(picked=picked):
+                self.row('eyeball_r').iris_image = None
+                mirror = bpy.data.images.new(existing, 4, 4)
+                count = len(bpy.data.images)
+                self.row('eyeball_l').iris_image = bpy.data.images.new(picked, 4, 4)
+                self.assertEqual(self.row('eyeball_r').iris_image, mirror)
+                self.assertEqual(len(bpy.data.images), count + 1)  # only the picked one is new
+
+    def test_mirrored_copy_flips_the_side_mid_name(self):
+        self.row('eyeball_r').iris_image = None
+        self.row('eyeball_l').iris_image = bpy.data.images.new('eyeball_L_color', 4, 4)
+        self.assertEqual(self.row('eyeball_r').iris_image.name, 'eyeball_R_color')
+
     def test_one_material_on_both_eyes_is_split_and_builds(self):
         shared = bpy.data.materials['eyeball_l']
         shared.name = 'eye'  # names no side: stays on the left eye, the copy is 'eye.R'
@@ -193,6 +209,17 @@ class IrisPairingTest(unittest.TestCase):
         self.row('eyeball_l').iris_image = bpy.data.images['pupil_l.png']
         self.assertEqual(self.s['eye_r'].material_slots[0].material, bpy.data.materials['eyeball_r'])
         self.assertEqual(self.row('eyeball_r').iris_image, bpy.data.images['pupil_r.png'])
+
+
+class MirroredNameTest(unittest.TestCase):
+    def test_flips_a_side_marker_anywhere(self):
+        cases = {('iris.L', 'R'): 'iris.R', ('pupil_l.png', 'R'): 'pupil_r.png',
+                 ('eyeball_L_color', 'R'): 'eyeball_R_color', ('eyeball_R_color', 'L'): 'eyeball_L_color',
+                 ('iris_Left_blue', 'R'): 'iris_Right_blue', ('Eye_L_Iris.png', 'R'): 'Eye_R_Iris.png',
+                 ('Lucy_iris', 'R'): 'Lucy_iris.R', ('eye', 'L'): 'eye.L'}
+        for (name, side), expected in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(mirrored_name(name, side, image=name.endswith('.png')), expected)
 
 
 class SeparateEyeballTest(unittest.TestCase):

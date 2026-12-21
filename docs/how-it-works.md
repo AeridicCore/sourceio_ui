@@ -414,9 +414,12 @@ bone belongs to the eye mesh using that material).
   change your mesh or material.
 - Picking an *Iris Texture* in the panel (also again, the same image) pairs
   the other eye (`eyes.pair_other_eye`): if its material has no iris texture it gets the
-  image under the mirrored name (`bpy.utils.flip_name`, extension kept;
-  `<name>.R`/`.L` when the name has no side), or a copy of the picked one
-  under that name. When both eyes use the picked material, the other eye's
+  image under the mirrored name (`bpy.utils.flip_name`, extension kept; else
+  the last side marker between separators flipped, `eyeball_L_color` →
+  `eyeball_R_color`, `iris_Left_blue` → `iris_Right_blue`; `<name>.R`/`.L` when
+  the name has no side), or a copy of the picked one under that name. An existing
+  image or material counts whatever its letter case (`eye_r_iris.png`). When both
+  eyes use the picked material, the other eye's
   slots first get a copy of it under the mirrored name (an existing material
   with that name is used instead), with a material row holding the same
   settings; mesh-linked slots shared by both eyes switch to Object links.

@@ -127,7 +127,7 @@ An eye material shows its own fields instead:
 | Setting | What it does |
 |---|---|
 | **Eye Bone** | The bone the eye moves with, usually the head. |
-| **Iris Texture** | The iris picture. **Bake from Material** makes it from a procedural eye shader. Picking one also gives the other eye a mirrored copy (`iris.L` → `iris.R`), unless it has its own; if both eyes share this material, the other eye gets its own copy of it too. |
+| **Iris Texture** | The iris picture. **Bake from Material** makes it from a procedural eye shader. Picking one also gives the other eye its mirror texture if the file has one (`iris.L` → `iris.R`, `eyeball_L_color` → `eyeball_R_color`), else a mirrored copy, unless it has its own; if both eyes share this material, the other eye gets its own copy of it too. |
 | **Separate Eyeball Color** | For an iris picture with the eyeball painted around it: cuts the eyeball out and uses its color. |
 | **Eyeball Texture** / **Color** | The rest of the eye (Eyes shader only), white by default. |
 

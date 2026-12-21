@@ -187,14 +187,35 @@ def no_iris_pairing():
         _pairing_paused -= 1
 
 
+#: A side marker on its own between separators (``eyeball_L_color``, ``iris_Left_blue``).
+_SIDE_TOKEN = re.compile(r'(?<![A-Za-z0-9])(L|R|l|r|Left|Right|left|right|LEFT|RIGHT)(?![A-Za-z0-9])')
+_OTHER_SIDE = {'L': 'R', 'R': 'L', 'l': 'r', 'r': 'l', 'Left': 'Right', 'Right': 'Left',
+               'left': 'right', 'right': 'left', 'LEFT': 'RIGHT', 'RIGHT': 'LEFT'}
+
+
 def mirrored_name(name, side, image=False) -> str:
     """``name`` for the eye on ``side`` (``'L'``/``'R'``): Blender's flipped name (``iris.L`` →
-    ``iris.R``, ``pupil_l.png`` → ``pupil_r.png``), else ``<name>.<side>``."""
+    ``iris.R``, ``pupil_l.png`` → ``pupil_r.png``), else its last side marker between separators
+    flipped (``eyeball_L_color`` → ``eyeball_R_color``), else ``<name>.<side>``."""
     stem, ext = os.path.splitext(name) if image else (name, '')
     if ext.lower() not in _IMAGE_EXTENSIONS:
         stem, ext = name, ''
     flipped = bpy.utils.flip_name(stem)
-    return (flipped if flipped != stem else f'{stem}.{side}') + ext
+    if flipped == stem:
+        marker = next(reversed(list(_SIDE_TOKEN.finditer(stem))), None)
+        flipped = (stem[:marker.start()] + _OTHER_SIDE[marker.group()] + stem[marker.end():] if marker
+                   else f'{stem}.{side}')
+    return flipped + ext
+
+
+def _named(collection, name):
+    """The item of ``collection`` (``bpy.data.images``, ``.materials``) called ``name``, ignoring
+    letter case (``eye_r_iris.png`` for ``Eye_R_Iris.png``), or ``None``."""
+    found = collection.get(name)
+    if found is None:
+        key = name.casefold()
+        found = next((item for item in collection if item.name.casefold() == key), None)
+    return found
 
 
 def _split_material(settings, row, obj, side):
@@ -202,7 +223,7 @@ def _split_material(settings, row, obj, side):
     there is one) with a material row holding ``row``'s settings; returns that row."""
     material = row.mat
     name = mirrored_name(material.name, side)
-    copy = bpy.data.materials.get(name)
+    copy = _named(bpy.data.materials, name)
     if copy is None:
         copy = material.copy()
         copy.name = name
@@ -250,7 +271,7 @@ def pair_other_eye(settings, material_row):
         if other_row is None or other_row.iris_image is not None or other_row.shader not in {'EYES', 'EYEREFRACT'}:
             return None
     name = mirrored_name(image.name, 'R' if sides[other] == 'righteye' else 'L', image=True)
-    mirror = bpy.data.images.get(name)
+    mirror = _named(bpy.data.images, name)
     if mirror is None:
         mirror = image.copy()
         mirror.name = name
