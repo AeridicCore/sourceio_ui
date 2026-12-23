@@ -1,14 +1,15 @@
 """Flexes panel rows: sliders mirrored across meshes, panel mutes kept out of Build and SourceIO's export."""
 
 import unittest
+from unittest.mock import patch
 
 import bpy
 
 from SourceIO.blender_bindings.source1.export_graph.plan import plan_model
-from sourceio_ui import flex_rows, stale
+from sourceio_ui import build, flex_rows, stale
 from sourceio_ui.build import OUTPUT_NODE_NAME, build_tree
 from sourceio_ui.flex_plan import plan_flex
-from sourceio_ui.scan import mesh_shapes
+from sourceio_ui.scan import mesh_shapes, scan_scene
 from sourceio_ui.tests import test_build
 
 
@@ -90,6 +91,42 @@ class FlexRowsTest(unittest.TestCase):
         self.assertEqual(stale.changed_parts(self.settings), [])
         self.row('Smile').mute = True
         self.assertEqual(stale.changed_parts(self.settings), ['Flexes'])
+
+    def still(self, obj, name):
+        """``name`` on ``obj`` made a copy of its basis: a key that moves nothing."""
+        key = self.key(obj, name)
+        key.data[0].co = key.relative_key.data[0].co
+
+    def test_every_scan_unticks_flexes_that_move_nothing(self):
+        self.s['head'].shape_key_add(name='Blank', from_mix=False)  # a copy of the basis
+        self.still('head', 'JawOpen')  # but the correctives it drives move
+        self.still('shirt', 'BodyCurvy')  # but the body's moves
+        self.assertEqual(scan_scene(self.scene), ['Blank'])
+        self.assertEqual([row.name for row in self.settings.flexes if row.mute], ['Blank'])
+        self.row('Blank').mute = False
+        self.assertEqual(scan_scene(self.scene), ['Blank'])  # not only the first scan
+        self.assertTrue(self.row('Blank').mute)
+        self.assertEqual(scan_scene(self.scene), [])  # already unticked
+
+    def test_compile_check_counts_the_flex_keys_the_built_in_compiler_gets(self):
+        # Face keys copied onto an accessory: the shirt's JawOpen moves nothing
+        self.s['shirt'].shape_key_add(name='JawOpen', from_mix=False)
+        flex_rows.refresh(self.settings)
+        keys = sum(len(flex_rows.rule_targets(rule)) for rule in flex_rows.scene_flex_plan(self.settings).rules)
+        self.settings.compiler = 'DIRECT'
+        with patch.object(build, 'FLEX_KEY_LIMIT', keys):
+            self.assertEqual(build.flex_key_problem(self.settings), '')
+        with patch.object(build, 'FLEX_KEY_LIMIT', keys - 1), \
+                patch.object(build, 'sourceio_drops_static_keys', return_value=False):
+            problem = build.flex_key_problem(self.settings)
+            self.assertIn(f'{keys} flex keys', problem)
+            self.assertIn(f'1 of them move nothing ({self.s["shirt"].name}: 1)', problem)
+        with patch.object(build, 'FLEX_KEY_LIMIT', keys - 1), \
+                patch.object(build, 'sourceio_drops_static_keys', return_value=True):
+            self.assertEqual(build.flex_key_problem(self.settings), '')  # SourceIO leaves that one out
+        self.settings.compiler = 'STUDIOMDL'  # SFM's studiomdl isn't held to 512
+        with patch.object(build, 'FLEX_KEY_LIMIT', 1):
+            self.assertEqual(build.flex_key_problem(self.settings), '')
 
     def test_depsgraph_refresh_follows_new_keys(self):
         self.s['head'].shape_key_add(name='Pout')

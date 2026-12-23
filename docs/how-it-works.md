@@ -81,6 +81,18 @@ pose, measured to the bone segment in world space, blended by inverse
 distance. Only bones the mesh already has weights for count; a mesh with none
 uses every deform bone. The count refreshes on Scan and after the fix.
 
+On an Eye row the ⚠ can also be `both_eyes`: Scan found the mesh holding both
+eyes (`eyes.holds_both_eyes`). Its faces are grouped by loose part and
+material, and their rest-world centres lie on both sides of X = 0. That
+catches eyes joined at the middle with a material each, while one eyeball
+wider than its offset from the middle stays one group. *Split Eye Mesh*
+(selected row, Object Mode) copies the mesh into `<name>.L` and `<name>.R`,
+each with its side's groups, only the materials it uses, and nothing
+selected, so a leftover selection can't move the eye's centre. Modifiers,
+vertex groups, parent and shape keys come along. The original is hidden and
+set to Skip, and a Scan makes the copies Eye rows with the original's eye
+bone and iris angle.
+
 #### Bodygroups
 
 Inside Models. Works like Blender's bone collections:
@@ -95,6 +107,7 @@ Inside Models. Works like Blender's bone collections:
 | **Select** / **Deselect** | Select the bodygroup's meshes in the viewport. |
 | Contents list and arrows | Order of the choices. The first is the one SFM shows by default. |
 | **Blank** | A switched-off choice after the meshes (on by default). |
+| **Hidden** | Drawn when Blank is on: the blank choice goes before the meshes instead, so it is the default and the bodygroup starts switched off in SFM. |
 | **Create Bonemergeable .MDL** | Every mesh choice is also its own model output (`SFM piece <file>`, model path `<Model Path folder>/<file>.mdl`, `<file>` its mesh file name), compiled, exported, previewed and packaged right after the main model by the Build panel's buttons. It has one `$model` (the mesh), only that mesh's materials (the main model's VMT nodes), Bone Renames, and the flexes planned on that mesh alone: only shape keys it has, panel mutes and keys skipped on the character skipped too; a corrective whose parts aren't all on the mesh is its own slider. It gets the helpers whose helper bone, and the jiggle chains of which any bone, has weight on the mesh. The compiler keeps the bones the mesh and its helpers use (with their parents) and drops the rest, which bonemerge doesn't need. Build refuses two models with the same file name. Live preview and Simulate stay on the main model. |
 
 Selection comes from the viewport or any Outliner (with Sync Selection on),
@@ -368,7 +381,7 @@ the eyeball diameter, iris size and eye bone.
    nose. The ↺ button beside **Store Eye Position** puts it back between the
    eyes (the spot Build uses when it was never placed).
 3. **Store Eye Position** keeps the point and deletes the empty. The first
-   Store also sets *Pupil Angle* to the centred value.
+   Store also sets *Eyes Convergence Offset* to the optimal convergence angle.
 
 The `eyes` attachment sits at the eye position, facing it from between the
 eyes, and `$eyeposition` copies it. `lefteye` and `righteye` get the same
@@ -376,7 +389,7 @@ rotation at each eye's side and height, the same distance ahead. Rotations
 are written the way QC authors write them (`rotate -90 -90 0` on an upright
 head bone). With two Eye meshes and no stored eye position, Build stores the
 default one between the eyes, as if you had placed and stored it without
-moving the empty. It also centres *Pupil Angle* if it's still 0. With an
+moving the empty. It also centres *Eyes Convergence Offset* if it's still 0. With an
 empty being placed, Build leaves it alone. With one Eye mesh and no stored
 position, SourceIO places the attachments at the eye, facing forward, and warns.
 
@@ -386,19 +399,41 @@ position, SourceIO places the attachments at the eye, facing forward, and warns.
 |---|---|
 | Shader | Eyes (dx8, default) or EyeRefract. |
 | Eye Range | Range of the `eyes_updown` / `eyes_rightleft` controllers, ±90° by default. |
-| Pupil Angle | How far a pupil looking straight ahead moves toward the outer corners (negative: toward the nose). See below. |
+| Eyes Convergence Offset | How far a pupil looking straight ahead moves toward the outer corners (negative: toward the nose). See below. (Stored as `pupil_angle`.) |
 | Iris Angle | How far the irises turn outward (Valve uses 2–4°). Build gives the left eye the QC's negative sign. |
-| Diameter | Eyeball diameter, measured from the mesh. |
-| Iris Size | Size of the iris texture on the eye, as a percentage of the measured or baked width (100%). The resulting width is listed below it. |
+| Diameter | Eyeball diameter, measured from the mesh or stored from the spheres. |
+| Iris Size | Size of the iris texture on the eye, as a percentage of the measured or baked width (100%). Below it, each eyeball's QC numbers (`build.eyeball_qc_lines`, from the same `eyeball_values` Build uses, rounded to float32 like the Eyeball node): `X: ±x Y: y Z: z \| diameter angle iris` when the eyes mirror each other within 1e-6, else one line per eye. |
 
-*Pupil Angle*: Source turns the pupil around the exported eyeball centre.
+**Eyeballs** (`eyes.SCB_OT_PlaceEyeballs`): an eye's centre is
+`eyes.eyeball_centre`, the stored sphere's when placed, else the mesh's vertex
+average (the selection's, if any). A flat eye shell puts that average on the
+shell, while Source's eyeball is a sphere behind it. *Place Eyeballs* adds a
+wireframe UV sphere per Eye row: a unit-sphere mesh (not rendered, drawn in
+front, tagged `eyes.SPHERE_TAG` so Scan leaves it out) scaled to the eye's
+radius. The left eye's is parented to the eye bone like the eye position
+empty. The right one shares its mesh and follows it, mirrored across X = 0
+(Copy Location with X inverted, Copy Scale), and can't be selected. *Store
+Eyeballs* takes the left sphere's rest-world centre and its diameter, 2 ×
+the largest world scale (SourceIO's rule for a sphere of size 1), gives the
+right eye the mirror image, measures the iris
+width again from the new centres, and deletes the spheres and their mesh. The centre feeds
+Build's eyeball, the optimal convergence angle, the default eye position, the
+iris measurement and the iris bake. *Place Eye Position*'s re-measure leaves a
+stored diameter alone. ↺ puts the sphere on the mesh's measured centre and
+size; ✕ forgets the spheres and measures again. Place and Store refuse an Eye
+mesh that holds both eyes, checked then rather than from Scan's flag (which
+they set, so the ⚠ and *Split Eye Mesh* show): one sphere over both eyes has
+no mirror, and the default eye position would land on that one eye. *Split
+Eye Mesh* deletes a sphere left on the mesh it splits.
+
+*Eyes Convergence Offset*: Source turns the pupil around the exported eyeball centre.
 When a lattice moves the visible eye away from that centre, the pupil reaches
 one corner early and rolls past it while never reaching the other. Build
 moves the exported centre sideways along the eye bone's X by
 radius × tan(angle); the meshes stay as they are and the per-eye attachments
-follow. The hint below the field is the angle that centres the pivot under
-the visible eye (after modifiers), where the pupil travels equally far both
-ways.
+follow. *Optimal convergence angle*, below the field, is the angle that
+centres the pivot under the visible eye (after modifiers), where the pupil
+travels equally far both ways.
 
 **Per eye**: set in Materials when the eye material is selected there (the
 bone belongs to the eye mesh using that material).
@@ -454,6 +489,13 @@ keys Build will mute, and the controllers it will rename.
 - Keys named like `=== Section ===` are dividers and are always left out.
 - Keep it at 128 flex controllers or fewer: SFM's studiomdl and HLMV crash at
   129. A stereo controller counts as two, and the eyes add their own.
+- Flex keys are counted apart from controllers: each rule target `(mesh, shape
+  key)` is one. SourceIO's own studiomdl (*Built-in studiomdl*, *Direct
+  Export*) stops at 512, and an older SourceIO sends keys that move nothing too
+  (the compiler drops them only after counting them). **Compile** runs
+  `build.flex_key_problem` first and stops with the count and the meshes whose
+  keys move nothing, instead of failing after every mesh is captured. SFM's
+  studiomdl.exe takes more (600 compiled in a test).
 
 **The list** (`settings.flexes`, `flex_rows.py`) has a row per controller of the
 plan made without panel mutes (Scan and the depsgraph handler refresh it when a
@@ -462,6 +504,12 @@ follows its name). Its sliders store nothing: they read the key's value on the
 first exported mesh that has it and write it on every one (a stereo row's Left
 and Right: `X.L`, `X.R`). Below the list, the selected row's meshes and the
 correctives (`A_B`, `A.L_B`) whose rule reads it.
+
+**Scan unticks flexes that do nothing** (`flex_rows.untick_static_flexes`, on
+every scan): a controller whose rule targets, its correctives included, all
+move no vertex from their reference key. That's measured like SourceIO, under
+1e-6 after the object's scale and the Model Scale. Ticking one again lasts
+until the next scan.
 
 **Unticked rows** (panel mutes): `plan_flex(…, muted)` skips their keys and
 every rule reading them, so Build makes no rule nodes, and the counts and the

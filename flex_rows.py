@@ -8,7 +8,9 @@ mutes those keys on the meshes while SourceIO runs, and puts them back after.
 
 from contextlib import contextmanager
 
-from .flex_plan import CorrectiveRule, PlanError, SidedRule, plan_flex, rule_controllers
+import numpy as np
+
+from .flex_plan import CorrectiveRule, PlanError, SidedRule, plan_flex, rule_controllers, rule_shapes
 from .scan import mesh_shapes
 
 #: Scene name → the shape-key layout :func:`refresh_if_changed` last saw.
@@ -89,6 +91,50 @@ def refresh_if_changed(scene) -> bool:
         return False
     _layouts[scene.name] = layout
     return refresh(settings)
+
+
+def rule_targets(rule) -> tuple[tuple[str, str], ...]:
+    """The ``(object, shape key)`` pairs ``rule`` drives: one flex key each in the compiled model."""
+    return tuple((rule.object_name, shape) for shape in rule_shapes(rule))
+
+
+def static_keys(settings, targets) -> set[tuple[str, str]]:
+    """The ``(object, shape key)`` pairs of ``targets`` that move no vertex from their reference key,
+    measured like SourceIO: under 1e-6 once the object's scale and the Model Scale apply."""
+    objects = {row.obj.name: row.obj for row in settings.meshes if row.obj is not None}
+    static = set()
+    for object_name, shape in targets:
+        obj = objects[object_name]
+        key = obj.data.shape_keys.key_blocks[shape]
+        moved, reference = (np.empty(len(obj.data.vertices) * 3, np.float32) for _ in range(2))
+        key.data.foreach_get('co', moved)
+        key.relative_key.data.foreach_get('co', reference)
+        scale = settings.model_scale * max(map(abs, obj.matrix_world.to_scale()))
+        if np.abs(moved - reference).max(initial=0.0) * scale <= 1e-6:
+            static.add((object_name, shape))
+    return static
+
+
+def untick_static_flexes(settings) -> list[str]:
+    """Untick the panel flexes whose shape keys, and the correctives they drive, move nothing on every
+    mesh; returns their names. Ticked-again rows are unticked on the next call too."""
+    try:
+        plan = plan_flex(mesh_shapes(settings.meshes))
+    except PlanError:
+        return []
+    stereo = {controller.name for controller in plan.controllers if controller.stereo}
+    driven = {}
+    for rule in plan.rules:
+        for controller in rule_controllers(rule, stereo):
+            driven.setdefault(controller, []).extend(rule_targets(rule))
+    static = static_keys(settings, {target for targets in driven.values() for target in targets})
+    unticked = []
+    for row in settings.flexes:
+        targets = driven.get(row.name)
+        if not row.mute and targets and static.issuperset(targets):
+            row.mute = True
+            unticked.append(row.name)
+    return unticked
 
 
 def row_info(settings, row, plan) -> tuple[list[str], list[str]]:

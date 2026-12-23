@@ -16,21 +16,24 @@ STALE_TAG = 'sio_built_from'
 
 def _models(settings) -> tuple:
     """The mesh rows (object, role, QC name, the eye settings Build writes into the eyeball nodes
-    and no link syncs), the eye materials' shaders (only Build switches eye shaders), Pupil Angle
-    and the rig."""
+    and no link syncs, a stored eyeball sphere's centre), the eye materials' shaders (only Build
+    switches eye shaders), the Eyes Convergence Offset and the rig."""
     rows = [row for row in settings.meshes if row.obj is not None]
     shaders = {row.mat: row.shader for row in settings.materials if row.mat is not None}
     eye_shaders = tuple((slot.material.name, shaders.get(slot.material)) for row in rows if row.role == 'EYE'
                         for slot in row.obj.material_slots if slot.material is not None)
-    return (tuple((row.obj.name, row.role, row.entry_name, row.eye_bone, row.eye_diameter, row.iris_angle)
+    # The centre only when placed: trees built before spheres existed keep their signature.
+    return (tuple((row.obj.name, row.role, row.entry_name, row.eye_bone, row.eye_diameter, row.iris_angle,
+                   *((tuple(row.eyeball_centre),) if row.eyeball_placed else ()))
                   for row in rows),
             eye_shaders, settings.pupil_angle, settings.rig.name if settings.rig is not None else None)
 
 
 def _bodygroups(settings) -> tuple:
-    # The flag only when ticked: trees built before it existed keep their signature.
+    # The flags only when ticked: trees built before they existed keep their signature.
     return tuple((group.name, tuple(choice.obj.name for choice in group.choices if choice.obj), group.blank)
-                 + (('bonemerge',) if group.bonemerge else ()) for group in settings.bodygroups)
+                 + (('bonemerge',) if group.bonemerge else ())
+                 + (('hidden',) if group.blank and group.hidden else ()) for group in settings.bodygroups)
 
 
 def _flexes(settings):

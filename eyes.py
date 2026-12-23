@@ -32,7 +32,7 @@ IRIS_TAG = 'sio_iris'
 
 def _rest_world(obj):
     """``obj``'s world matrix with its armature parents at rest, as SourceIO exports."""
-    capture = sourceio_module('source1.model_export.dmx_capture')
+    capture = sourceio_module('source1.model_export.geometry_capture')
     return capture.rest_world_matrix(obj) if capture else obj.matrix_world.copy()
 
 
@@ -51,6 +51,12 @@ def eye_centre(obj) -> Vector:
     return _rest_world(obj) @ (sum(picked, Vector()) / len(picked))
 
 
+def eyeball_centre(row) -> Vector:
+    """An Eye row's eyeball centre (world, rig at rest): its stored sphere's (Place Eyeballs), else
+    :func:`eye_centre` of its mesh."""
+    return Vector(row.eyeball_centre) if row.eyeball_placed else eye_centre(row.obj)
+
+
 def temporal_axis(rig, bone_name, centre) -> Vector:
     """Unit X of ``bone_name`` at rest, pointing to the side ``centre`` is on (toward that eye's
     outer corner)."""
@@ -60,14 +66,14 @@ def temporal_axis(rig, bone_name, centre) -> Vector:
 
 
 def pupil_pivot(centre, radius, axis, angle) -> Vector:
-    """The eyeball origin exported for Pupil Angle ``angle`` (degrees): ``centre`` moved along
+    """The eyeball origin exported for Eyes Convergence Offset ``angle`` (degrees): ``centre`` moved along
     ``axis`` by ``radius`` x tan(angle), so a pupil looking straight ahead lands where it would
     after turning ``angle`` toward the outer corner (negative: toward the nose)."""
     return centre + axis * radius * tan(radians(angle))
 
 
 def centred_pupil_angle(row, rig) -> float:
-    """The Pupil Angle that puts the eyeball origin under the visible eye: the middle of the mesh
+    """The Eyes Convergence Offset that puts the eyeball origin under the visible eye: the middle of the mesh
     after its modifiers (a lattice may move it), across the head."""
     obj = row.obj
     evaluated = obj.evaluated_get(bpy.context.evaluated_depsgraph_get())
@@ -79,7 +85,7 @@ def centred_pupil_angle(row, rig) -> float:
         evaluated.to_mesh_clear()
     low = Vector([min(p[i] for p in points) for i in range(3)])
     high = Vector([max(p[i] for p in points) for i in range(3)])
-    centre = eye_centre(obj)
+    centre = eyeball_centre(row)
     axis = temporal_axis(rig, row.eye_bone, centre)
     return degrees(atan(((low + high) / 2 - centre).dot(axis) / (row.eye_diameter / 2)))
 
@@ -123,8 +129,35 @@ def eye_bone(obj, rig) -> str:
     return bone.name
 
 
+def _eye_groups(bm, world) -> list[tuple[list, float]]:
+    """``(faces, x)`` per loose part and material of ``bm``: an eye is one or more of these, each
+    centred (``x``, world X at rest) on its eye's side."""
+    part_of, part = {}, 0
+    for start in bm.verts:
+        if start in part_of:
+            continue
+        part_of[start] = part
+        stack = [start]
+        while stack:
+            for edge in stack.pop().link_edges:
+                for other in edge.verts:
+                    if other not in part_of:
+                        part_of[other] = part
+                        stack.append(other)
+        part += 1
+    groups = {}
+    for face in bm.faces:
+        groups.setdefault((part_of[face.verts[0]], face.material_index), []).append(face)
+    result = []
+    for faces in groups.values():
+        verts = {vert for face in faces for vert in face.verts}
+        result.append((faces, sum((world @ vert.co).x for vert in verts) / len(verts)))
+    return result
+
+
 def holds_both_eyes(obj) -> bool:
-    """The mesh has loose parts centred on both sides of X = 0 (two eyes in one mesh).
+    """The mesh has eyes on both sides of X = 0: its faces, grouped by loose part and material,
+    centre on both sides (two eyes in one mesh, also joined at the middle with a material each).
 
     Counting vertices per side is not enough: an eyeball sphere shaped by a
     lattice (Loona) can be wider than its offset from the middle.
@@ -137,28 +170,44 @@ def holds_both_eyes(obj) -> bool:
         bm.from_mesh(obj.data)
         owned = True
     try:
-        world = _rest_world(obj)
-        seen, sides = set(), set()
-        for start in bm.verts:
-            if start in seen:
-                continue
-            seen.add(start)
-            stack, part = [start], []
-            while stack:
-                vert = stack.pop()
-                part.append(vert)
-                for edge in vert.link_edges:
-                    other = edge.other_vert(vert)
-                    if other not in seen:
-                        seen.add(other)
-                        stack.append(other)
-            x = sum((world @ vert.co).x for vert in part) / len(part)
-            if abs(x) > 1e-6:
-                sides.add(x > 0)
+        sides = {x > 0 for _, x in _eye_groups(bm, _rest_world(obj)) if abs(x) > 1e-6}
         return len(sides) == 2
     finally:
         if owned:
             bm.free()
+
+
+def split_eye_mesh(obj):
+    """``(left, right)``: copies of ``obj`` named ``<name>.L`` and ``<name>.R`` (+X is the
+    character's left), each with its side's faces (:func:`holds_both_eyes`' groups) and only the
+    materials they use, nothing selected. Modifiers, vertex groups, parent and shape keys come
+    along; ``obj`` is left as it is."""
+    world = _rest_world(obj)
+    copies = []
+    for left, suffix in ((True, 'L'), (False, 'R')):
+        copy = obj.copy()
+        copy.data = obj.data.copy()
+        copy.name = f'{obj.name}.{suffix}'
+        for collection in obj.users_collection:
+            collection.objects.link(copy)
+        bm = bmesh.new()
+        bm.from_mesh(copy.data)
+        keep = {face for faces, x in _eye_groups(bm, world) if (x > 0) == left for face in faces}
+        bmesh.ops.delete(bm, geom=[face for face in bm.faces if face not in keep], context='FACES_ONLY')
+        bmesh.ops.delete(bm, geom=[vert for vert in bm.verts if not vert.link_faces], context='VERTS')
+        used = sorted({face.material_index for face in bm.faces})
+        for face in bm.faces:
+            face.material_index = used.index(face.material_index)
+        for item in (*bm.verts, *bm.edges, *bm.faces):
+            item.select = False  # a leftover selection would place the eye's centre
+        bm.to_mesh(copy.data)
+        bm.free()
+        materials = [copy.data.materials[index] for index in used]
+        copy.data.materials.clear()
+        for material in materials:
+            copy.data.materials.append(material)
+        copies.append(copy)
+    return tuple(copies)
 
 
 def eye_side(obj, centre) -> str:
@@ -535,7 +584,7 @@ def bake_iris(scene, row, resolution=512):
     obj, settings = row.obj, scene.sio_character
     material = next(slot.material for slot in obj.material_slots if slot.material)
     material_row = next(r for r in settings.materials if r.mat == material)
-    centre = eye_centre(obj)
+    centre = eyeball_centre(row)
     size = row.iris_size or row.eye_diameter
     with _rest_pose(settings.rig):
         depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -647,8 +696,8 @@ class SCB_OT_SeparateEyeball(bpy.types.Operator):
 
 
 def default_eye_position(eye_rows) -> Vector:
-    """Between the eyes: the mean of the Eye meshes' centres, rig at rest."""
-    return sum((eye_centre(row.obj) for row in eye_rows), Vector()) / len(eye_rows)
+    """Between the eyes: the mean of the eyeball centres, rig at rest."""
+    return sum((eyeball_centre(row) for row in eye_rows), Vector()) / len(eye_rows)
 
 
 def _put_empty(empty, rig, bone, point):
@@ -691,8 +740,9 @@ class SCB_OT_PlaceEyePosition(bpy.types.Operator):
             self.report({'ERROR'}, 'Set the eye meshes to Eye in Models first')
             return {'CANCELLED'}
         for row in eyes:  # measured once at Scan; the meshes may have changed since (split, edited)
-            centre = eye_centre(row.obj)
-            row.eye_diameter = eye_diameter(row.obj, centre)
+            centre = eyeball_centre(row)
+            if not row.eyeball_placed:  # a stored sphere sets the diameter
+                row.eye_diameter = eye_diameter(row.obj, centre)
             row.iris_size = iris_coverage(row.obj, centre, settings.rig)
         point = Vector(settings.eye_position) if settings.use_eye_position else default_eye_position(eyes)
         empty = bpy.data.objects.new('eye position', None)
@@ -730,4 +780,212 @@ class SCB_OT_ResetEyePosition(bpy.types.Operator):
         return {'FINISHED'}
 
 
-classes = (SCB_OT_BakeIris, SCB_OT_SeparateEyeball, SCB_OT_PlaceEyePosition, SCB_OT_ResetEyePosition)
+#: Custom property marking the eyeball spheres Place Eyeballs adds: Scan leaves them out.
+SPHERE_TAG = 'sio_eyeball_sphere'
+
+
+def _new_sphere(scene, name, mesh=None):
+    """A wireframe unit-sphere object linked to ``scene`` (its scale is its radius), not rendered;
+    ``mesh``: share that sphere mesh."""
+    if mesh is None:
+        mesh = bpy.data.meshes.new(name)
+        bm = bmesh.new()
+        bmesh.ops.create_uvsphere(bm, u_segments=24, v_segments=12, radius=1.0)
+        bm.to_mesh(mesh)
+        bm.free()
+    sphere = bpy.data.objects.new(name, mesh)
+    sphere.display_type = 'WIRE'
+    sphere.show_in_front = True
+    sphere.hide_render = True
+    sphere[SPHERE_TAG] = 1
+    scene.collection.objects.link(sphere)
+    return sphere
+
+
+def _size_sphere(sphere, radius):
+    sphere.scale = (max(radius, 0.001),) * 3
+
+
+def _drop_sphere(row):
+    """Delete the row's eyeball sphere, and its mesh once no sphere uses it."""
+    sphere, row.eyeball_sphere = row.eyeball_sphere, None
+    if sphere is not None:
+        mesh = sphere.data
+        bpy.data.objects.remove(sphere, do_unlink=True)
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
+
+
+def _sphere_rows(settings) -> list:
+    """The Eye rows that get a sphere, the left eye's first: its sphere is the one to edit."""
+    rows = [row for row in settings.meshes if row.obj is not None and row.role == 'EYE']
+    return sorted(rows, key=lambda row: eye_side(row.obj, eyeball_centre(row)) != 'lefteye')[:2]
+
+
+def _mirrored(point) -> Vector:
+    return Vector((-point.x, point.y, point.z))
+
+
+def _follow_mirrored(sphere, lead):
+    """Make ``sphere`` the mirror image of ``lead`` across X = 0 (location and scale); not selectable."""
+    location = sphere.constraints.new('COPY_LOCATION')
+    location.target, location.invert_x = lead, True
+    sphere.constraints.new('COPY_SCALE').target = lead
+    sphere.hide_select = True
+
+
+def _measure(row, rig):
+    """The eye's diameter and iris width measured from its mesh, around its mesh centre."""
+    centre = eye_centre(row.obj)
+    row.eye_diameter = eye_diameter(row.obj, centre)
+    row.iris_size = iris_coverage(row.obj, centre, rig)
+
+
+class SCB_OT_PlaceEyeballs(bpy.types.Operator):
+    """Place a sphere on each eyeball (move and scale the left eye's; the right one mirrors it),
+    then press again to store them: the eyeball centre and diameter come from the spheres instead
+    of the eye meshes"""
+    bl_idname = 'sio_character.place_eyeballs'
+    bl_label = 'Place Eyeballs'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        rows = _sphere_rows(settings)
+        if not rows:
+            self.report({'ERROR'}, 'Set the eye meshes to Eye in Models first')
+            return {'CANCELLED'}
+        # Checked here, not from Scan's flag: one sphere on both eyes has no mirror, and the eye
+        # position would default to that one eye.
+        both = [row for row in rows if holds_both_eyes(row.obj)]
+        if both:
+            for row in both:
+                row.both_eyes = True
+            self.report({'ERROR'}, f'{both[0].obj.name} holds both eyes: select it in Models and press '
+                                   'Split Eye Mesh first')
+            return {'CANCELLED'}
+        if any(row.eyeball_sphere is not None for row in rows):
+            return self._store(settings, rows)
+        lead = None
+        for row in rows:
+            if row.eye_diameter <= 0:
+                _measure(row, settings.rig)
+            sphere = _new_sphere(context.scene, f'eyeball sphere {row.obj.name}', lead and lead.data)
+            if lead is None:
+                _put_empty(sphere, settings.rig, row.eye_bone, eyeball_centre(row))
+                _size_sphere(sphere, row.eye_diameter / 2)  # after placing: that sets the whole matrix
+                lead = sphere
+            else:
+                _follow_mirrored(sphere, lead)
+            row.eyeball_sphere = sphere
+        for obj in context.view_layer.objects:
+            obj.select_set(obj == lead)
+        context.view_layer.objects.active = lead
+        self.report({'INFO'}, 'Move and scale the sphere over the eyeball (the other eye mirrors it), '
+                              'then press Store Eyeballs')
+        return {'FINISHED'}
+
+    def _store(self, settings, rows):
+        lead = next(row.eyeball_sphere for row in rows
+                    if row.eyeball_sphere is not None and not row.eyeball_sphere.constraints)
+        world = _rest_world(lead)
+        centre = world.translation.copy()
+        diameter = 2 * max(world.to_scale())  # a unit sphere; SourceIO's rule for a Sphere empty of size 1
+        for index, row in enumerate(rows):
+            row.eyeball_centre = centre if index == 0 else _mirrored(centre)
+            row.eye_diameter = diameter
+            row.eyeball_placed = True
+            row.iris_size = iris_coverage(row.obj, Vector(row.eyeball_centre), settings.rig)
+        for row in rows:
+            _drop_sphere(row)
+        self.report({'INFO'}, 'Eyeballs stored')
+        return {'FINISHED'}
+
+
+class SCB_OT_ResetEyeballs(bpy.types.Operator):
+    """Put the eyeball sphere back on the eye mesh's own centre and measured size; Store keeps it
+    there"""
+    bl_idname = 'sio_character.reset_eyeballs'
+    bl_label = 'Reset Eyeballs'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return any(row.eyeball_sphere is not None for row in context.scene.sio_character.meshes)
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        row = next(row for row in _sphere_rows(settings)
+                   if row.eyeball_sphere is not None and not row.eyeball_sphere.constraints)
+        centre = eye_centre(row.obj)
+        sphere = row.eyeball_sphere
+        _put_empty(sphere, settings.rig, row.eye_bone, centre)
+        _size_sphere(sphere, eye_diameter(row.obj, centre) / 2)
+        return {'FINISHED'}
+
+
+class SCB_OT_ClearEyeballs(bpy.types.Operator):
+    """Forget the stored eyeball spheres: the centre, diameter and iris width come from the eye
+    meshes again"""
+    bl_idname = 'sio_character.clear_eyeballs'
+    bl_label = 'Clear Eyeballs'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        rows = context.scene.sio_character.meshes
+        return (any(row.eyeball_placed for row in rows)
+                and not any(row.eyeball_sphere is not None for row in rows))
+
+    def execute(self, context):
+        settings = context.scene.sio_character
+        for row in settings.meshes:
+            if row.eyeball_placed and row.obj is not None:
+                row.eyeball_placed = False
+                _measure(row, settings.rig)
+        return {'FINISHED'}
+
+
+class SCB_OT_SplitEyeMesh(bpy.types.Operator):
+    """Split the selected Eye mesh, which holds both eyes, into one mesh per eye (<name>.L and
+    <name>.R); the original is hidden and set to Skip"""
+    bl_idname = 'sio_character.split_eye_mesh'
+    bl_label = 'Split Eye Mesh'
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        settings = context.scene.sio_character
+        if not 0 <= settings.mesh_index < len(settings.meshes):
+            return False
+        row = settings.meshes[settings.mesh_index]
+        if context.mode != 'OBJECT':
+            cls.poll_message_set('Switch to Object Mode')
+            return False
+        return row.obj is not None and row.role == 'EYE' and row.both_eyes
+
+    def execute(self, context):
+        from .scan import scan_scene  # scan imports this module
+        settings = context.scene.sio_character
+        row = settings.meshes[settings.mesh_index]
+        obj = row.obj
+        if not holds_both_eyes(obj):
+            self.report({'ERROR'}, f'{obj.name} no longer holds both eyes: scan again')
+            return {'CANCELLED'}
+        eye_bone, iris_angle = row.eye_bone, row.iris_angle
+        _drop_sphere(row)  # one sphere over both eyes: each new eye gets its own on Place Eyeballs
+        row.eyeball_placed = False
+        left, right = split_eye_mesh(obj)
+        row.role = 'SKIP'
+        obj.hide_set(True)
+        scan_scene(context.scene)  # the copies' eye materials make them Eye rows, measured on their own
+        for row in settings.meshes:
+            if row.obj in (left, right):
+                row.role, row.eye_bone, row.iris_angle = 'EYE', eye_bone, iris_angle
+        self.report({'INFO'}, f'Split {obj.name} into {left.name} and {right.name}; {obj.name} is hidden '
+                              'and set to Skip')
+        return {'FINISHED'}
+
+
+classes = (SCB_OT_BakeIris, SCB_OT_SeparateEyeball, SCB_OT_PlaceEyePosition, SCB_OT_ResetEyePosition,
+           SCB_OT_PlaceEyeballs, SCB_OT_ResetEyeballs, SCB_OT_ClearEyeballs, SCB_OT_SplitEyeMesh)

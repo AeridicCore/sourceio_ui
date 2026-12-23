@@ -5,7 +5,7 @@ import unittest
 import bmesh
 import bpy
 import numpy as np
-from mathutils import Color, Vector
+from mathutils import Color, Matrix, Vector
 
 from sourceio_ui.eyes import (
     eye_bone, eye_centre, eye_diameter, eye_side, front_uv, iris_coverage, mirrored_name, separate_eyeball)
@@ -60,6 +60,15 @@ class EyeGeometryTest(unittest.TestCase):
         self.eye.location = (0.0, 0.0, 0.5)
         bpy.context.view_layer.update()
         assert_vector(self, eye_centre(self.eye), CENTRE_L + Vector((0, 0, 0.5)))
+
+    def test_centre_is_at_rest_when_bone_parent_is_posed(self):
+        # SourceIO exports bone-parented meshes at rest, so the eye centre must ignore the pose.
+        self.eye.parent_type, self.eye.parent_bone = 'BONE', 'DEF-head'
+        bpy.context.view_layer.update()
+        self.eye.matrix_world = Matrix()
+        self.s['rig'].pose.bones['DEF-head'].location = (0.0, 0.3, 0.0)
+        bpy.context.view_layer.update()
+        assert_vector(self, eye_centre(self.eye), CENTRE_L)
 
     def test_diameter(self):
         self.assertAlmostEqual(eye_diameter(self.eye, eye_centre(self.eye)),

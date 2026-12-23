@@ -1,6 +1,6 @@
 """Unweighted vertices: find the ones SourceIO's export refuses, and weight them from the nearest bones.
 
-SourceIO (``dmx_capture._sample``) needs every vertex of a rigged mesh to have a weight above 0 in a
+SourceIO (``geometry_capture._sample``) needs every vertex of a rigged mesh to have a weight above 0 in a
 vertex group named after a bone of the rig, unless the whole mesh is rigidly parented to a bone.
 """
 

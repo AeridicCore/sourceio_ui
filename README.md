@@ -88,10 +88,21 @@ What each mesh becomes in SFM. Deleted meshes leave the list by themselves.
 
 **QC Name** is the mesh's name in the files; you rarely need to change it.
 
+Selection follows both ways. Click a mesh in the viewport and its row, its
+bodygroup and its place in that bodygroup's **Contents** light up. Click a
+mesh's row (or its **Contents** row) and it becomes the selected mesh in the
+viewport, in Object Mode. Clicking a bodygroup leaves the viewport alone, so
+you can select meshes, pick the bodygroup and press **Assign**.
+
 A ⚠ on a mesh means some of its vertices have no weight for a bone of the rig,
 and the export would stop on them. Select it and press **Fix Missing Weights**:
 each of those vertices gets the two nearest bones the mesh already uses,
 blended by distance (every deform bone if it uses none). Ctrl+Z undoes it.
+
+A ⚠ on an **Eye** mesh can also mean it holds both eyes (SFM needs one mesh
+per eye). Select it and press **Split Eye Mesh**: you get `<name>.L` and
+`<name>.R`, each an Eye, and the original is hidden and set to Skip. Ctrl+Z
+undoes it.
 
 **Bodygroups** are the switches in SFM's bodygroup list, each with one or more
 choices (*short hair* / *long hair*). Select meshes in the viewport, then:
@@ -103,6 +114,7 @@ choices (*short hair* / *long hair*). Select meshes in the viewport, then:
 | **Select** / **Deselect** | Select the bodygroup's meshes. |
 | Arrows | Order in SFM's list. In **Contents**, the top choice is the default. |
 | **Blank** | Adds an "off" choice. |
+| **Hidden** | Shown when Blank is on. Puts the "off" choice first, so the model loads with this bodygroup switched off until you switch it on in SFM. |
 | **Create Bonemergeable .MDL** | Also compiles each mesh choice as its own model, `<choice>.mdl` next to your model, with its shape-key flexes and the jiggle and procedural bones on its bones. In SFM, bonemerge it onto any character with the same bone names (give your characters SFM's `bip_` names with **Bone Renames** to swap outfits between them). |
 
 ### Materials
@@ -163,12 +175,13 @@ Only for separate eye meshes set to **Eye** in Models.
 
 | Setting | What it does |
 |---|---|
+| **Place Eyeballs** | Adds a sphere on each eyeball. Move and scale the left eye's sphere over the eyeball (the other one mirrors it), then press **Store Eyeballs**: the eyeball centre and size come from the spheres instead of the eye meshes, which matters for flat eye shells. ↺ puts the sphere back on the mesh's measured spot; ✕ forgets the spheres. A mesh holding both eyes needs **Split Eye Mesh** first. |
 | **Place Eye Position** | Adds a marker for where the eyes look from (the bridge of the nose). Move it, then press **Store Eye Position**; the ↺ button beside it puts the marker back between the eyes. Skipped, Build puts it between the eyes. It also measures the eyes again: press it after editing or splitting the eye meshes. |
 | **Shader** | **Eyes** (what most SFM models use) or the more realistic **EyeRefract**. |
 | **Eye Range** | How far the eyes turn. |
-| **Pupil Angle** | Fixes cross-eyed or wall-eyed pupils; the line under it suggests a value. |
+| **Eyes Convergence Offset** | Fixes cross-eyed or wall-eyed pupils; **Optimal convergence angle** under it suggests a value. |
 | **Iris Angle** | Turns the irises slightly outward (Valve uses 2–4). |
-| **Diameter**, **Iris Size** | Eyeball size (measured for you) and how big the iris is on it. |
+| **Diameter**, **Iris Size** | Eyeball size (measured for you, or from the spheres) and how big the iris is on it. The line under them shows the eyeball numbers as the QC will write them: position, diameter, iris angle and iris size (`X: ±…` when the eyes are mirror images). |
 
 ### Flexes
 
@@ -188,6 +201,14 @@ shape key on every mesh that has it (a left/right slider has an **L** and an
 **R** half). Untick a row to leave that flex, and the correctives it drives,
 out of the model without muting anything on your meshes. Below the list: the
 meshes the selected flex is on, and its correctives.
+
+Every **Scan Scene** unticks flexes whose shape keys move nothing on any mesh
+(divider keys like `___Eyes_Options___`, say) and names them in its message.
+
+SourceIO's own compilers (**Built-in studiomdl** and **Direct Export**) take at
+most 512 *flex keys*: one per shape key per mesh, so face shape keys copied onto
+a headband or the teeth count again there. **Compile** checks this before it
+starts and says which meshes carry keys that move nothing.
 
 ### Procedural Bones
 
@@ -297,7 +318,7 @@ Build changes nothing and tells you why:
 | No `$model` | Set at least one mesh (the body) to **$model**. |
 | New materials | **Scan Scene** again. |
 | Two meshes or materials with the same file name | Rename one. |
-| Both eyes in one mesh | Split them: Edit Mode › **P** › *By Loose Parts*. |
+| Both eyes in one mesh | Select it in Models and press **Split Eye Mesh**. |
 | Both eyes share a material | Pick the eye material's **Iris Texture** again: the other eye gets its own copy. |
 | An eye with no iris texture | Select the eye material › **Bake from Material**, or pick a texture. |
 | Bone Renames | Fix the line it names. |

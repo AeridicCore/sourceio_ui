@@ -8,7 +8,9 @@ import functools
 import json
 import re
 import shutil
+from collections import Counter
 from contextlib import contextmanager, nullcontext
+from math import isclose
 from pathlib import PurePosixPath
 
 import bpy
@@ -16,11 +18,11 @@ import numpy as np
 from mathutils import Vector
 
 from . import chains, derive, jiggle
-from .eyes import (eye_centre, eye_side, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
+from .eyes import (eye_side, eyeball_centre, eyes_centred_pupil_angle, holds_both_eyes, pupil_pivot,
                    temporal_axis)
 from .flex_plan import (HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, MeshShapes, PlanError, ShapeRule, SidedRule,
                         StereoRule, plan_flex)
-from .flex_rows import muted_names, scene_flex_plan
+from .flex_rows import muted_names, rule_targets, scene_flex_plan, static_keys
 from .model_plan import MeshRow, default_entry_name, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
@@ -102,6 +104,43 @@ def flex_controller_count(settings, plan) -> int:
     prop_qc = sourceio_module('source1.model_export.prop_qc')
     eye_controllers = getattr(prop_qc, 'EYE_FLEX_CONTROLLERS', ()) if has_eyes else ()
     return plan.mdl_count + len(eye_controllers)
+
+
+#: Flex keys (one per shape key per exported mesh) SourceIO's own studiomdl takes, behind its Built-in
+#: and Direct Export compilers. SFM's studiomdl.exe compiles more.
+FLEX_KEY_LIMIT = 512
+_BUILT_IN_COMPILERS = ('BUILTIN', 'DIRECT')
+
+
+def sourceio_drops_static_keys() -> bool:
+    """The installed SourceIO leaves shape keys that move nothing out of the compile (its
+    ``dmx_builder._drop_static_shapes``); an older one sends them, and they count."""
+    return hasattr(sourceio_module('source1.model_export.dmx_builder'), '_drop_static_shapes')
+
+
+def flex_key_problem(settings) -> str:
+    """Why SourceIO's own studiomdl would refuse the model's flex keys, else ''. Compile checks this
+    first: the compiler reports it only after every mesh is captured, minutes into the run."""
+    if settings.compiler not in _BUILT_IN_COMPILERS:
+        return ''
+    try:
+        plan = scene_flex_plan(settings)
+    except PlanError:
+        return ''  # SourceIO reports what's wrong
+    targets = [target for rule in plan.rules for target in rule_targets(rule)]
+    static = static_keys(settings, targets)
+    dropped = sourceio_drops_static_keys()
+    count = len(targets) - (len(static) if dropped else 0)
+    if count <= FLEX_KEY_LIMIT:
+        return ''
+    compiler = settings.bl_rna.properties['compiler'].enum_items[settings.compiler].name
+    message = f'{count} flex keys (shape keys across the exported meshes): {compiler} takes {FLEX_KEY_LIMIT}. '
+    if static and not dropped:
+        meshes = Counter(name for name, _ in static).most_common(3)
+        message += (f'{len(static)} of them move nothing ({", ".join(f"{name}: {n}" for name, n in meshes)}): '
+                    'mute those shape keys or update SourceIO, or ')
+    return message + ("untick flexes, or compile with Blender Source Tools or a Custom Command "
+                      "(SFM's studiomdl takes more)")
 
 
 @contextmanager
@@ -773,9 +812,8 @@ def _plan_eyes(rows, material_rows, rig):
             raise PlanError(f'{obj.name}: {"Diameter" if row.eye_diameter <= 0 else "Iris Size"} '
                             'must be greater than 0')
         if holds_both_eyes(obj):
-            raise PlanError(f'{obj.name} holds both eyes: separate them into one mesh per eye '
-                            '(Edit Mode > Separate > By Loose Parts)')
-        centre = eye_centre(obj)
+            raise PlanError(f'{obj.name} holds both eyes: select it in Models and press Split Eye Mesh')
+        centre = eyeball_centre(row)
         side = eye_side(obj, centre)
         if side in sides:
             raise PlanError(f'{sides[side]} and {obj.name} are both the {side}')
@@ -920,6 +958,45 @@ def _plan_pieces(settings, parts):
                                 'file name; rename one')
             planned.append((rows[choice.key], piece_flex_plan(settings, rows[choice.key])))
     return planned
+
+
+def eyeball_values(settings, row, centre, side):
+    """``(origin, diameter, z_angle, iris width)`` of an eye's eyeball as Build gives SourceIO, in
+    Blender units. The Eyes Convergence Offset moves the origin sideways (the mesh stays); SourceIO
+    takes QC angles, toward the model's right, so outward is negative on the left eye."""
+    origin = pupil_pivot(centre, row.eye_diameter / 2, temporal_axis(settings.rig, row.eye_bone, centre),
+                         settings.pupil_angle)
+    z_angle = -row.iris_angle if side == 'lefteye' else row.iris_angle
+    return origin, row.eye_diameter, z_angle, row.iris_size * settings.iris_scale / 100
+
+
+def eyeball_qc_lines(settings) -> list[str]:
+    """The QC eyeball numbers of the Eye rows as Build writes them (``X: … Y: … Z: … | diameter angle
+    iris``): one ``X: ±…`` line when the eyes are mirror images, else one line per eye."""
+    rig = settings.rig
+    output = settings.tree.nodes.get(OUTPUT_NODE_NAME) if settings.tree is not None else None
+    up_axis = getattr(output, 'dmx_up_axis', 'Z')
+    origin_of = sourceio_module('source1.model_export.prop_qc').eyeball_origin
+    f32 = lambda value: float(np.float32(value))  # noqa: E731 - the Eyeball node stores float32
+    values = {}
+    for row in settings.meshes:
+        if (row.obj is None or row.role != 'EYE' or rig is None or row.eye_bone not in rig.data.bones
+                or row.eye_diameter <= 0):
+            continue
+        centre = eyeball_centre(row)
+        side = eye_side(row.obj, centre)
+        origin, diameter, z_angle, iris = eyeball_values(settings, row, centre, side)
+        x, y, z = origin_of(tuple(map(f32, origin)), settings.model_scale, up_axis)
+        iris = f32(iris / diameter) * diameter
+        values[side] = (x, y, z, diameter * settings.model_scale, f32(z_angle), iris * settings.model_scale)
+    text = {side: [format(value, '.9g') for value in numbers] for side, numbers in values.items()}
+    left, right = values.get('lefteye'), values.get('righteye')
+    mirror = (-1, 1, 1, 1, -1, 1)  # X and the iris angle flip sides
+    if left and right and all(isclose(a, sign * b, rel_tol=1e-6, abs_tol=1e-9)
+                              for a, b, sign in zip(left, right, mirror)):
+        x, y, z, diameter, angle, iris = text['lefteye']
+        return [f'X: ±{x.lstrip("-")} Y: {y} Z: {z} | {diameter} {angle}  {iris}']
+    return [f'{side} X: {v[0]} Y: {v[1]} Z: {v[2]} | {v[3]} {v[4]}  {v[5]}' for side, v in sorted(text.items())]
 
 
 def _check_bone_table(table):
@@ -1080,7 +1157,7 @@ def build_tree(scene):
     objects = {obj.name: obj for obj in exported}
     if len(eyes) == 2 and not settings.use_eye_position and settings.eye_position_empty is None:
         # Never placed: store the default spot between the eyes (where Place eye position starts).
-        # Pupils get centred on the visible eye as on a first Store, unless Pupil Angle was set.
+        # Pupils get centred on the visible eye as on a first Store, unless the Eyes Convergence Offset was set.
         if settings.pupil_angle == 0.0:
             settings.pupil_angle = eyes_centred_pupil_angle(settings)
         settings.eye_position = sum((centre for _, _, centre, _ in eyes), Vector()) / 2
@@ -1125,14 +1202,10 @@ def build_tree(scene):
                     entry = _node(tree, 'SourceIOModelEntryNode', (300, 0), entry_name=row.entry_name,
                                   directive='MODEL')
                     tree.links.new(geometry(MeshRow(row.obj.name, row.entry_name, 'EYE')), entry.inputs['Geometry'])
-                    # SourceIO takes QC angles (toward the model's right): outward is negative on the left.
-                    # Pupil Angle moves the origin sideways; the mesh stays where it is.
-                    origin = pupil_pivot(centre, row.eye_diameter / 2,
-                                         temporal_axis(settings.rig, row.eye_bone, centre), settings.pupil_angle)
+                    origin, diameter, z_angle, iris = eyeball_values(settings, row, centre, side)
                     eyeball = _node(tree, 'SourceIOEyeballNode', (0, -330), eyeball_name=side,
-                                    bone=row.eye_bone, position=origin, diameter=row.eye_diameter,
-                                    z_angle=-row.iris_angle if side == 'lefteye' else row.iris_angle,
-                                    iris_size=row.iris_size * settings.iris_scale / 100 / row.eye_diameter)
+                                    bone=row.eye_bone, position=origin, diameter=diameter, z_angle=z_angle,
+                                    iris_size=iris / diameter)
                     eyeball.armature, eyeball.material = settings.rig, material
                     tree.links.new(eyeball.outputs['Eyeball'], entry.inputs['Eyeballs'])
                     entries.append(entry.outputs['Model'])
@@ -1147,13 +1220,16 @@ def build_tree(scene):
         _link_in_order(tree, list(vmts.values()), output.inputs['Materials'])
 
         groups = []
+        hidden = {group.name for group in settings.bodygroups if group.hidden}
         with stack.section('Bodygroups'):
             for name, choices, blank in parts.bodygroups:
                 with stack.item():
                     group = _node(tree, 'SourceIOPropBodygroupNode', (300, 0), bodygroup_name=name)
-                    sockets = [geometry(row, -320 * index) for index, row in enumerate(choices)]
+                    first = blank and name in hidden  # SFM shows the first choice by default
+                    sockets = [geometry(row, -320 * (index + first)) for index, row in enumerate(choices)]
                     if blank:
-                        sockets.append(_node(tree, 'SourceIOPropBlankNode', (0, -320 * len(choices))).outputs['Blank'])
+                        off = _node(tree, 'SourceIOPropBlankNode', (0, 0 if first else -320 * len(choices)))
+                        sockets.insert(0 if first else len(sockets), off.outputs['Blank'])
                     _link_in_order(tree, sockets, group.inputs['Choices'])
                     groups.append(group.outputs['Bodygroup'])
         _link_in_order(tree, groups, output.inputs['Bodygroups'])

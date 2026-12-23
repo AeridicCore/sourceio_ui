@@ -124,7 +124,8 @@ def _mirror(name: str) -> str:
     return name[:-2] + _SIDES[name[-2:]]
 
 
-def _rule_shapes(rule: Rule) -> tuple[str, ...]:
+def rule_shapes(rule: Rule) -> tuple[str, ...]:
+    """The shape keys ``rule`` drives on its mesh."""
     return (rule.left, rule.right) if isinstance(rule, StereoRule) else (rule.shape,)
 
 
@@ -145,7 +146,7 @@ def plan_flex(meshes: Sequence[MeshShapes], muted: frozenset[str] = frozenset())
         return plan
     stereo = {controller.name for controller in plan.controllers if controller.stereo}
     names = frozenset(shape for rule in plan.rules if rule_controllers(rule, stereo) & muted
-                      for shape in _rule_shapes(rule))
+                      for shape in rule_shapes(rule))
     return _plan(meshes, names)
 
 

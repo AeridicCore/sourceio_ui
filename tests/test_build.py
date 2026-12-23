@@ -849,6 +849,15 @@ class BuildTest(unittest.TestCase):
         qc = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME]).qc_text
         self.assertRegex(qc, r'\$bodygroup "shirt"\s*\{\s*studio "[^"]*shirt[^"]*"\s*\}')
 
+    def test_hidden_bodygroup_starts_on_blank(self):
+        group = self.settings.bodygroups[0]
+        group.hidden = True
+        qc = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME]).qc_text
+        self.assertRegex(qc, r'\$bodygroup "shirt"\s*\{\s*blank\s*studio "[^"]*shirt[^"]*"\s*\}')
+        group.blank = False  # Hidden only applies to a Blank choice
+        qc = plan_model(build_tree(self.scene).nodes[OUTPUT_NODE_NAME]).qc_text
+        self.assertRegex(qc, r'\$bodygroup "shirt"\s*\{\s*studio "[^"]*shirt[^"]*"\s*\}')
+
     def test_bodygroup_choices_in_group_order(self):
         head = next(r for r in self.settings.meshes if r.obj == self.s['head'])
         head.role = 'BODYGROUP'
@@ -890,7 +899,7 @@ class BuildTest(unittest.TestCase):
         # every new node and link.
         for index in range(100):
             key = self.s['head'].shape_key_add(name=f'Extra{index}')
-            key.data[0].co.z = 0.01 * index
+            key.data[0].co.z = 0.01 * (index + 1)  # each moves: Scan unticks keys that don't
         scan_scene(self.scene)
         start = time.perf_counter()
         tree = build_tree(self.scene)

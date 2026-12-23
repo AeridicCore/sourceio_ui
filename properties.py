@@ -12,6 +12,7 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty,
 from .eyes import eye_bone, eye_centre, eye_diameter, iris_coverage, no_iris_pairing, pair_other_eye
 from .flex_rows import slider_get, slider_set
 from .scan import join_bodygroup, leave_bodygroup, trace_base
+from .selection import select_only
 
 #: VMT shader choice → SourceIO VMT node type.
 SHADER_NODE = {
@@ -150,6 +151,18 @@ class SCB_MeshRow(bpy.types.PropertyGroup):
     missing_weights: IntProperty(
         name='Missing Weights', min=0,
         description='Vertices with no weight for a bone of the rig at the last Scan (SourceIO refuses them)')
+    both_eyes: BoolProperty(
+        name='Holds Both Eyes',
+        description='An Eye mesh holding both eyes at the last Scan (SourceIO needs one mesh per eye)')
+    eyeball_placed: BoolProperty(
+        name='Eyeball Placed',
+        description='The eyeball centre and diameter come from a stored sphere (Place Eyeballs), not the eye mesh')
+    eyeball_centre: FloatVectorProperty(
+        name='Eyeball Centre', size=3, subtype='TRANSLATION',
+        description='Stored eyeball sphere centre, in world space with the rig at rest')
+    eyeball_sphere: PointerProperty(
+        name='Eyeball Sphere', type=bpy.types.Object,
+        description='Sphere being placed; Store Eyeballs keeps its centre and size and deletes it')
 
 
 def _set_lightwarp(row, value):
@@ -337,6 +350,18 @@ class SCB_MaterialRow(bpy.types.PropertyGroup):
     node_overrides: CollectionProperty(type=SCB_NodeOverride, options={'HIDDEN'})
 
 
+def _mesh_picked(settings, context):
+    """A Meshes row click selects its mesh in the viewport."""
+    if 0 <= settings.mesh_index < len(settings.meshes):
+        select_only(context, settings.meshes[settings.mesh_index].obj)
+
+
+def _choice_picked(group, context):
+    """A bodygroup-contents row click selects its mesh in the viewport."""
+    if 0 <= group.choice_index < len(group.choices):
+        select_only(context, group.choices[group.choice_index].obj)
+
+
 class SCB_BodygroupChoice(bpy.types.PropertyGroup):
     """One mesh choice of a bodygroup."""
     obj: PointerProperty(name='Mesh', type=bpy.types.Object)
@@ -346,13 +371,16 @@ class SCB_Bodygroup(bpy.types.PropertyGroup):
     """A ``$bodygroup``: its ``name``, mesh choices in order, and blank."""
     blank: BoolProperty(name='Blank', default=True,
                         description='Add a switched-off choice after the meshes')
+    hidden: BoolProperty(name='Hidden',
+                         description='Put the Blank choice first, so the model loads with this bodygroup '
+                                     'switched off until it is switched on in SFM')
     bonemerge: BoolProperty(
         name='Create Bonemergeable .MDL',
         description='Also compile each mesh choice as its own model (<choice>.mdl next to the main '
                     'model) with its flexes, jiggle bones and procedural bones, to bonemerge onto '
                     'any character with the same bone names')
     choices: CollectionProperty(type=SCB_BodygroupChoice)
-    choice_index: IntProperty()
+    choice_index: IntProperty(update=_choice_picked)
 
 
 def _trigger_changed(trigger, _context):
@@ -625,7 +653,7 @@ class SCB_Settings(bpy.types.PropertyGroup):
         description='Blender Source Tools: folder containing studiomdl.exe')
     tree: PointerProperty(name='Node Tree', type=bpy.types.NodeTree)
     meshes: CollectionProperty(type=SCB_MeshRow)
-    mesh_index: IntProperty()
+    mesh_index: IntProperty(update=_mesh_picked)
     materials: CollectionProperty(type=SCB_MaterialRow)
     material_index: IntProperty()
     bodygroups: CollectionProperty(type=SCB_Bodygroup)
@@ -648,7 +676,7 @@ class SCB_Settings(bpy.types.PropertyGroup):
                               set=_set_eyes_shader, options=set(),
                               description='Eye shader of both eyes')
     pupil_angle: FloatProperty(
-        name='Pupil Angle', soft_min=-45.0, soft_max=45.0, min=-80.0, max=80.0,
+        name='Eyes Convergence Offset', soft_min=-45.0, soft_max=45.0, min=-80.0, max=80.0,
         description='Degrees a pupil looking straight ahead moves toward the outer corners '
                     '(negative: toward the nose), by moving the exported eyeball centres sideways; '
                     'evens out how far the pupils reach when a lattice shapes the eyes')

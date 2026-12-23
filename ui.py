@@ -10,7 +10,9 @@ from bpy_extras.io_utils import ImportHelper
 from .bake import is_baked, layered_rows
 from .bip_names import bip_names
 from .build import (OUTPUT_NODE_NAME, PIECE_TAG, TREE_TYPE, apply_output_settings, apply_piece_settings,
-                    flag_flex_limit, flex_controller_count, new_warp_ramp, other_armatures, package_rig_script,
+                    eyeball_qc_lines, flag_flex_limit, flex_controller_count, flex_key_problem, new_warp_ramp,
+                    other_armatures,
+                    package_rig_script,
                     piece_flex_plan, piece_outputs, sourceio_available, sourceio_current)
 from .model_plan import default_entry_name
 from . import derive, hlmv_preview, jiggle_sim, links, live_preview, phong_preview, sync
@@ -24,6 +26,7 @@ from .phong_warp_presets import ITEMS as PHONG_WARP_PRESETS, preset_data
 from .procedural import active_helper, bone_names, posed_by_hand, preview_shares, trigger_shares, vrd_line
 from .scan import (assign_to_bodygroup, clear_phong_warp, drop_textures, init_phong, mesh_shapes,
                    remove_bodygroup, trace_scalar, split_into_own_bodygroup, unique_bodygroup_name)
+from .selection import quietly
 from .stale import changed_parts
 from .sourceio_api import sourceio_module
 
@@ -56,7 +59,7 @@ class SCB_UL_meshes(bpy.types.UIList):
             layout.label(text='(deleted, scan again)', icon='ERROR')
             return
         split = layout.split(factor=0.45, align=True)
-        split.label(text=item.obj.name, icon='ERROR' if item.missing_weights else 'MESH_DATA')
+        split.label(text=item.obj.name, icon='ERROR' if item.missing_weights or item.both_eyes else 'MESH_DATA')
         split = split.split(factor=0.45, align=True)
         split.prop(item, 'role', text='')
         group = _bodygroup_of(data, item.obj) if item.role == 'BODYGROUP' else None
@@ -215,6 +218,10 @@ class SCB_OT_BodygroupEdit(bpy.types.Operator):
         return bpy.types.UILayout.enum_item_description(properties, 'action', properties.action)
 
     def execute(self, context):
+        with quietly():  # Assign and the moves set the indices; the viewport selection stays
+            return self._edit(context)
+
+    def _edit(self, context):
         settings = context.scene.sio_character
         groups = settings.bodygroups
         selected = _selected_objects(context)
@@ -508,6 +515,10 @@ class SCB_PT_meshes(_Panel, bpy.types.Panel):
             box = layout.box()
             box.label(text=f'{row.missing_weights} vertices have no bone weights', icon='ERROR')
             box.operator('sio_character.fix_missing_weights', icon='MOD_VERTEX_WEIGHT')
+        if row.both_eyes and row.role == 'EYE':
+            box = layout.box()
+            box.label(text='This mesh holds both eyes: SourceIO needs one mesh per eye', icon='ERROR')
+            box.operator('sio_character.split_eye_mesh', icon='MOD_MIRROR')
         if row.role == 'SKIP':
             return
         col = layout.column()
@@ -557,7 +568,10 @@ class SCB_PT_bodygroups(_Panel, bpy.types.Panel):
             col = line.column(align=True)
             col.operator(edit, text='', icon='TRIA_UP').action = 'UP'
             col.operator(edit, text='', icon='TRIA_DOWN').action = 'DOWN'
-        layout.prop(group, 'blank')
+        line = layout.row()
+        line.prop(group, 'blank')
+        if group.blank:
+            line.prop(group, 'hidden')
         layout.prop(group, 'bonemerge')
 
 
@@ -1024,6 +1038,24 @@ class SCB_PT_eyes(_RigPanel, bpy.types.Panel):
         if not eyes:
             layout.label(text='Set the eye meshes to Eye in Models', icon='INFO')
             return
+        rows = [row for _, row, _ in eyes]
+        spheres = layout.box()  # first: the spheres set the default eye position
+        spheres.label(text='Eyeballs', icon='SPHERE')
+        sphere_placing = any(row.eyeball_sphere is not None for row in rows)
+        sphere_placed = any(row.eyeball_placed for row in rows)
+        line = spheres.row(align=True)
+        line.operator('sio_character.place_eyeballs', icon='CHECKMARK' if sphere_placing else 'SPHERE',
+                      text='Store Eyeballs' if sphere_placing else 'Move Eyeballs' if sphere_placed
+                      else 'Place Eyeballs')
+        if sphere_placing:
+            line.operator('sio_character.reset_eyeballs', text='', icon='LOOP_BACK')
+            spheres.label(text='Move and scale the sphere over the eyeball (the other eye mirrors it), '
+                               'then Store', icon='INFO')
+        elif sphere_placed:
+            line.operator('sio_character.clear_eyeballs', text='', icon='X')
+            spheres.label(text='Centre and diameter from the stored spheres', icon='INFO')
+        else:
+            spheres.label(text='Centre and diameter measured from the eye meshes', icon='INFO')
         box = layout.box()
         box.label(text='Eye Position (viewTarget)', icon='EMPTY_AXIS')
         placing = settings.eye_position_empty is not None
@@ -1044,15 +1076,12 @@ class SCB_PT_eyes(_RigPanel, bpy.types.Panel):
         col.row().prop(settings, 'eyes_shader', expand=True)
         col.prop(settings, 'eye_range')
         col.prop(settings, 'pupil_angle')
-        col.label(text=f'Centred under the visible eye: {eyes_centred_pupil_angle(settings):.1f}°', icon='INFO')
+        col.label(text=f'Optimal convergence angle: {eyes_centred_pupil_angle(settings):.1f}°', icon='INFO')
         col.prop(settings, 'eyes_iris_angle')
         col.prop(settings, 'eyes_diameter')
         col.prop(settings, 'iris_scale')
-        widths = sorted({round(row.iris_size * settings.iris_scale / 100, 5) for _, row, _ in eyes})
-        units = context.scene.unit_settings
-        col.label(text='Iris width: ' + ' / '.join(
-            bpy.utils.units.to_string(units.system, 'LENGTH', width * units.scale_length, precision=4)
-            for width in widths), icon='INFO')
+        for line in eyeball_qc_lines(settings):  # as the QC's eyeball lines will read
+            col.label(text=line, icon='INFO')
         no_iris = [row.obj.name for _, row, material_row in eyes
                    if material_row is not None and material_row.iris_image is None]
         if any(material_row is None for _, _, material_row in eyes):
@@ -1671,6 +1700,9 @@ class SCB_OT_RunSourceIO(bpy.types.Operator):
 
     def execute(self, context):
         settings = context.scene.sio_character
+        if self.action == 'COMPILE' and (problem := flex_key_problem(settings)):
+            self.report({'ERROR'}, problem)
+            return {'CANCELLED'}
         output = settings.tree.nodes[OUTPUT_NODE_NAME]
         apply_output_settings(output, settings)  # edits made after Build apply
         pieces = piece_outputs(settings.tree)

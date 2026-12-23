@@ -7,8 +7,10 @@ from itertools import chain, count
 import bpy
 import numpy as np
 
+from .eyes import SPHERE_TAG, holds_both_eyes
 from .flex_plan import MeshShapes
 from .model_plan import default_entry_name
+from .selection import quietly
 from .weights import missing_weights
 
 # "eye" as a word, but not eye lashes/brows/lids/liner/shadow.
@@ -380,15 +382,17 @@ def join_bodygroup(settings, row, group=None):
     group.choices.add().obj = row.obj
 
 
-def scan_scene(scene):
-    """Refresh ``scene.sio_character`` rows from the scene, keeping user edits."""
+@quietly()  # its index clamps don't touch the viewport selection
+def scan_scene(scene) -> list[str]:
+    """Refresh ``scene.sio_character`` rows from the scene, keeping user edits; returns the flexes it
+    unticked because their shape keys move nothing."""
     settings = scene.sio_character
     if settings.rig is None:
         settings.rig = detect_rig(scene)
     rig = settings.rig
     # No rig: a static prop, every mesh in the scene.
-    objects = [obj for obj in scene.objects
-               if obj.type == 'MESH' and (rig is None or _armature_of(obj) == rig)]
+    objects = [obj for obj in scene.objects  # Place Eyeballs' spheres sit on the rig but aren't meshes of it
+               if obj.type == 'MESH' and SPHERE_TAG not in obj and (rig is None or _armature_of(obj) == rig)]
 
     _remove_meshes(settings, [i for i, row in enumerate(settings.meshes) if row.obj not in objects])
 
@@ -409,6 +413,7 @@ def scan_scene(scene):
             row.role = roles[obj]  # after the name: a $bodygroup joins the group named after it
     for row in settings.meshes:
         row.missing_weights = len(missing_weights(row.obj, rig))
+        row.both_eyes = row.role == 'EYE' and holds_both_eyes(row.obj)
 
     materials = list(dict.fromkeys(slot.material for obj in objects
                                    for slot in obj.material_slots if slot.material))
@@ -432,8 +437,9 @@ def scan_scene(scene):
     for row in settings.materials:
         if not row.phong_initialized:  # new rows, and rows from before these values existed
             init_phong(row)
-    from .flex_rows import refresh  # it imports this module
+    from .flex_rows import refresh, untick_static_flexes  # it imports this module
     refresh(settings)
+    return untick_static_flexes(settings)
 
 
 def _remove_meshes(settings, indices):
@@ -456,6 +462,7 @@ def _remove_meshes(settings, indices):
             group.choice_index = min(group.choice_index, len(group.choices) - 1)
 
 
+@quietly()
 def drop_deleted(scene):
     """Remove the Models rows (and bodygroup choices) of meshes deleted from ``scene``, as
     ``depsgraph_update_post`` sees them go. Returns whether any went."""
@@ -488,13 +495,15 @@ class SCB_OT_Scan(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        scan_scene(context.scene)
+        unticked = scan_scene(context.scene)
         settings = context.scene.sio_character
         if not settings.meshes:
             self.report({'WARNING'}, 'No meshes found')
         else:
             self.report({'INFO'}, f'{len(settings.meshes)} meshes, {len(settings.materials)} materials'
-                                  + ('' if settings.rig else ' (no rig: static prop)'))
+                                  + ('' if settings.rig else ' (no rig: static prop)')
+                                  + (f'; unticked {len(unticked)} flexes that move nothing: {", ".join(unticked)}'
+                                     if unticked else ''))
         return {'FINISHED'}
 
 
