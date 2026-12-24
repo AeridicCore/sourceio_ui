@@ -1273,6 +1273,19 @@ class BoneRenameTest(_EyeScene):
         self.settings.bone_table = table
         self._refuses('line 1')
 
+    def test_refuses_two_bones_renamed_alike(self):
+        table = self.settings.bone_table = bpy.data.texts.new('bones')
+        table.write('DEF-head = bip_head\nDEF-eye.L = bip_head\n')
+        self._refuses("'DEF-head' and 'DEF-eye.L' both export as 'bip_head'")
+
+    def test_auto_names_resolve_a_clash_in_the_table(self):
+        table = self.settings.bone_table = bpy.data.texts.new('bones')
+        table.write('DEF-head = bip_head\nDEF-eye.L = bip_head\n')
+        bpy.ops.sio_character.auto_bone_table()
+        lines = [line for line in table.as_string().splitlines() if line and not line.startswith('#')]
+        self.assertEqual(lines, ['root = root', 'DEF-head = bip_head', 'DEF-eye.L = bip_eye_L',
+                                 'DEF-eye.R = bip_eye_R'])
+
     def test_auto_names_keep_hand_renames(self):
         table = self.settings.bone_table = bpy.data.texts.new('bones')
         table.write('DEF-head = DEF-head\nDEF-eye.R = my_eye\n')

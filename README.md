@@ -323,7 +323,7 @@ Build changes nothing and tells you why:
 | Both eyes in one mesh | Select it in Models and press **Split Eye Mesh**. |
 | Both eyes share a material | Pick the eye material's **Iris Texture** again: the other eye gets its own copy. |
 | An eye with no iris texture | Select the eye material › **Bake from Material**, or pick a texture. |
-| Bone Renames | Fix the line it names. |
+| Bone Renames | Fix the line it names. Two bones with the same new name: rename one, or press **A**, which sorts it out. |
 | A helper bone | It's missing from the rig, has no triggers, or has a dot in its name. |
 | Jiggle Bones | A start bone is missing, a chain is Off without Bounce, two chains share a bone, or a jiggle bone is also a helper. |
 

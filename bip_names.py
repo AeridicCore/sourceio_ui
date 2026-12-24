@@ -101,9 +101,10 @@ def _biped(name):
     return None
 
 
-def _parse(name):
+def _parse(name, aliases=True):
     """A bone name (without ``DEF-``) → (stem, stem numbers, stem number,
-    qualifiers, chain number, side); the numbers and side are ``None`` when absent."""
+    qualifiers, chain number, side); the numbers and side are ``None`` when absent.
+    ``aliases``: stems bip_ify.qci renames (``STEMS``) take that name."""
     parts = name.split('.')
     chain = int(parts.pop()) + 1 if len(parts) > 1 and _CHAIN.fullmatch(parts[-1]) else None
     side = parts.pop().upper() if len(parts) > 1 and parts[-1] in SIDES else None
@@ -121,7 +122,7 @@ def _parse(name):
         else:
             words.append(_case(token))
     stem = '_'.join(words)
-    stem = STEMS.get(stem, stem)
+    stem = STEMS.get(stem, stem) if aliases else stem
     number = numbers.pop() if numbers else None
     if stem == 'lip' and number is not None and chain is None:
         number, chain = None, number + 1
@@ -135,18 +136,15 @@ def bip_names(bones):
         sources = {bone: bone[4:] for bone in bones if bone.startswith('DEF-')}
     else:
         sources = {bone: bone for bone in bones if not bone.startswith(('bip_', 'hlp_'))}
+    valve = {bone: biped for bone, name in sources.items() if (biped := _biped(name))}
     parsed = {bone: _parse(name) for bone, name in sources.items()}
-    chained = {(s, ns, q, side) for s, ns, n, q, c, side in parsed.values() if c is not None}
-    numbered = {(s, ns, q, side) for s, ns, n, q, c, side in parsed.values() if n is not None}
-    names = {}
-    for bone in bones:
-        if bone not in sources:
-            names[bone] = bone
-            continue
-        if biped := _biped(sources[bone]):
-            names[bone] = biped
-            continue
-        stem, numbers, number, quals, chain, side = parsed[bone]
+    # Families of the bones the rule names: a Valve-named chain (spine.001 …) doesn't number DEF-spine
+    chained = {(s, ns, q, side) for bone, (s, ns, n, q, c, side) in parsed.items() if c is not None
+               and bone not in valve}
+    numbered = {(s, ns, q, side) for bone, (s, ns, n, q, c, side) in parsed.items() if n is not None
+                and bone not in valve}
+
+    def rule(stem, numbers, number, quals, chain, side):
         if number is None and chain is None:
             family = (stem, numbers, quals, side)
             if family in chained or stem in ALWAYS_NUMBERED:
@@ -158,5 +156,41 @@ def bip_names(bones):
         pieces += quals
         pieces += [str(chain)] if chain is not None else []
         pieces += [side] if side else []
-        names[bone] = '_'.join(piece for piece in pieces if piece)
-    return names
+        return '_'.join(piece for piece in pieces if piece)
+
+    ruled = {bone: rule(*fields) for bone, fields in parsed.items()}
+    literal = {bone: rule(*_parse(name, aliases=False)) for bone, name in sources.items()}
+    names = {bone: valve.get(bone) or ruled.get(bone, bone) for bone in bones}
+    # A clash goes to the bone whose own name says it (DEF-pelvis over DEF-spine for bip_pelvis)
+    return unique_names(names, (literal, ruled, valve),
+                        {bone: (ruled[bone], literal[bone]) for bone in sources})
+
+
+def _free(name, used):
+    """``name``, or ``name_2``, ``name_3`` … when another bone exports as it."""
+    number = 2
+    while f'{name}_{number}' in used:
+        number += 1
+    return f'{name}_{number}'
+
+
+def unique_names(names, claims, fallbacks):
+    """``names`` (``{bone: exported name}``) with no two bones exporting alike, which SourceIO refuses.
+    Of the bones sharing a name, one not renamed keeps it, else the first the first of ``claims``
+    (``{bone: name}`` each) gives it, …, else the first; each other bone takes the first of its
+    ``fallbacks`` (``{bone: names}``) that's free, else the last of them numbered ``_2``, ``_3`` …"""
+    owners = {}
+    for bone, name in names.items():
+        owners.setdefault(name, []).append(bone)
+    result, used = dict(names), set(names.values())
+    for name, bones in owners.items():
+        if len(bones) < 2:
+            continue
+        keeper = next((bone for bone in bones if bone == name), None) or next(
+            (bone for claim in claims for bone in bones if claim.get(bone) == name), bones[0])
+        for bone in bones:
+            if bone != keeper:
+                candidates = fallbacks.get(bone) or (name,)
+                result[bone] = next((c for c in candidates if c not in used), None) or _free(candidates[-1], used)
+                used.add(result[bone])
+    return result

@@ -39,7 +39,9 @@ class BipNamesTest(unittest.TestCase):
 
     def test_matches_bip_ify_qci(self):
         names = bip_names(list(QCI))
-        self.assertEqual({bone: names[bone] for bone in QCI if names[bone] != QCI[bone]}, {})
+        # The qci gives DEF-jaw's name to DEF-jaw_master too, which SourceIO refuses
+        self.assertEqual({bone: names[bone] for bone in QCI if names[bone] != QCI[bone]},
+                         {'DEF-jaw_master': 'bip_jaw_master'})
 
     def test_lone_bone_unnumbered_chain_numbered(self):
         self.assertEqual(bip_names(['DEF-dress.L', 'DEF-dress.L.001', 'DEF-handle.L']),
@@ -54,6 +56,14 @@ class BipNamesTest(unittest.TestCase):
                   'DEF-LeftToe32': 'bip_toe_3_2_L', 'DEF-RightWing2': 'bip_wing_2_R',
                   'DEF-PussyFrontLeft': 'bip_pussy_front_L', 'DEF-Tail10': 'bip_tail_10'}
         self.assertEqual(bip_names(list(legacy)), legacy)
+
+    def test_a_clash_goes_to_the_bone_named_so(self):
+        # DEF-spine is Valve's pelvis, but the rig has its own DEF-pelvis: in either order
+        for bones in (['DEF-pelvis', 'DEF-spine', 'DEF-spine.001'], ['DEF-spine.001', 'DEF-spine', 'DEF-pelvis']):
+            self.assertEqual(bip_names(bones), {'DEF-spine': 'bip_spine', 'DEF-pelvis': 'bip_pelvis',
+                                                'DEF-spine.001': 'bip_spine_0'})
+        for bones in (['DEF-jaw_master', 'DEF-jaw'], ['DEF-jaw', 'DEF-jaw_master']):
+            self.assertEqual(bip_names(bones), {'DEF-jaw': 'bip_jaw', 'DEF-jaw_master': 'bip_jaw_master'})
 
     def test_rig_without_def_bones(self):
         # every bone is renamed; names without a known pattern fall back to the rule

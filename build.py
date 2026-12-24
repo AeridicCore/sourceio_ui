@@ -999,15 +999,23 @@ def eyeball_qc_lines(settings) -> list[str]:
     return [f'{side} X: {v[0]} Y: {v[1]} Z: {v[2]} | {v[3]} {v[4]}  {v[5]}' for side, v in sorted(text.items())]
 
 
-def _check_bone_table(table):
-    """Raise :class:`PlanError` when SourceIO would reject the rename table."""
+def _check_bone_table(table, rig):
+    """Raise :class:`PlanError` when SourceIO would reject the rename table: unreadable, or two of
+    ``rig``'s bones exporting under one name (SourceIO only finds that once every mesh is captured)."""
     prop_qc = sourceio_module('source1.model_export.prop_qc')
     if table is None or prop_qc is None:
         return
     try:
-        prop_qc.parse_bone_table(table.as_string())
+        renames = dict(prop_qc.parse_bone_table(table.as_string()))
     except ValueError as exc:
         raise PlanError(f'Bone rename table {table.name}: {exc}') from exc
+    seen = {}
+    for bone in rig.data.bones if rig is not None else ():
+        name = renames.get(bone.name, bone.name)
+        if name in seen:
+            raise PlanError(f'Bone rename table {table.name}: {seen[name]!r} and {bone.name!r} both export as '
+                            f"{name!r}; rename one, or press Auto bip_ Names to sort it out")
+        seen[name] = bone.name
 
 
 def _plan_helpers(settings):
@@ -1148,7 +1156,7 @@ def build_tree(scene):
     if no_iris:
         raise PlanError(f'{", ".join(no_iris)}: eye shaders need an iris texture; pick one '
                         'in Materials, or use another shader')
-    _check_bone_table(settings.bone_table)
+    _check_bone_table(settings.bone_table, settings.rig)
     jiggles = _plan_jiggles(settings)
     helpers = _plan_helpers(settings)
     sfm_rig = _plan_sfm_rig(settings)

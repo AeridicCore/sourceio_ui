@@ -41,8 +41,14 @@ Bone Renames, beside the field:
   it, a lone bone no number; digits in the stem go before the qualifiers
   (`lid1.B.L` → `bip_lid_1_B_L`) except on lips (`lip1.T.L` → `bip_lip_T_2_L`);
   CamelCase is split and lower-cased (`UpperTeeth.L` → `bip_upper_teeth_L`),
-  all-caps words stay. Renames already in the Text stay, and bones that end up
-  with the same name are reported. A few qci lines are one-off choices the
+  all-caps words stay. Renames already in the Text stay. No two bones end up
+  with one name (`bip_names.unique_names`; SourceIO refuses it, and Build
+  checks it first). A clash goes to the bone whose own name says it, and the
+  other takes its own name bip_-ified: `DEF-pelvis` keeps `bip_pelvis` and
+  `DEF-spine` (Valve's pelvis) becomes `bip_spine`; `DEF-jaw` keeps `bip_jaw`
+  and `DEF-jaw_master` becomes `bip_jaw_master`. A hand rename in the Text
+  gives way to another bone's Auto name and takes its own Auto name; when every
+  candidate is taken, `_2`, `_3` … follow. A few qci lines are one-off choices the
   rule doesn't reproduce (`pompom_handle` → `bip_pompom_1`, `UpperTeeth` →
   `bip_teeth_T_1`, `LeftEarTip` → `bip_ear_2`); import the qci after Auto
   when an existing model must keep those.

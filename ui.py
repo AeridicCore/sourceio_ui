@@ -8,7 +8,7 @@ import bpy
 from bpy_extras.io_utils import ImportHelper
 
 from .bake import is_baked, layered_rows
-from .bip_names import bip_names
+from .bip_names import bip_names, unique_names
 from .build import (OUTPUT_NODE_NAME, PIECE_TAG, TREE_TYPE, apply_output_settings, apply_piece_settings,
                     eyeball_qc_lines, flag_flex_limit, flex_controller_count, flex_key_problem, new_warp_ramp,
                     other_armatures,
@@ -374,12 +374,10 @@ class SCB_OT_AutoBoneTable(bpy.types.Operator):
         # A line mapping a bone to itself is not a rename: auto-name it
         names = {bone: existing.get(bone, bone) for bone in bones}
         names = {bone: auto[bone] if name == bone else name for bone, name in names.items()}
+        # A hand rename clashing with another bone's Auto name gives way to it
+        names = unique_names(names, (auto,), {bone: (auto[bone],) for bone in bones})
         table = _write_table(settings, names.items())
-        clashes = sorted(name for name, count in Counter(names.values()).items() if count > 1)
-        if clashes:
-            self.report({'WARNING'}, f'{table.name}: several bones export as {", ".join(clashes)}')
-        else:
-            self.report({'INFO'}, f'{table.name}: {len(bones)} bones')
+        self.report({'INFO'}, f'{table.name}: {len(bones)} bones')
         return {'FINISHED'}
 
 
