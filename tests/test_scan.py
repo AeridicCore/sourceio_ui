@@ -5,7 +5,7 @@ import unittest
 import bpy
 
 from sourceio_ui.scan import (
-    drop_deleted, mesh_shapes, scan_scene, trace_base, trace_normal, trace_scalar)
+    _upstream, drop_deleted, mesh_shapes, scan_scene, trace_base, trace_normal, trace_scalar)
 from sourceio_ui.tests import fixtures
 
 
@@ -199,6 +199,26 @@ class ScanTest(unittest.TestCase):
         tree.links.new(mix.outputs['Result'], base)
         image, _, check = trace_base(material)
         self.assertIsNotNone(image)
+        self.assertTrue(check)
+
+    def test_trace_base_shared_branches_walked_once(self):
+        # Each Mix takes both inputs from the one below: a walk per path reaches the image
+        # 2**depth times (a Ucupaint body material froze the UI for 300 ms per pose edit).
+        material = fixtures.image_material('diamond')
+        tree = material.node_tree
+        base = fixtures.principled(material).inputs['Base Color']
+        below = base.links[0].from_socket
+        depth = 24
+        for _ in range(depth):
+            mix = tree.nodes.new('ShaderNodeMix')
+            mix.data_type = 'RGBA'
+            tree.links.new(below, mix.inputs['A'])
+            tree.links.new(below, mix.inputs['B'])
+            below = mix.outputs['Result']
+        tree.links.new(below, base)
+        self.assertEqual(len(list(_upstream(base))), 2 * depth + 1)
+        image, _, check = trace_base(material)
+        self.assertEqual(image.name, 'diamond_BaseColor.png')
         self.assertTrue(check)
 
     def test_trace_base_through_group(self):

@@ -50,17 +50,34 @@ def _default_shader(material):
     return 'EYES' if _is_eye(material) else 'VERTEXLIT'
 
 
-def _upstream(socket, groups=()):
+def _upstream(socket, groups=(), seen=None, feeding=None):
     """Nodes feeding ``socket`` depth-first, looking inside node groups.
 
-    Image Texture inputs are not followed: they carry coordinates, not color.
+    Image Texture inputs are not followed: they carry coordinates, not color. Each input socket
+    is walked once per group nesting (``seen``): layered graphs (Ucupaint) share branches, and
+    walking them once per path grew exponentially. Links come from one map per tree
+    (``feeding``), as ``socket.links`` scans every link of the tree on each call.
     """
-    for link in socket.links:
+    if seen is None:
+        seen, feeding = set(), {}
+    key = (socket.as_pointer(), *(group.as_pointer() for group in groups))
+    if key in seen:
+        return
+    seen.add(key)
+    tree = socket.id_data
+    links = feeding.get(tree.as_pointer())
+    if links is None:
+        links = feeding[tree.as_pointer()] = {}
+        for link in tree.links:
+            links.setdefault(link.to_socket.as_pointer(), []).append(link)
+        for found in links.values():  # socket.links' order: multi-input links last-first
+            found.sort(key=lambda link: link.multi_input_sort_id, reverse=True)
+    for link in links.get(socket.as_pointer(), ()):
         if link.is_muted:
             continue
         node = link.from_node
         if node.type == 'REROUTE':
-            yield from _upstream(node.inputs[0], groups)
+            yield from _upstream(node.inputs[0], groups, seen, feeding)
         elif node.type == 'GROUP' and node.node_tree is not None:
             yield node
             output = next((n for n in node.node_tree.nodes
@@ -68,18 +85,18 @@ def _upstream(socket, groups=()):
             inner = output and next((s for s in output.inputs if s.identifier
                                      == link.from_socket.identifier), None)
             if inner is not None:
-                yield from _upstream(inner, groups + (node,))
+                yield from _upstream(inner, groups + (node,), seen, feeding)
         elif node.type == 'GROUP_INPUT':
             if groups:
                 outer = next((s for s in groups[-1].inputs if s.identifier
                               == link.from_socket.identifier), None)
                 if outer is not None:
-                    yield from _upstream(outer, groups[:-1])
+                    yield from _upstream(outer, groups[:-1], seen, feeding)
         else:
             yield node
             if node.type != 'TEX_IMAGE':
                 for child in node.inputs:
-                    yield from _upstream(child, groups)
+                    yield from _upstream(child, groups, seen, feeding)
 
 
 def _principled(material):
