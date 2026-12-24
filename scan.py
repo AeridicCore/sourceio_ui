@@ -402,7 +402,7 @@ def join_bodygroup(settings, row, group=None):
 @quietly()  # its index clamps don't touch the viewport selection
 def scan_scene(scene) -> list[str]:
     """Refresh ``scene.sio_character`` rows from the scene, keeping user edits; returns the flexes it
-    unticked because their shape keys move nothing."""
+    skipped because their shape keys move nothing."""
     settings = scene.sio_character
     if settings.rig is None:
         settings.rig = detect_rig(scene)
@@ -454,9 +454,8 @@ def scan_scene(scene) -> list[str]:
     for row in settings.materials:
         if not row.phong_initialized:  # new rows, and rows from before these values existed
             init_phong(row)
-    from .flex_rows import refresh, untick_static_flexes  # it imports this module
-    refresh(settings)
-    return untick_static_flexes(settings)
+    from .flex_rows import skip_static_flexes  # it imports this module
+    return skip_static_flexes(settings)
 
 
 def _remove_meshes(settings, indices):
@@ -512,15 +511,15 @@ class SCB_OT_Scan(bpy.types.Operator):
     bl_options = {'REGISTER', 'UNDO'}
 
     def execute(self, context):
-        unticked = scan_scene(context.scene)
+        skipped = scan_scene(context.scene)
         settings = context.scene.sio_character
         if not settings.meshes:
             self.report({'WARNING'}, 'No meshes found')
         else:
             self.report({'INFO'}, f'{len(settings.meshes)} meshes, {len(settings.materials)} materials'
                                   + ('' if settings.rig else ' (no rig: static prop)')
-                                  + (f'; unticked {len(unticked)} flexes that move nothing: {", ".join(unticked)}'
-                                     if unticked else ''))
+                                  + (f'; skipped {len(skipped)} flexes that move nothing: {", ".join(skipped)}'
+                                     if skipped else ''))
         return {'FINISHED'}
 
 

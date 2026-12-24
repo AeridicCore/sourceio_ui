@@ -202,8 +202,10 @@ shape key on every mesh that has it (a left/right slider has an **L** and an
 out of the model without muting anything on your meshes. Below the list: the
 meshes the selected flex is on, and its correctives.
 
-Every **Scan Scene** unticks flexes whose shape keys move nothing on any mesh
-(divider keys like `___Eyes_Options___`, say) and names them in its message.
+Every **Scan Scene** and **Build** skips flexes whose shape keys move nothing on
+any mesh (divider keys like `___Eyes_Options___`, say): they get no row and stay
+out of the model. Scan names them in its message; a key that starts moving gets
+its row back on the next Scan or Build.
 
 SourceIO's own compilers (**Built-in studiomdl** and **Direct Export**) take at
 most 512 *flex keys*: one per shape key per mesh, so face shape keys copied onto

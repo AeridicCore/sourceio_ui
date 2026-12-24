@@ -97,16 +97,22 @@ class FlexRowsTest(unittest.TestCase):
         key = self.key(obj, name)
         key.data[0].co = key.relative_key.data[0].co
 
-    def test_every_scan_unticks_flexes_that_move_nothing(self):
-        self.s['head'].shape_key_add(name='Blank', from_mix=False)  # a copy of the basis
+    def test_every_scan_skips_flexes_that_move_nothing(self):
+        blank = self.s['head'].shape_key_add(name='Blank', from_mix=False)  # a copy of the basis
         self.still('head', 'JawOpen')  # but the correctives it drives move
         self.still('shirt', 'BodyCurvy')  # but the body's moves
         self.assertEqual(scan_scene(self.scene), ['Blank'])
-        self.assertEqual([row.name for row in self.settings.flexes if row.mute], ['Blank'])
-        self.row('Blank').mute = False
-        self.assertEqual(scan_scene(self.scene), ['Blank'])  # not only the first scan
-        self.assertTrue(self.row('Blank').mute)
-        self.assertEqual(scan_scene(self.scene), [])  # already unticked
+        self.assertEqual([row.name for row in self.settings.flexes], ['BodyCurvy', 'JawOpen', 'Smile'])
+        self.assertEqual(scan_scene(self.scene), ['Blank'])  # every scan, not only the first
+        self.s['head'].shape_key_add(name='Pout').data[0].co.z += 0.01
+        flex_rows.refresh_if_changed(self.scene)  # a new key's row; Blank stays out
+        self.assertNotIn('Blank', [row.name for row in self.settings.flexes])
+        output = build_tree(self.scene).nodes[OUTPUT_NODE_NAME]
+        with flex_rows.muted_for_run(self.settings):  # muted for the run, not an automatic controller
+            self.assertNotIn('Blank', exported_controllers(output))
+        blank.data[0].co.z += 0.01  # now it moves: Build measures again
+        build_tree(self.scene)
+        self.assertIn('Blank', [row.name for row in self.settings.flexes])
 
     def test_compile_check_counts_the_flex_keys_the_built_in_compiler_gets(self):
         # Face keys copied onto an accessory: the shirt's JawOpen moves nothing
@@ -127,6 +133,14 @@ class FlexRowsTest(unittest.TestCase):
         self.settings.compiler = 'STUDIOMDL'  # SFM's studiomdl isn't held to 512
         with patch.object(build, 'FLEX_KEY_LIMIT', 1):
             self.assertEqual(build.flex_key_problem(self.settings), '')
+
+    def test_unticked_flex_stays_unticked_through_a_run(self):
+        self.row('JawOpen').mute = True
+        flex_rows.refresh_if_changed(self.scene)  # the handler's baseline
+        with flex_rows.muted_for_run(self.settings):
+            flex_rows.refresh_if_changed(self.scene)  # SourceIO's capture updates the depsgraph mid-run
+        flex_rows.refresh_if_changed(self.scene)
+        self.assertTrue(self.row('JawOpen').mute)
 
     def test_depsgraph_refresh_follows_new_keys(self):
         self.s['head'].shape_key_add(name='Pout')

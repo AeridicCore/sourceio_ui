@@ -22,7 +22,7 @@ from .eyes import (eye_side, eyeball_centre, eyes_centred_pupil_angle, holds_bot
                    temporal_axis)
 from .flex_plan import (HLMV_FLEX_CONTROLLER_LIMIT, CorrectiveRule, MeshShapes, PlanError, ShapeRule, SidedRule,
                         StereoRule, plan_flex)
-from .flex_rows import muted_names, rule_targets, scene_flex_plan, static_keys
+from .flex_rows import muted_names, rule_targets, scene_flex_plan, skip_static_flexes, static_keys
 from .model_plan import MeshRow, default_entry_name, material_file_name, resolve_parts, vmt_path, vtf_path
 from .procedural import bone_names, helper_recipe, rest_bones
 from .properties import SHADER_NODE
@@ -1119,6 +1119,7 @@ def build_tree(scene):
          for group in settings.bodygroups])
     if not parts.models:
         raise PlanError('Set at least one mesh to $model')
+    skip_static_flexes(settings)  # keys edited since the last Scan
     flex = scene_flex_plan(settings, rows)
     exported = [row.obj for row in rows if row.role != 'SKIP']
     used = list(dict.fromkeys(slot.material for obj in exported

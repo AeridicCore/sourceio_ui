@@ -15,11 +15,14 @@ from .scan import mesh_shapes
 
 #: Scene name → the shape-key layout :func:`refresh_if_changed` last saw.
 _layouts = {}
+#: True while :func:`muted_for_run` holds the run mutes: a refresh then would drop the muted rows' mutes.
+_running = False
 
 
 def muted_names(settings) -> frozenset[str]:
-    """Controllers muted in the panel."""
-    return frozenset(row.name for row in settings.flexes if row.mute)
+    """Controllers left out of Build and the export: muted in the panel, or skipped because they move nothing."""
+    return frozenset(row.name for row in settings.flexes if row.mute).union(
+        item.name for item in settings.static_flexes)
 
 
 def scene_flex_plan(settings, rows=None):
@@ -64,7 +67,9 @@ def refresh(settings) -> bool:
     except PlanError:
         return False
     sources = dict(plan.sources)
-    wanted = [(controller.name, controller.stereo, sources[controller.name]) for controller in plan.controllers]
+    skipped = {item.name for item in settings.static_flexes}
+    wanted = [(controller.name, controller.stereo, sources[controller.name]) for controller in plan.controllers
+              if controller.name not in skipped]
     if wanted == [(row.name, row.stereo, row.shape) for row in settings.flexes]:
         return False
     muted = muted_names(settings)
@@ -82,7 +87,7 @@ def refresh_if_changed(scene) -> bool:
     """:func:`refresh` when a mesh row, its role or its shape keys' names or mutes changed since the
     last call (the ``depsgraph_update_post`` handler calls this on every update)."""
     settings = getattr(scene, 'sio_character', None)
-    if settings is None:
+    if settings is None or _running:
         return False
     layout = tuple((row.obj.name, row.role, tuple((key.name, key.mute) for key in row.obj.data.shape_keys.key_blocks)
                     if row.obj.data.shape_keys else ())
@@ -115,9 +120,10 @@ def static_keys(settings, targets) -> set[tuple[str, str]]:
     return static
 
 
-def untick_static_flexes(settings) -> list[str]:
-    """Untick the panel flexes whose shape keys, and the correctives they drive, move nothing on every
-    mesh; returns their names. Ticked-again rows are unticked on the next call too."""
+def skip_static_flexes(settings) -> list[str]:
+    """Store the controllers whose shape keys, and the correctives they drive, move nothing on every mesh
+    in ``settings.static_flexes`` (no row, left out like a muted one) and refresh the rows; returns their
+    names. Scan and Build call this, so a key that starts moving gets its row back."""
     try:
         plan = plan_flex(mesh_shapes(settings.meshes))
     except PlanError:
@@ -128,13 +134,14 @@ def untick_static_flexes(settings) -> list[str]:
         for controller in rule_controllers(rule, stereo):
             driven.setdefault(controller, []).extend(rule_targets(rule))
     static = static_keys(settings, {target for targets in driven.values() for target in targets})
-    unticked = []
-    for row in settings.flexes:
-        targets = driven.get(row.name)
-        if not row.mute and targets and static.issuperset(targets):
-            row.mute = True
-            unticked.append(row.name)
-    return unticked
+    names = [controller.name for controller in plan.controllers
+             if driven.get(controller.name) and static.issuperset(driven[controller.name])]
+    if names != [item.name for item in settings.static_flexes]:
+        settings.static_flexes.clear()
+        for name in names:
+            settings.static_flexes.add().name = name
+    refresh(settings)
+    return names
 
 
 def row_info(settings, row, plan) -> tuple[list[str], list[str]]:
@@ -163,8 +170,11 @@ def muted_for_run(settings):
         for object_name, shape in pairs:
             objects[object_name].data.shape_keys.key_blocks[shape].mute = value
 
+    global _running
     set_mute(True)
+    _running = True  # SourceIO's capture updates the depsgraph, which runs refresh_if_changed
     try:
         yield
     finally:
         set_mute(False)
+        _running = False

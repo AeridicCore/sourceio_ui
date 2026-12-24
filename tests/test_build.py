@@ -899,7 +899,7 @@ class BuildTest(unittest.TestCase):
         # every new node and link.
         for index in range(100):
             key = self.s['head'].shape_key_add(name=f'Extra{index}')
-            key.data[0].co.z = 0.01 * (index + 1)  # each moves: Scan unticks keys that don't
+            key.data[0].co.z = 0.01 * (index + 1)  # each moves: Scan skips keys that don't
         scan_scene(self.scene)
         start = time.perf_counter()
         tree = build_tree(self.scene)

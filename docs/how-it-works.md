@@ -505,11 +505,13 @@ first exported mesh that has it and write it on every one (a stereo row's Left
 and Right: `X.L`, `X.R`). Below the list, the selected row's meshes and the
 correctives (`A_B`, `A.L_B`) whose rule reads it.
 
-**Scan unticks flexes that do nothing** (`flex_rows.untick_static_flexes`, on
-every scan): a controller whose rule targets, its correctives included, all
-move no vertex from their reference key. That's measured like SourceIO, under
-1e-6 after the object's scale and the Model Scale. Ticking one again lasts
-until the next scan.
+**Scan and Build skip flexes that do nothing** (`flex_rows.skip_static_flexes`):
+a controller whose rule targets, its correctives included, all move no vertex
+from their reference key. That's measured like SourceIO, under 1e-6 after the
+object's scale and the Model Scale. Their names go in `settings.static_flexes`:
+they get no row and are left out like unticked ones (`muted_names`, so their
+keys are run mutes too). Only Scan and Build measure, since the panel and the
+stale check read the plan on every redraw.
 
 **Unticked rows** (panel mutes): `plan_flex(…, muted)` skips their keys and
 every rule reading them, so Build makes no rule nodes, and the counts and the
@@ -520,7 +522,9 @@ calls SourceIO: SourceIO's `complete_flex_rules` gives every unmuted shape key
 without a rule an automatic controller, so those keys (`FlexPlan.run_mutes`)
 are muted for the call and unmuted after, also when it fails. Running SourceIO
 from the node editor doesn't do this: the unticked flexes come back as
-automatic controllers there.
+automatic controllers there. SourceIO's capture updates the depsgraph while
+those keys are muted, so `refresh_if_changed` stands down for the call: a
+refresh then would drop the muted rows, and they'd come back ticked.
 
 ### Procedural Bones
 

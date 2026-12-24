@@ -698,6 +698,8 @@ class SCB_Settings(bpy.types.PropertyGroup):
                     'is left to you, so a helper can be posed by hand and recorded')
     flexes: CollectionProperty(type=SCB_FlexRow)
     flex_index: IntProperty()
+    # Controllers whose shape keys move nothing (``flex_rows.skip_static_flexes``): no row, left out like muted ones.
+    static_flexes: CollectionProperty(type=bpy.types.PropertyGroup)
     jiggle_chains: CollectionProperty(type=SCB_JiggleChain)
     jiggle_index: IntProperty()
     jiggle_mirror: BoolProperty(
